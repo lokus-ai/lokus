@@ -92,9 +92,10 @@ pub async fn calendar_run(
 
 /// One round: send what waits, read what changed, and write this person's busy times into the
 /// open folder when it is a team's. Tells the window only when something moved.
-async fn round(app: &AppHandle, dir: &std::path::Path) {
+/// One round. True when something is still waiting because the network was not there.
+async fn round(app: &AppHandle, dir: &std::path::Path) -> bool {
     let Ok(done) = lokus_calendar::sync::run(dir).await else {
-        return;
+        return false;
     };
     let team = root(app).filter(|root| root.join(".lokus/team.json").is_file());
     let wrote = team
@@ -105,6 +106,7 @@ async fn round(app: &AppHandle, dir: &std::path::Path) {
             .iter()
             .any(|k| done[k].as_u64().unwrap_or(0) > 0);
     let _ = app.emit("calendar:synced", json!({ "changed": moved, "sync": done }));
+    done["offline"] == true && done["waiting"].as_u64().unwrap_or(0) > 0
 }
 
 /// While the app is open, look at the start and then once a minute. With no account connected a round is one look
@@ -116,10 +118,13 @@ pub fn start(app: &AppHandle) {
         // off when the app was last closed is settled then, not a minute later.
         tokio::time::sleep(Duration::from_secs(2)).await;
         loop {
-            if let Some(dir) = dir(&app).filter(|dir| lokus_calendar::Store::exists(dir)) {
-                round(&app, &dir).await;
-            }
-            tokio::time::sleep(Duration::from_secs(60)).await;
+            let held = match dir(&app).filter(|dir| lokus_calendar::Store::exists(dir)) {
+                Some(dir) => round(&app, &dir).await,
+                None => false,
+            };
+            // With a change held back by a missing network the next look is five seconds on,
+            // so it goes within seconds of the network returning.
+            tokio::time::sleep(Duration::from_secs(if held { 5 } else { 60 })).await;
         }
     });
 }

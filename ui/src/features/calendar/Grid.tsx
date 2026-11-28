@@ -317,13 +317,17 @@ export function Grid({ days, zone, events, selected, overlays, zoneLabel, colorO
                   const room = Math.floor((face - (tight ? 3 : 5)) / line);
                   const short = room < 2;
                   const dragged = drag?.event?.key === e.key && drag.moved;
-                  // The title takes the lines it needs, broken between words only, and the time the line it left: the title beats the time.
-                  // A wide, tall one keeps a line for the time. A word wider than the card would be cut mid-word, so that title stays on one line.
-                  const wraps = !short && !(e.title || "").split(/\s+/).some((w) => widthOf(w) * (wide < 72 ? 10.5 / 12 : wide < 96 ? 11 / 12 : 1) - (wide < 72 ? 0.21 * w.length : 0) > wide - (wide < 72 ? 6 : wide < 96 ? 9.5 : 16));
-                  const lines = short ? 1 : wide >= 96 && room >= 3 ? room - 1 : room;
+                  // The title takes up to two lines, broken between words only, and the time the line it left: the title beats the time.
+                  // A word wider than the card ends the title there, cut to fit, so the words before it still show.
+                  const over = (w: string) => widthOf(w) * (wide < 72 ? 10.5 / 12 : wide < 96 ? 11 / 12 : 1) - (wide < 72 ? 0.21 * w.length : 0) > wide - (wide < 72 ? 6 : wide < 96 ? 9.5 : 16);
+                  const all = (e.title || "(No title)").split(/\s+/);
+                  const long = short ? -1 : all.findIndex(over);
+                  let cut = long < 0 ? "" : all[long];
+                  while (cut.length > 1 && over(`${cut}…`)) cut = cut.slice(0, -1);
+                  const title = long < 0 ? e.title || "(No title)" : [...all.slice(0, long), `${cut}…`].join(" ");
                   const words = (
                     <>
-                      <b className={wraps ? "" : "one"} style={wraps ? { WebkitLineClamp: lines } : undefined}>{e.title || "(No title)"}</b>
+                      <b className={short ? "one" : ""} style={short ? undefined : { WebkitLineClamp: 2 }}>{title}</b>
                       <span>
                         <i>{clock(e.start, zone)}</i>
                         <i>{e.pending || e.unsent ? " · not sent" : e.queued ? " · waiting" : ` – ${clock(e.end, zone)}`}</i>
@@ -333,7 +337,7 @@ export function Grid({ days, zone, events, selected, overlays, zoneLabel, colorO
                   return (
                     <div
                       key={e.key}
-                      className={`cal-event${e.key === selected ? " selected" : ""}${e.reply === "needsAction" ? " unanswered" : ""}${e.reply === "declined" ? " declined" : ""}${e.reply === "tentative" ? " tentative" : ""}${e.pending || e.unsent ? " pending" : ""}${short ? " short" : ""}${tight ? " tight" : ""}${tall < 18 ? " tiny" : ""}${wide < 96 ? " lane" : ""}${wide < 72 ? " slim" : ""}${wraps ? " wraps" : ""}${dragged ? " dragged" : ""}`}
+                      className={`cal-event${e.key === selected ? " selected" : ""}${e.reply === "needsAction" ? " unanswered" : ""}${e.reply === "declined" ? " declined" : ""}${e.reply === "tentative" ? " tentative" : ""}${e.pending || e.unsent ? " pending" : ""}${short ? " short" : ""}${tight ? " tight" : ""}${tall < 18 ? " tiny" : ""}${wide < 96 ? " lane" : ""}${wide < 72 ? " slim" : ""}${short ? "" : " wraps"}${dragged ? " dragged" : ""}`}
                       style={{ top: p.top * PX, height: tall, left: `calc((100% - 8px) * ${p.left} + 1px)`, width: `calc((100% - 8px) * ${right - p.left} - 2px)`, zIndex: picked ? 16 : p.depth + 1, "--c": colorOf(e), "--h": `${face}px`, "--tall": `${tall}px` } as CSSProperties}
                       title={`${e.title || "(No title)"}\n${clock(e.start, zone)} – ${clock(e.end, zone)}`}
                       role="button"

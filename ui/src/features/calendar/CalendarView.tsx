@@ -44,7 +44,7 @@ interface Props {
   onOpen: (path: string) => void;
   onNotice: (message: string) => void;
   /** An event opened with no room beside the week (true), or closed again (false): the shell folds its right panel meanwhile. */
-  onRoom: (make: boolean) => void;
+  onRoom: (make: boolean) => number;
 }
 
 /** The calendar: accounts and people on the left, the week in the middle, the event on the right. */
@@ -186,11 +186,13 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   }, [fit, current?.key]);
   // No room for the event beside the week: the assistant folds away while it is open, and comes back after.
   const open = !!current;
+  const [freed, setFreed] = useState(0);
   useEffect(() => {
-    if (open && !beside) onRoom(true);
-    if (!open) onRoom(false);
-  }, [open, beside]);
-  useEffect(() => () => onRoom(false), []);
+    if (open && !beside && !freed) setFreed(onRoom(true));
+    // Closed, or the window widened until week, event and assistant all fit: it comes back.
+    else if (!open || (freed && width - freed - (width - freed >= SIDE_FITS && side ? SIDE_WIDE : 0) - PANEL_WIDE >= BAR_MIN)) setFreed(onRoom(false));
+  }, [open, beside, width]);
+  useEffect(() => () => void onRoom(false), []);
   // The event panel leaves over a moment: the event it showed is kept that long.
   const [left, setLeft] = useState<CalEvent | null>(null);
   const before = useRef<CalEvent | null>(null);

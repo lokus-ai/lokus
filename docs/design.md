@@ -425,15 +425,20 @@ app is built (`LOKUS_GOOGLE_CLIENT_SECRET`), as is the Microsoft client id
 (`LOKUS_MICROSOFT_CLIENT_ID`); neither is in the repository, and a build without one does not
 offer that provider at all: with one provider left, connecting goes straight to it, and with none
 the screen says so in a sentence. This release is Google only: the Microsoft code is built and
-switched off by having no client id. For development, `LOKUS_CALENDAR_GOOGLE` and
-`LOKUS_CALENDAR_MICROSOFT` point at a stand-in (`checks/flows/mock-calendar.py`); a released
-build ignores both.
+switched off by having no client id. The release workflow
+takes the secret from the repository secret of the same name on every platform and stops when it
+is empty, so a release never ships without a calendar; a build made without it (a fork, a local
+build) says in one sentence that it cannot connect a calendar. A released build takes everything
+about a provider from when it was built and reads nothing about one from the environment it runs
+in (ids, secrets, stand-in addresses); one function in `auth.rs` decides this. Only a development
+build reads them at run time: `LOKUS_CALENDAR_GOOGLE` and `LOKUS_CALENDAR_MICROSOFT` point at a
+stand-in (`checks/flows/mock-calendar.py`).
 
 **The local copy.** `calendar.sqlite` in the app's own folder (not in a vault: a calendar belongs
 to the person, not to a folder) holds accounts, calendars, events, changes waiting to be sent and
 which note belongs to which event. It is derived: delete it and the events are read again. The
 calendar draws from it, so it opens at once and works offline. While the app is open it asks each
-provider what changed two seconds after the start, whichever screen is open, and then about once a minute (Google's sync tokens, Graph's delta links; when a
+provider what changed two seconds after the start, whichever screen is open, and then about once a minute, or every five seconds while a change is held back by a missing network, so it goes within seconds of the network returning (Google's sync tokens, Graph's delta links; when a
 provider says the position is too old the calendar is read afresh). Nothing runs, and the file is
 not made, until an account is connected.
 
@@ -463,9 +468,10 @@ is not sent again, and an event that is gone counts as deleted. An answer alread
 sent again, and a second delete is not queued while one waits. Replies follow one rule
 (`Store::overtaken`): the latest answer to an event, or to a series, wins. A reply waits three
 seconds before it is sent, and a newer one replaces every earlier one that is not on its way to
-the provider at that moment; that one is followed by the latest and by nothing else. Answered
-four times in a row, online or offline, the organiser hears once, the last answer; changed again
-while the first is on its way, twice at most. A reply to one date
+the provider at that moment; that one is followed by the latest and by nothing else. Answers
+less than three seconds apart, online or offline, reach the organiser once, as the last one;
+changed again while the first is on its way, twice at most. Answers more than three seconds
+apart are separate answers and each is sent: four answers five seconds apart are four emails. A reply to one date
 and a reply to the series are different things and both stay. Guests are compared by what the
 change meant: the ones it added or made optional or required are so, and the ones it removed are not; a guest someone else
 added meanwhile does not make it unsent. A change being sent is marked with the number of the
@@ -502,9 +508,10 @@ most that fit, and the menu names what is shown: "8 days", not "Week"; a week st
 locale's first weekday); an open event takes its own column while one such day still fits beside
 it (the open event's day is always among those shown), and only below that lies over the week, as
 the list on the left does when it has no room, and then the assistant folds away while the event
-is open and comes back when it closes; the bar gives up key hints,
+is open and comes back when it closes, or as soon as the window is widened until week, event and
+assistant all fit (from a 1260-pixel window with the assistant at its usual 360); the bar gives up key hints,
 then words for icons, then "Today" (which stays in the days menu), and never the time zone, "New"
-or the sync status. Overlapping events share the width as columns while each keeps 72 pixels, room for about two words; a day as wide as five such columns shows five, a narrower one fewer; where that would leave one event showing and the rest hidden, two are shown at 48 pixels each (one word), so a day, never narrower than 136 pixels, always shows at least two, since two cards and "+1" hide less than one card and "+2"; and one
+or the sync status. Overlapping events share the width as columns while each keeps 72 pixels, room for about two words; a day as wide as five such columns shows five, a narrower one fewer; where that would leave one event showing and the rest hidden, two are shown at 48 pixels each (one word), so a day, never narrower than 136 pixels, always shows at least two, since two cards and "+1" hide less than one card and "+2". A card's title takes at most two lines, broken between words only, then an ellipsis, and the time takes the line left over or is dropped; a word wider than its card is cut to fit and ends the title, so the words before it still show; and one
 widens into the columns to its right that are free while it lasts. An event that starts half an
 hour or more after everything still going is laid over them, set in by one step and outlined in
 the surface colour; when a group has no room for one more column, the event is laid over a single

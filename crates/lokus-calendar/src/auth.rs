@@ -39,7 +39,13 @@ const GOOGLE_SECRET: Option<&str> = option_env!("LOKUS_GOOGLE_CLIENT_SECRET");
 /// Microsoft's is set when the app is built; Lokus is not registered there yet.
 const MICROSOFT_ID: Option<&str> = option_env!("LOKUS_MICROSOFT_CLIENT_ID");
 
+/// The one place that decides it: a released build takes everything about a provider (ids,
+/// secrets, a stand-in's address) from when it was built and nothing from where it is run.
+/// Only a development build reads the environment, for the stand-in and the scripted flow.
 fn env(name: &str) -> Option<String> {
+    if !cfg!(debug_assertions) {
+        return None;
+    }
     std::env::var(name).ok().filter(|v| !v.trim().is_empty())
 }
 
@@ -50,12 +56,10 @@ fn configured(name: &str, built: Option<&str>) -> Option<String> {
 /// `None` while Lokus has no registration with the provider in this build.
 pub fn endpoints(provider: Provider) -> Option<Endpoints> {
     // A stand-in's address, for development and the scripted flow only.
-    // A released build never follows an address from the environment.
     let stand_in = env(match provider {
         Provider::Google => "LOKUS_CALENDAR_GOOGLE",
         Provider::Microsoft => "LOKUS_CALENDAR_MICROSOFT",
-    })
-    .filter(|_| cfg!(debug_assertions));
+    });
     let (id, secret) = match provider {
         Provider::Google => (
             configured("LOKUS_GOOGLE_CLIENT_ID", GOOGLE_ID).or(Some(GOOGLE_DEFAULT_ID.into())),

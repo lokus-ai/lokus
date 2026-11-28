@@ -409,15 +409,17 @@ function makeRoomForCalendar(): void {
 let folded: AppState["panel"] = null;
 /**
  * An event opened in the calendar with no room for it beside the panel on the right: the panel
- * folds away while the event is open (`make`), and comes back when it closes.
+ * folds away while the event is open (`make`), and comes back when it closes or the window is
+ * widened enough. Says how wide the folded panel is, 0 when none is folded.
  */
-export function makeRoomForEvent(make: boolean): void {
-  const { panel } = app.get();
+export function makeRoomForEvent(make: boolean): number {
+  const { panel, panelWidth } = app.get();
   if (make && panel) (folded = panel), app.set({ panel: null });
   else if (!make && folded) {
     if (app.get().view === "calendar" && !panel) app.set({ panel: folded });
     folded = null;
   }
+  return folded ? panelWidth : 0;
 }
 
 /** On a narrow window the sidebar closes and opens as an overlay instead. */
