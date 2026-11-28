@@ -21,6 +21,7 @@ export const CALENDAR: Record<string, (i: Record<string, unknown>) => string> = 
   calendar_note: () => "Write a meeting note",
   calendar_calendars_set: () => "Change a calendar's settings",
   calendar_account_add: () => "Connect a calendar account",
+  calendar_account_cancel: () => "Stop a sign-in that was not finished",
   calendar_account_remove: (i) => `Disconnect ${String(i.account ?? "a calendar account").replace(/^[a-z]+:/, "")}`,
   calendar_team_publish: () => "Share your busy times with the team",
   calendar_events: () => "Looking at your calendar",

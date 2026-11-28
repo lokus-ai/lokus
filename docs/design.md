@@ -419,7 +419,7 @@ which has no networking); the screen is `ui/src/features/calendar`, loaded when 
 computer (`http://127.0.0.1:<port>/callback` for Google, as Google documents for desktop apps;
 `http://localhost:<port>/callback` for Microsoft), the same way connections sign in. One sign-in
 waits at a time: starting another ends the one before it and closes its address, so a sign-in
-abandoned in the browser can be started again at once (the button stays live and reads "Start sign-in again"). In the event panel a title or a guest too long for its line shows whole when pointed at, as on the grid. The sign-in is kept
+abandoned in the browser can be started again at once (the button stays live and reads "Start sign-in again"; a double click is one sign-in and one browser tab). Leaving the calendar, or putting the app away with Cmd+Q, ends a sign-in still waiting and closes its address (`calendar.account.cancel`). In the event panel a title or a guest too long for its line shows whole when pointed at, as on the grid: a title above its field, so the event's time stays in view, and only when it is cut; what a guest's line says follows their answer while it is showing. The sign-in is kept
 in the OS keychain (`calendar:<provider>:<email>`), is renewed when it runs out, and never goes
 through the Lokus server. A person can connect several accounts; each event is read and written
 with the sign-in of the account it belongs to. Lokus's Google client id is in the code (it is public). Google also
@@ -514,20 +514,18 @@ the list on the left does when it has no room, and then the assistant folds away
 is open and comes back when it closes, or as soon as the window is widened until week, event and
 assistant all fit (from a 1260-pixel window with the assistant at its usual 360; not while a field is being typed in); the bar gives up key hints,
 then words for icons, then "Today" (which stays in the days menu), and never the time zone, "New"
-or the sync status. Overlapping events share the width as columns, as many as stay readable: a card is never narrower than 48 pixels (the colour strip, the gap and one short word such as "Hiring" or "Design" at the small size) and a third or later card is set beside the first two only while every card shown keeps the first word of its title whole (up to 64 pixels); the rest are behind "+N". A day is never narrower than 136 pixels, so it always shows at least two: two cards and "+1" hide less than one card and "+2". Of events with the same start and length, the one with the shorter first word is shown first. A card's title takes at most two lines, broken between words only, then an ellipsis, on a short card as on a tall one: a title is never cut inside a word that would fit whole, and the time takes the line left over or is dropped before any word of the title is; a word wider than its card is cut to fit and ends the title, so the words before it still show; and one
+or the sync status. Overlapping events share the width as columns, as many as stay readable: a card is never narrower than 48 pixels (the colour strip, the gap and one short word such as "Hiring" or "Design" at the small size) and a third or later card is set beside the first two only while every card shown keeps the first word of its title whole (up to 64 pixels); the rest are behind "+N". A day is never narrower than 136 pixels, so it always shows at least two: two cards and "+1" hide less than one card and "+2". Of events with the same start and length, the one with the shorter first word is shown first. Which events a crowded time shows: the open event always (picked from the "+N", its card is drawn), then one in progress now (of several, the longer title, which says more), then the one just made here, then the order above. Where a group laid over a column has room for one card only (days under about 150 pixels), the open event has it and one in progress there is behind the "+N". A card's title takes the lines its height gives, broken between words only: the time has a line only when one is left over after the title, so it is dropped before any word of the title is cut, and a title ends in an ellipsis only when its card has no line left. A title is never cut inside a word that would fit whole; a word wider than its card goes on over the next line and is cut only on the last. Two cards side by side that would read the same though their titles differ end on the word that tells them apart ("…finance", "…legal"). An event is never set in a column that a later event is still laid over, where only a sliver of it would show; and one
 widens into the columns to its right that are free while it lasts. An event that starts half an
 hour or more after everything still going is laid over them, set in by one step and outlined in
 the surface colour; when a group has no room for one more column, the event is laid over a single
 column whose event began half an hour before it, one laid over a column widens into the columns to its right that hold nothing
 while it lasts. Only what still has no room is behind a "+N" that
-opens the list for that time. A title takes the lines its card has before the time does, breaks
-between words only and ends in an ellipsis, never in a hyphen; a title with a word wider than
-its card stays on one line. The open event is drawn over the later ones, out to the day's
+opens the list for that time. The line marking the time now is drawn beneath the events, so it never runs through a title. The open event is drawn over the later ones, out to the day's
 edge or to an event beside it that began with it, which stays in reach (one of three hours or
 more stays where it is). The event panel
 comes and goes over 140 milliseconds and a change in how many days are shown fades in over the
 same; neither moves when the system asks for reduced motion. An all-day event is one bar across the days it covers; a click in
-the all-day row, or a drag across days, starts one, and the panel has an "All day" switch. The
+the all-day row, or a drag across days, starts one, and the panel has an "All day" switch: switched off again, the event has the hours it had before it was switched on (half an hour at nine if it never had any). The
 time zone is picked from a list to type in, with the chosen zone, this computer's and the last
 four used on top. A colleague's or teammate's busy time is a hatched block across the day behind
 the events, with their initials while the pointer is on that day. The grid opens on the 08:00
@@ -576,7 +574,7 @@ start an event with them as a guest; "Find a time" lists the first times everyon
 "Block this time on…" puts a plain "Busy" event on another connected account.
 
 **Notes and the assistant.** "Meeting note" makes `Meetings/<date> <title>.md` in the open folder
-with the event's time, guests, place and link filled in, and remembers which event it belongs to,
+with the event's time, guests, place and link filled in (the title is the file's name and is not repeated as a heading), and remembers which event it belongs to,
 per folder. In a team's folder the note syncs to the team, so the first ask is answered with one
 line saying so and the note is written when the person confirms.
 The briefing is the day's events in order. Every calendar command is offered to the assistant as a
@@ -587,7 +585,7 @@ turned off in the assistant's settings.
 | Command | Does |
 |---|---|
 | `calendar.status` | accounts, calendars, what is waiting |
-| `calendar.account.add`, `calendar.account.remove` | connect (browser sign-in), disconnect |
+| `calendar.account.add`, `calendar.account.cancel`, `calendar.account.remove` | connect (browser sign-in), stop waiting for one, disconnect |
 | `calendar.calendars.set` | hide or show, colour, default |
 | `calendar.events`, `calendar.event.get` | read the local copy |
 | `calendar.event.create`, `.update`, `.delete`, `.reply` | change an event |

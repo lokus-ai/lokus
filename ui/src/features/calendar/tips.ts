@@ -8,7 +8,8 @@ export function ownTips(root: HTMLElement): () => void {
   tip.hidden = true;
   let wait = 0;
   let pressed: HTMLElement | null = null;
-  const hide = () => (window.clearTimeout(wait), (tip.hidden = true));
+  let shown: HTMLElement | null = null;
+  const hide = () => (window.clearTimeout(wait), (tip.hidden = true), (shown = null));
   const over = (e: Event) => {
     const el = (e.target as HTMLElement).closest<HTMLElement>("[title], [data-tip]");
     // Not for what was just pressed: the answer to a click is the click's own.
@@ -22,25 +23,39 @@ export function ownTips(root: HTMLElement): () => void {
     }
     const text = el.dataset.tip;
     hide();
-    if (!text) return;
+    // Words marked `data-cut` are said again only when the element does not show them whole.
+    if (!text || ("cut" in el.dataset && el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)) return;
     wait = window.setTimeout(() => {
       if (!el.isConnected) return;
-      tip.textContent = text;
+      tip.textContent = el.dataset.tip ?? text;
       tip.hidden = false;
+      shown = el;
       // Measured from the corner, so the edge of the window does not narrow it first.
       Object.assign(tip.style, { left: "0px", top: "0px" });
       const box = el.getBoundingClientRect();
       const mine = tip.getBoundingClientRect();
-      const below = box.bottom + 6 + mine.height <= window.innerHeight;
+      // Above a cut title when there is room, so what is under it (an event's own time) stays in view.
+      const below = !("cut" in el.dataset && box.top - 6 - mine.height >= 8) && box.bottom + 6 + mine.height <= window.innerHeight;
       tip.style.left = `${Math.max(8, Math.min(window.innerWidth - mine.width - 8, box.left + box.width / 2 - mine.width / 2))}px`;
       tip.style.top = `${Math.max(8, below ? box.bottom + 6 : box.top - 6 - mine.height)}px`;
     }, 500);
   };
   const stop = new AbortController();
+  // What it says changed while it is showing (a guest answered): the words follow, with the pointer where it was.
+  const changed = new MutationObserver((all) => {
+    for (const { target } of all) {
+      const said = target === shown ? shown.getAttribute("title") : null;
+      if (said === null || !shown) continue;
+      shown.dataset.tip = said;
+      shown.removeAttribute("title");
+      tip.textContent = said;
+    }
+  });
+  changed.observe(root, { attributes: true, attributeFilter: ["title"], subtree: true });
   for (const name of ["pointerover", "focusin"]) root.addEventListener(name, over, { signal: stop.signal });
   root.addEventListener("pointerdown", (e) => ((pressed = (e.target as HTMLElement).closest<HTMLElement>("[title], [data-tip]")), hide()), { signal: stop.signal });
   root.addEventListener("pointerout", (e) => (e.target as HTMLElement).closest("[data-tip]") === pressed && !pressed?.contains(e.relatedTarget as Node) && (pressed = null), { signal: stop.signal });
   for (const name of ["pointerleave", "focusout", "keydown"]) root.addEventListener(name, hide, { signal: stop.signal });
   window.addEventListener("scroll", hide, { signal: stop.signal, capture: true });
-  return () => (stop.abort(), hide(), tip.remove());
+  return () => (stop.abort(), changed.disconnect(), hide(), tip.remove());
 }

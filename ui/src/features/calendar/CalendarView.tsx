@@ -293,6 +293,8 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
     }
     if (current) void act("calendar.event.update", { key: current.key, scope, ...fields });
   };
+  /** The event last made here: a crowded slot shows it rather than putting it behind "+N" at once. */
+  const [fresh, setFresh] = useState<string | null>(null);
   const creating = useRef(false);
   const create = async () => {
     if (!draft || creating.current) return;
@@ -304,7 +306,7 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
     });
     creating.current = false;
     setSending(false);
-    if (made) (madeAt.current = Date.now()), select(null);
+    if (made) (madeAt.current = Date.now()), setFresh(made.key), select(null);
   };
   /** Delete. With guests who were told of it, the panel asks first, once: `notify` is the answer. */
   const settle = (undo = false) => {
@@ -346,7 +348,13 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   };
   // A sign-in left unfinished in the browser can be started again at once: the newer one takes the older one's place.
   const attempt = useRef(0);
+  const began = useRef(0);
+  // Leaving the calendar ends a sign-in still waiting in the browser, and closes the address it was to come back to.
+  useEffect(() => () => void (attempt.current && runCalendar("calendar.account.cancel", {}).catch(() => {})), []);
   const connect = async (provider: "google" | "microsoft") => {
+    // A double click is one sign-in and one browser tab; starting again is a click a moment later.
+    if (Date.now() - began.current < 1000) return;
+    began.current = Date.now();
     const mine = ++attempt.current;
     setConnecting(provider);
     try {
@@ -722,7 +730,7 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
             </button>
           </div>
         )}
-        <Grid days={days} zone={zone} zoneLabel={offsetName(zone, days[0])} events={shown} selected={selected} overlays={overlays} colorOf={colorOf} onSelect={select} onNew={startDraft} onMove={(e, start, end) => void act("calendar.event.update", { key: e.key, scope: "this", start, end })} />
+        <Grid days={days} zone={zone} zoneLabel={offsetName(zone, days[0])} events={shown} selected={selected} fresh={fresh} overlays={overlays} colorOf={colorOf} onSelect={select} onNew={startDraft} onMove={(e, start, end) => void act("calendar.event.update", { key: e.key, scope: "this", start, end })} />
       </section>
 
       {panel ? (

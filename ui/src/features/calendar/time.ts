@@ -159,7 +159,7 @@ interface Cluster {
  * the day's right edge: those beneath keep their title line. Columns narrower than a word
  * (`width` is the day's width in pixels) are gathered into a "+N more".
  */
-export function place(events: CalEvent[], day: number, next: number, width = 160, word: (e: CalEvent) => number = () => 0): { placed: Placed[]; more: More[] } {
+export function place(events: CalEvent[], day: number, next: number, width = 160, word: (e: CalEvent) => number = () => 0, first: (e: CalEvent) => number = () => 0): { placed: Placed[]; more: More[] } {
   const minutes = (next - day) / MINUTE;
   const items: Placed[] = events
     .filter((e) => !e.all_day && Date.parse(e.start) < next && Date.parse(e.end) > day)
@@ -206,10 +206,10 @@ export function place(events: CalEvent[], day: number, next: number, width = 160
       // Beside the ones it starts with: the first column that is free, or one more.
       const beside = home.get(close[close.length - 1])!;
       cluster = beside;
-      const free = beside.columns.find((c) => ends(c[c.length - 1]) <= item.top);
       const { lo, hi } = lie(beside);
-      // No room for one more column: over a column whose event began long enough ago, if nothing lies on it yet.
+      // A column with a later event still laid over it is not free, nor to be laid over again: what went there would be under that event.
       const taken = (k: number) => going.some((p) => home.get(p)!.over?.cluster === beside && home.get(p)!.over?.column === k);
+      const free = beside.columns.find((c, k) => ends(c[c.length - 1]) <= item.top && !taken(k));
       // A column too narrow for a card set in by one step to show a word takes none: the event goes behind the "+N" instead.
       const holds = lie(beside).share * width - STEP >= LAID;
       // Over rather than beside as soon as one more column would leave each less than a few words wide.
@@ -233,15 +233,35 @@ export function place(events: CalEvent[], day: number, next: number, width = 160
     seen.push(item);
   }
   // A group laid over a column that has since gone behind the "+N" goes behind it too, with whatever was laid over it.
-  for (let i = 0; i < clusters.length; i++) {
-    const c = clusters[i];
-    if (!c.over || c.over.column < lie(c.over.cluster).boxes) continue;
-    const under = c.over.cluster;
-    under.columns.push(...c.columns.flat().map((p) => [p]));
-    for (const o of clusters) if (o.over?.cluster === c) o.over = { cluster: under, column: under.columns.length - 1 };
-    clusters.splice(i, 1);
-    i = -1;
-  }
+  const fold = () => {
+    for (let i = 0; i < clusters.length; i++) {
+      const c = clusters[i];
+      if (!c.over || c.over.column < lie(c.over.cluster).boxes) continue;
+      const under = c.over.cluster;
+      under.columns.push(...c.columns.flat().map((p) => [p]));
+      for (const o of clusters) if (o.over?.cluster === c) o.over = { cluster: under, column: under.columns.length - 1 };
+      clusters.splice(i, 1);
+      i = -1;
+    }
+  };
+  // Which columns are behind the "+N" is the order they came in, but for the events that matter most (`first`: lower is sooner):
+  // a column holding one changes places with the shown column that matters least.
+  const best = (column: Placed[]) => Math.min(...column.map((p) => first(p.event)));
+  const promote = (): boolean => {
+    for (const c of clusters) {
+      const boxes = lie(c).boxes;
+      const hidden = c.columns.slice(boxes).reduce((h, col, k) => (best(col) < best(c.columns[h]) ? boxes + k : h), boxes);
+      if (boxes >= c.columns.length) continue;
+      const shown = c.columns.slice(0, boxes).reduce((s, col, k) => (best(col) >= best(c.columns[s]) ? k : s), 0);
+      if (best(c.columns[hidden]) >= best(c.columns[shown])) continue;
+      [c.columns[shown], c.columns[hidden]] = [c.columns[hidden], c.columns[shown]];
+      for (const o of clusters) if (o.over?.cluster === c && (o.over.column === shown || o.over.column === hidden)) o.over = { cluster: c, column: o.over.column === shown ? hidden : shown };
+      return true;
+    }
+    return false;
+  };
+  do fold();
+  while (promote());
   // One laid over a column widens into the columns to its right that hold nothing, beneath or laid over, while it lasts.
   for (const c of clusters) {
     if (!c.over) continue;

@@ -315,6 +315,13 @@ fn random() -> String {
 static WAITING: std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>> =
     std::sync::Mutex::new(None);
 
+/// Stop waiting for a sign-in nobody is finishing (the person left the calendar, or put the app away): its address closes now.
+pub fn cancel_sign_in() {
+    if let Some(waiting) = WAITING.lock().unwrap().take() {
+        let _ = waiting.send(());
+    }
+}
+
 /// Open the provider's sign-in in the browser (`show` is given the address) and wait for the
 /// person to come back. Returns the sign-in; nothing is kept yet.
 pub async fn sign_in(provider: Provider, show: impl FnOnce(&str)) -> Result<Tokens> {
@@ -394,7 +401,7 @@ pub async fn sign_in(provider: Provider, show: impl FnOnce(&str)) -> Result<Toke
     let unfinished = || CalError::new("sign_in", "Sign-in was not finished in the browser.");
     let path = tokio::select! {
         got = tokio::time::timeout(Duration::from_secs(300), came_back) => got.map_err(|_| unfinished())?.map_err(io)?,
-        // Only a newer sign-in sends; this one's own end drops nothing of the newer one's.
+        // Only a newer sign-in or a cancel sends; this one's own end drops nothing of the newer one's.
         Ok(()) = replaced => return Err(unfinished()),
     };
     let back = url::Url::parse(&format!("http://localhost{path}"))
