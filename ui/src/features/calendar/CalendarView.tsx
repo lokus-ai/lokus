@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { onCalendarSynced, runCalendar, syncCalendar, type CalBusy, type CalEvent, type CalMember, type CalSlot, type CalStatus } from "../../bridge/calendar";
 import { formatKeys } from "../../shell/commands";
 import { Icon } from "../../shell/Icon";
-import { EventPanel, type Scope } from "./EventPanel";
+import { EventPanel, hours, type Scope } from "./EventPanel";
 import { Grid, type Overlay } from "./Grid";
 import { pickMenu } from "./menu";
 import { MiniMonth } from "./MiniMonth";
@@ -255,6 +255,8 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
     const home = status?.calendars.find((c) => c.default) ?? status?.calendars[0];
     if (!home) return;
     const member = members.find((m) => m.member === guest);
+    // A new draft has no earlier hours: the ones remembered for the draft before it are not its own.
+    hours.delete(DRAFT);
     setDraft({
       key: DRAFT, account: home.account, calendar: home.id, id: DRAFT, uid: "", title: "", start, end, all_day: allDay, zone, location: "", description: "",
       guests: guest ? [{ email: guest, name: member?.name ?? "", optional: false, reply: "needsAction" }] : [],
@@ -306,7 +308,7 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
     });
     creating.current = false;
     setSending(false);
-    if (made) (madeAt.current = Date.now()), setFresh(made.key), select(null);
+    if (made) (madeAt.current = Date.now()), setFresh(`${made.calendar} ${Date.parse(made.start)} ${made.title}`), select(null);
   };
   /** Delete. With guests who were told of it, the panel asks first, once: `notify` is the answer. */
   const settle = (undo = false) => {

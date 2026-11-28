@@ -230,7 +230,7 @@ export function Grid({ days, zone, events, selected, fresh, overlays, zoneLabel,
     return Math.ceil((widthOf(w) * 10.5) / 12 - 0.21 * w.length) + 9;
   };
   // Which events a crowded slot shows before the rest: the open one always, then those going on now (of them, the longer title: it says more of what is happening), then the one just made.
-  const first = (e: CalEvent) => (e.key === selected ? 0 : Date.parse(e.start) <= now && Date.parse(e.end) > now ? 2 - Math.min(999, e.title.length) / 1000 : e.key === fresh ? 2 : 3);
+  const first = (e: CalEvent) => (e.key === selected ? 0 : Date.parse(e.start) <= now && Date.parse(e.end) > now ? 2 - Math.min(999, e.title.length) / 1000 : `${e.calendar} ${Date.parse(e.start)} ${e.title}` === fresh ? 2 : 3);
   const laid = days.map((day, i) => place(shown, day, days[i + 1] ?? addDays(day, 1, zone), dayWidth, firstWord, first));
   const weekend = (day: number) => [0, 6].includes(weekday(day + DAY / 2, zone));
   const hourName = (h: number) => new Date(Date.UTC(2026, 0, 5, h)).toLocaleTimeString([], { timeZone: "UTC", hour: "numeric" });
