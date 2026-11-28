@@ -177,8 +177,10 @@ export function place(events: CalEvent[], day: number, next: number, width = 160
     let [lo, hi] = [c.from, 1];
     if (c.over) {
       const under = lie(c.over.cluster);
-      lo = under.lo + under.share * c.over.column + step;
-      hi = under.lo + under.share * (c.over.to ?? c.over.column + 1);
+      // The column it was laid over may since have gone behind the "+N": it then lies over the last one showing, never past the day's edge.
+      const column = Math.min(c.over.column, under.boxes - 1);
+      lo = under.lo + under.share * column + step;
+      hi = under.lo + under.share * Math.min(under.boxes, Math.max(column + 1, c.over.to ?? 0));
     }
     const room = width * (hi - lo) - 8;
     // As many side by side as stay readable: each card at least SLIM wide and wide enough for the first word of what it shows. The rest go behind "+N".
