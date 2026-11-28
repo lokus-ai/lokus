@@ -924,7 +924,11 @@ pub fn assistant(
                 let done = run(&dir, root.as_deref(), name, &input, &|url: &str| open(url)).await;
                 // Sent now, not at the next minute: the answer says what the provider did.
                 let done = match done {
-                    Ok(value) if COMMANDS.iter().any(|c| c.name == name && c.writes) => {
+                    // Ending a sign-in changes nothing at a provider, so there is nothing to send.
+                    Ok(value)
+                        if name != "calendar.account.cancel"
+                            && COMMANDS.iter().any(|c| c.name == name && c.writes) =>
+                    {
                         let synced = crate::sync::run(&dir).await.unwrap_or(Value::Null);
                         Ok(json!({ "result": value, "sync": synced }))
                     }
