@@ -189,8 +189,9 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   const [freed, setFreed] = useState(0);
   useEffect(() => {
     if (open && !beside && !freed) setFreed(onRoom(true));
-    // Closed, or the window widened until week, event and assistant all fit: it comes back.
-    else if (!open || (freed && width - freed - (width - freed >= SIDE_FITS && side ? SIDE_WIDE : 0) - PANEL_WIDE >= BAR_MIN)) setFreed(onRoom(false));
+    // Closed, or the window widened until week, event and assistant all fit: it comes back
+    // (not while a field is being typed in: the assistant takes the keys when it appears).
+    else if (!open || (freed && !document.activeElement?.matches("input, textarea, [contenteditable]") && width - freed - (width - freed >= SIDE_FITS && side ? SIDE_WIDE : 0) - PANEL_WIDE >= BAR_MIN)) setFreed(onRoom(false));
   }, [open, beside, width]);
   useEffect(() => () => void onRoom(false), []);
   // The event panel leaves over a moment: the event it showed is kept that long.

@@ -509,7 +509,7 @@ locale's first weekday); an open event takes its own column while one such day s
 it (the open event's day is always among those shown), and only below that lies over the week, as
 the list on the left does when it has no room, and then the assistant folds away while the event
 is open and comes back when it closes, or as soon as the window is widened until week, event and
-assistant all fit (from a 1260-pixel window with the assistant at its usual 360); the bar gives up key hints,
+assistant all fit (from a 1260-pixel window with the assistant at its usual 360; not while a field is being typed in); the bar gives up key hints,
 then words for icons, then "Today" (which stays in the days menu), and never the time zone, "New"
 or the sync status. Overlapping events share the width as columns while each keeps 72 pixels, room for about two words; a day as wide as five such columns shows five, a narrower one fewer; where that would leave one event showing and the rest hidden, two are shown at 48 pixels each (one word), so a day, never narrower than 136 pixels, always shows at least two, since two cards and "+1" hide less than one card and "+2". A card's title takes at most two lines, broken between words only, then an ellipsis, and the time takes the line left over or is dropped; a word wider than its card is cut to fit and ends the title, so the words before it still show; and one
 widens into the columns to its right that are free while it lasts. An event that starts half an
