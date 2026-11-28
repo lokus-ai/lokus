@@ -157,9 +157,8 @@ export function EventPanel(p: Props) {
   const allDay = () => {
     if (e.all_day) {
       const [from, length] = hours.get(e.key) ?? [9 * 60, 30];
-      const day = dayStart(instant(start + DAY / 2, p.zone), p.zone);
-      // Counted from the day's first minute on the clock, which is 01:00 where midnight is skipped.
-      const at = addMinutes(day, from - minuteOfDay(day, p.zone), p.zone);
+      // The same clock time on its date, whatever the clocks do that day.
+      const at = instant(Date.parse(`${dateOf(instant(start + DAY / 2, p.zone), p.zone)}T00:00:00Z`) + from * 60_000, p.zone);
       return p.onChange({ all_day: false, start: stamp(at), end: stamp(at + length * 60_000) });
     }
     hours.set(e.key, [minuteOfDay(start, p.zone), Math.round((end - start) / 60_000)]);
