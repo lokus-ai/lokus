@@ -181,12 +181,12 @@ export function place(events: CalEvent[], day: number, next: number, width = 160
       hi = under.lo + under.share * (c.over.to ?? c.over.column + 1);
     }
     const room = width * (hi - lo) - 8;
-    // As many side by side as stay readable: each card at least SLIM wide and wide enough for the first word of what it shows. The rest go behind "+N".
+    // As many side by side as stay readable: each card at least SLIM wide, and a third or later one only while every card shown keeps the first word of its title whole. The rest go behind "+N".
     const strip = Math.min((hi - lo) * 0.4, (CHIP + 8) / width);
     const most = (taken: number) => {
       let n = Math.min(c.columns.length, Math.max(1, Math.floor((room - taken * width) / SLIM)));
       const card = () => ((hi - lo - taken) / n) * (width - 8) - 2;
-      while (n > 1 && card() < Math.max(SLIM, ...c.columns.slice(0, n).flat().map((p) => Math.min(WORD, word(p.event))))) n--;
+      while (n > 2 && card() < Math.max(SLIM, ...c.columns.slice(0, n).flat().map((p) => Math.min(WORD, word(p.event))))) n--;
       return n;
     };
     const fits = most(0) === c.columns.length;
@@ -231,16 +231,6 @@ export function place(events: CalEvent[], day: number, next: number, width = 160
     }
     home.set(item, cluster);
     seen.push(item);
-  }
-  // A group laid over a column that has since gone behind the "+N" goes behind it too, with whatever was laid over it.
-  for (let i = 0; i < clusters.length; i++) {
-    const c = clusters[i];
-    if (!c.over || c.over.column < lie(c.over.cluster).boxes) continue;
-    const under = c.over.cluster;
-    under.columns.push(...c.columns.flat().map((p) => [p]));
-    for (const o of clusters) if (o.over?.cluster === c) o.over = { cluster: under, column: under.columns.length - 1 };
-    clusters.splice(i, 1);
-    i = -1;
   }
   // One laid over a column widens into the columns to its right that hold nothing, beneath or laid over, while it lasts.
   for (const c of clusters) {
