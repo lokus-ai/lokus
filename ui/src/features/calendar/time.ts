@@ -116,11 +116,13 @@ export interface Placed {
 
 /** The least an event is drawn tall, in minutes: a quarter of an hour, which has room for its title. */
 const MIN_HEIGHT = 15;
-/** The least width an event is drawn beside another, in pixels: room for about two words. A day shows as many side by side as fit at that width; one more is laid over a column when it can be, and the rest are behind "+N". */
+/** The least width an event is drawn beside another, in pixels: room for about two words. Below it a later event is laid over a column rather than set beside it. */
 const FACE = 72;
-/** The least width when that would leave one event showing and the others hidden: room for one word. Two side by side beat one and "+2". */
+/** The least width of a card shown side by side with others: room for one short word ("Hiring", "Design") with the strip and the gap. */
 const SLIM = 48;
-/** How many events a width shows side by side: as many as keep two words each, and two when both still keep a word. */
+/** The most a card's first word can ask of its column: half of the narrowest day (136 pixels), so two always fit. A longer word is cut. */
+const WORD = 64;
+/** How many events a width holds side by side before a later one is laid over: as many as keep two words each, and two when both still keep a word. */
 const across = (room: number) => Math.max(1, Math.floor(room / FACE), Math.min(2, Math.floor(room / SLIM)));
 /** The least width of an event laid over a column, in pixels: its title's first word is whole. */
 const LAID = 64;
@@ -157,7 +159,7 @@ interface Cluster {
  * the day's right edge: those beneath keep their title line. Columns narrower than a word
  * (`width` is the day's width in pixels) are gathered into a "+N more".
  */
-export function place(events: CalEvent[], day: number, next: number, width = 160): { placed: Placed[]; more: More[] } {
+export function place(events: CalEvent[], day: number, next: number, width = 160, word: (e: CalEvent) => number = () => 0): { placed: Placed[]; more: More[] } {
   const minutes = (next - day) / MINUTE;
   const items: Placed[] = events
     .filter((e) => !e.all_day && Date.parse(e.start) < next && Date.parse(e.end) > day)
@@ -166,7 +168,8 @@ export function place(events: CalEvent[], day: number, next: number, width = 160
       const bottom = Math.min(minutes, (Date.parse(event.end) - day) / MINUTE);
       return { event, top, height: Math.max(MIN_HEIGHT, bottom - top), left: 0, right: 1, depth: 0, clear: 0 };
     })
-    .sort((a, b) => a.top - b.top || b.height - a.height);
+    // Of events with the same start and length, the one with the shorter first word goes first: it is the one a narrow column can show whole.
+    .sort((a, b) => a.top - b.top || b.height - a.height || word(a.event) - word(b.event));
   const step = STEP / width;
   const ends = (p: Placed) => p.top + p.height;
   /** Where a group lies across the day, as it stands: its edges, how many boxes it shows, each one's share, its "+N" strip. */
@@ -178,9 +181,17 @@ export function place(events: CalEvent[], day: number, next: number, width = 160
       hi = under.lo + under.share * (c.over.to ?? c.over.column + 1);
     }
     const room = width * (hi - lo) - 8;
-    const fits = c.columns.length <= across(room);
-    const boxes = fits ? c.columns.length : across(room - CHIP);
-    const chip = fits ? 0 : Math.min((hi - lo) * 0.4, (CHIP + 8) / width);
+    // As many side by side as stay readable: each card at least SLIM wide and wide enough for the first word of what it shows. The rest go behind "+N".
+    const strip = Math.min((hi - lo) * 0.4, (CHIP + 8) / width);
+    const most = (taken: number) => {
+      let n = Math.min(c.columns.length, Math.max(1, Math.floor((room - taken * width) / SLIM)));
+      const card = () => ((hi - lo - taken) / n) * (width - 8) - 2;
+      while (n > 1 && card() < Math.max(SLIM, ...c.columns.slice(0, n).flat().map((p) => Math.min(WORD, word(p.event))))) n--;
+      return n;
+    };
+    const fits = most(0) === c.columns.length;
+    const boxes = fits ? c.columns.length : most(strip);
+    const chip = fits ? 0 : strip;
     return { lo, hi, boxes, share: (hi - lo - chip) / boxes, chip };
   };
   const clusters: Cluster[] = [];

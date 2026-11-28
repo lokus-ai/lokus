@@ -222,7 +222,12 @@ export function Grid({ days, zone, events, selected, overlays, zoneLabel, colorO
     onNew(`${dates[a]}T00:00:00Z`, `${nextDate(dates[b])}T00:00:00Z`, undefined, true);
   };
 
-  const laid = days.map((day, i) => place(shown, day, days[i + 1] ?? addDays(day, 1, zone), dayWidth));
+  // How wide a card must be for its first word to show whole at the small size: the word, the strip and the gap.
+  const firstWord = (e: CalEvent) => {
+    const w = (e.title || "(No title)").split(/\s+/)[0];
+    return Math.ceil((widthOf(w) * 10.5) / 12 - 0.21 * w.length) + 9;
+  };
+  const laid = days.map((day, i) => place(shown, day, days[i + 1] ?? addDays(day, 1, zone), dayWidth, firstWord));
   const weekend = (day: number) => [0, 6].includes(weekday(day + DAY / 2, zone));
   const hourName = (h: number) => new Date(Date.UTC(2026, 0, 5, h)).toLocaleTimeString([], { timeZone: "UTC", hour: "numeric" });
 
@@ -317,14 +322,32 @@ export function Grid({ days, zone, events, selected, overlays, zoneLabel, colorO
                   const room = Math.floor((face - (tight ? 3 : 5)) / line);
                   const short = room < 2;
                   const dragged = drag?.event?.key === e.key && drag.moved;
-                  // The title takes up to two lines, broken between words only, and the time the line it left: the title beats the time.
-                  // A word wider than the card ends the title there, cut to fit, so the words before it still show.
-                  const over = (w: string) => widthOf(w) * (wide < 72 ? 10.5 / 12 : wide < 96 ? 11 / 12 : 1) - (wide < 72 ? 0.21 * w.length : 0) > wide - (wide < 72 ? 6 : wide < 96 ? 9.5 : 16);
+                  // The title is whole words: up to two lines of them, or the one line of a short event, then "…"; the time takes what room is left, so the title beats it.
+                  const over = (w: string) => widthOf(w) * (wide < 72 ? 10.5 / 12 : wide < 96 || tall < 18 ? 11 / 12 : 1) - (wide < 72 ? 0.21 * w.length : 0) > wide - (wide < 72 ? 8 : wide < 96 ? 10.5 : 17);
                   const all = (e.title || "(No title)").split(/\s+/);
-                  const long = short ? -1 : all.findIndex(over);
-                  let cut = long < 0 ? "" : all[long];
-                  while (cut.length > 1 && over(`${cut}…`)) cut = cut.slice(0, -1);
-                  const title = long < 0 ? e.title || "(No title)" : [...all.slice(0, long), `${cut}…`].join(" ");
+                  const rows: string[] = [];
+                  let used = 0;
+                  for (const lines = short ? 1 : Math.min(2, room); rows.length < lines && used < all.length; ) {
+                    let row = "";
+                    for (let next = all[used]; used < all.length && !over(next); next = `${row} ${all[used]}`) (row = next), used++;
+                    if (row) rows.push(row);
+                    else if (rows.length) break;
+                    else {
+                      // A first word wider than the card is cut to fit and ends the title.
+                      let cut = all[0];
+                      while (cut.length > 1 && over(`${cut}…`)) cut = cut.slice(0, -1);
+                      rows.push(cut);
+                      used = all.length - 1;
+                      break;
+                    }
+                  }
+                  // Words left over are said by "…", where the last line has room for it; a card too narrow for that keeps its whole word instead.
+                  const last = rows.length - 1;
+                  if (used < all.length) {
+                    while (over(`${rows[last]}…`) && rows[last].includes(" ")) rows[last] = rows[last].slice(0, rows[last].lastIndexOf(" "));
+                    if (!over(`${rows[last]}…`)) rows[last] += "…";
+                  }
+                  const title = rows.join(" ");
                   const words = (
                     <>
                       <b className={short ? "one" : ""} style={short ? undefined : { WebkitLineClamp: 2 }}>{title}</b>

@@ -51,7 +51,7 @@ interface Props {
 }
 
 /** A text field that keeps what is typed until it is left, then hands it on once. `grow` wraps and is as tall as its text. */
-function Text({ value, placeholder, onCommit, className, focus, grow, label }: { value: string; placeholder: string; onCommit: (v: string) => void; className?: string; focus?: boolean; grow?: boolean; label?: string }) {
+function Text({ value, placeholder, onCommit, className, focus, grow, label, tip }: { value: string; placeholder: string; onCommit: (v: string) => void; className?: string; focus?: boolean; grow?: boolean; label?: string; tip?: string }) {
   const [text, setText] = useState(value);
   const field = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
   useEffect(() => setText(value), [value]);
@@ -70,6 +70,7 @@ function Text({ value, placeholder, onCommit, className, focus, grow, label }: {
     value: text,
     placeholder,
     "aria-label": label ?? placeholder,
+    title: tip,
     onChange: (e: { target: { value: string } }) => setText(e.target.value),
     onBlur: () => text !== value && onCommit(text),
     onKeyDown: (e: React.KeyboardEvent) => {
@@ -183,7 +184,7 @@ export function EventPanel(p: Props) {
       </header>
 
       <div className="cal-panel-body">
-        {can ? <Text grow className="cal-title" value={e.title} placeholder="Title" focus={p.draft} onCommit={(title) => p.onChange({ title })} /> : <h2 className="cal-title">{e.title || "(No title)"}</h2>}
+        {can ? <Text grow className="cal-title" value={e.title} placeholder="Title" tip={e.title || undefined} focus={p.draft} onCommit={(title) => p.onChange({ title })} /> : <h2 className="cal-title" title={e.title || undefined}>{e.title || "(No title)"}</h2>}
         {repeating && (
           <div className="segmented cal-scope" title="What a change, a reply or a delete applies to">
             <button className={p.scope === "this" ? "active" : ""} onClick={() => p.onScope("this")}>

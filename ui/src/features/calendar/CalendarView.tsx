@@ -27,6 +27,8 @@ const WEEK_STARTS = (() => {
     return 1;
   }
 })();
+/** What a sign-in button says while the sign-in is open in the browser: pressing it starts the sign-in again. */
+const WAITING = "Start sign-in again";
 const DAY_MIN = 136;
 /** Calendar widths at which the list on the left, and the event on the right, fit beside the week. */
 const SIDE_FITS = 1230;
@@ -342,15 +344,18 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
       fail(e);
     }
   };
+  // A sign-in left unfinished in the browser can be started again at once: the newer one takes the older one's place.
+  const attempt = useRef(0);
   const connect = async (provider: "google" | "microsoft") => {
+    const mine = ++attempt.current;
     setConnecting(provider);
     try {
       await runCalendar("calendar.account.add", { provider });
       await refresh();
     } catch (e) {
-      fail(e);
+      if (mine === attempt.current) fail(e);
     }
-    setConnecting(null);
+    if (mine === attempt.current) setConnecting(null);
   };
   const findTime = async (minutes: number) => {
     const emails = [...people, ...members.filter((m) => shownMembers.includes(m.member)).map((m) => m.member)];
@@ -430,20 +435,24 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   const offered = ([["google", "Google Calendar"], ["microsoft", "Microsoft 365"]] as ["google" | "microsoft", string][]).filter(([id]) => available[id]);
   const connectors = offered.length ? (
     offered.map(([id, name]) => (
-      <button key={id} className="cal-button" disabled={!!connecting} onClick={() => void connect(id)}>
-        <Icon name="plus" size={14} /> {connecting === id ? "Finish in your browser…" : name}
+      <button key={id} className="cal-button" disabled={!!connecting && connecting !== id} onClick={() => void connect(id)}>
+        <Icon name="plus" size={14} /> {connecting === id ? WAITING : name}
       </button>
     ))
-  ) : (
-    <small>This build of Lokus cannot connect a calendar yet.</small>
-  );
+  ) : null;
   if (!status.accounts.length) {
     return (
       <div className="calendar cal-empty">
         <Icon name="calendar" size={28} />
         <h2>Calendar</h2>
-        <p>Connect a calendar to see your week, invite people and book time with your team.</p>
-        <div>{connectors}</div>
+        {connectors ? (
+          <>
+            <p>Connect a calendar to see your week, invite people and book time with your team.</p>
+            <div>{connectors}</div>
+          </>
+        ) : (
+          <p>This build of Lokus cannot connect a calendar yet.</p>
+        )}
         {available.stand_in && <small>Development: a local stand-in answers, not the real services.</small>}
       </div>
     );
@@ -533,8 +542,8 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
                 </button>
               </div>
               {!a.signed_in && (
-                <button className="cal-button cal-signin" disabled={!!connecting} title={`Signed out of ${a.email}. Sign in again in your browser.`} onClick={() => void connect(a.provider)}>
-                  {connecting === a.provider ? "Finish in your browser…" : "Sign in again"}
+                <button className="cal-button cal-signin" disabled={!!connecting && connecting !== a.provider} title={`Signed out of ${a.email}. Sign in again in your browser.`} onClick={() => void connect(a.provider)}>
+                  {connecting === a.provider ? WAITING : "Sign in again"}
                 </button>
               )}
               {status.calendars
@@ -555,17 +564,16 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
             </section>
           ))}
           {offered.length === 1 ? (
-            <button className="cal-pick" disabled={!!connecting} title={`Add a ${offered[0][1]} account`} onClick={() => void connect(offered[0][0])}>
+            <button className="cal-pick" title={connecting ? "The sign-in is open in your browser. Click to start it again." : `Add a ${offered[0][1]} account`} onClick={() => void connect(offered[0][0])}>
               <Icon name="plus" size={14} />
-              <span>{connecting ? "Finish in your browser…" : "Add calendar account"}</span>
+              <span>{connecting ? WAITING : "Add calendar account"}</span>
             </button>
           ) : offered.length ? (
             <Pick
               actions
               icon="plus"
               value=""
-              disabled={!!connecting}
-              label={connecting ? "Finish in your browser…" : "Add calendar account"}
+              label={connecting ? WAITING : "Add calendar account"}
               title="Add calendar account"
               options={offered}
               onChange={(provider) => void connect(provider as "google" | "microsoft")}
