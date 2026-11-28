@@ -52,7 +52,7 @@ interface Props {
 
 /** A text field that keeps what is typed until it is left, then hands it on once. `grow` wraps and is as tall as its text. */
 /** The hours an event had before it was made all-day here (minutes into its day, minutes long): switching back returns them. */
-const hours = new Map<string, [number, number]>();
+export const hours = new Map<string, [number, number]>();
 
 function Text({ value, placeholder, onCommit, className, focus, grow, label, tip }: { value: string; placeholder: string; onCommit: (v: string) => void; className?: string; focus?: boolean; grow?: boolean; label?: string; tip?: string }) {
   const [text, setText] = useState(value);
@@ -160,7 +160,7 @@ export function EventPanel(p: Props) {
       const at = addMinutes(dayStart(instant(start + DAY / 2, p.zone), p.zone), from, p.zone);
       return p.onChange({ all_day: false, start: stamp(at), end: stamp(at + length * 60_000) });
     }
-    hours.set(e.key, [Math.round((start - dayStart(start, p.zone)) / 60_000), Math.round((end - start) / 60_000)]);
+    hours.set(e.key, [minuteOfDay(start, p.zone), Math.round((end - start) / 60_000)]);
     const first = Date.parse(`${dateOf(start, p.zone)}T00:00:00Z`);
     const last = Date.parse(`${dateOf(Math.max(start, end - 1), p.zone)}T00:00:00Z`);
     p.onChange({ all_day: true, start: stamp(first), end: stamp(last + DAY) });
