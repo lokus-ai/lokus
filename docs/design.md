@@ -585,7 +585,7 @@ turned off in the assistant's settings.
 | Command | Does |
 |---|---|
 | `calendar.status` | accounts, calendars, what is waiting |
-| `calendar.account.add`, `calendar.account.cancel`, `calendar.account.remove` | connect (browser sign-in), stop waiting for one, disconnect |
+| `calendar.account.add`, `calendar.account.cancel`, `calendar.account.remove` | connect (browser sign-in), stop waiting for one (the assistant asks first, as for any change), disconnect |
 | `calendar.calendars.set` | hide or show, colour, default |
 | `calendar.events`, `calendar.event.get` | read the local copy |
 | `calendar.event.create`, `.update`, `.delete`, `.reply` | change an event |
