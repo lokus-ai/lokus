@@ -232,6 +232,16 @@ export function place(events: CalEvent[], day: number, next: number, width = 160
     home.set(item, cluster);
     seen.push(item);
   }
+  // A group laid over a column that has since gone behind the "+N" goes behind it too, with whatever was laid over it.
+  for (let i = 0; i < clusters.length; i++) {
+    const c = clusters[i];
+    if (!c.over || c.over.column < lie(c.over.cluster).boxes) continue;
+    const under = c.over.cluster;
+    under.columns.push(...c.columns.flat().map((p) => [p]));
+    for (const o of clusters) if (o.over?.cluster === c) o.over = { cluster: under, column: under.columns.length - 1 };
+    clusters.splice(i, 1);
+    i = -1;
+  }
   // One laid over a column widens into the columns to its right that hold nothing, beneath or laid over, while it lasts.
   for (const c of clusters) {
     if (!c.over) continue;
