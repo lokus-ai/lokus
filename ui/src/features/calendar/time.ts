@@ -177,10 +177,8 @@ export function place(events: CalEvent[], day: number, next: number, width = 160
     let [lo, hi] = [c.from, 1];
     if (c.over) {
       const under = lie(c.over.cluster);
-      // The column it was laid over may since have gone behind the "+N": it then lies over the last one showing, never past the day's edge.
-      const column = Math.min(c.over.column, under.boxes - 1);
-      lo = under.lo + under.share * column + step;
-      hi = under.lo + under.share * Math.min(under.boxes, Math.max(column + 1, c.over.to ?? 0));
+      lo = under.lo + under.share * c.over.column + step;
+      hi = under.lo + under.share * (c.over.to ?? c.over.column + 1);
     }
     const room = width * (hi - lo) - 8;
     // As many side by side as stay readable: each card at least SLIM wide and wide enough for the first word of what it shows. The rest go behind "+N".
@@ -233,6 +231,16 @@ export function place(events: CalEvent[], day: number, next: number, width = 160
     }
     home.set(item, cluster);
     seen.push(item);
+  }
+  // A group laid over a column that has since gone behind the "+N" goes behind it too, with whatever was laid over it.
+  for (let i = 0; i < clusters.length; i++) {
+    const c = clusters[i];
+    if (!c.over || c.over.column < lie(c.over.cluster).boxes) continue;
+    const under = c.over.cluster;
+    under.columns.push(...c.columns.flat().map((p) => [p]));
+    for (const o of clusters) if (o.over?.cluster === c) o.over = { cluster: under, column: under.columns.length - 1 };
+    clusters.splice(i, 1);
+    i = -1;
   }
   // One laid over a column widens into the columns to its right that hold nothing, beneath or laid over, while it lasts.
   for (const c of clusters) {
