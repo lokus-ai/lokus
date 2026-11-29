@@ -231,7 +231,7 @@ div.cal-person { color: var(--fg); }
 .cal-times { flex: 1; min-width: 0; display: flex; align-items: center; gap: 2px; font-variant-numeric: tabular-nums; }
 .cal-times .icon { color: var(--fg-3); margin: 0 2px; }
 .cal-times small { margin-left: 6px; color: var(--fg-3); font-size: var(--text-caption); white-space: nowrap; }
-.calendar input.cal-time { width: 76px; flex: none; font-variant-numeric: tabular-nums; }
+.calendar input.cal-time { width: calc(8ch + 18px); min-width: 76px; flex: none; font-variant-numeric: tabular-nums; }
 .cal-times .cal-value { padding: 0 8px; }
 .cal-date { margin: 2px 0 6px 32px; border-radius: var(--radius-md); box-shadow: inset 0 0 0 1px var(--border); }
 .cal-date .cal-month { padding: 6px 8px 8px; }
@@ -383,7 +383,7 @@ div.cal-person { color: var(--fg); }
 .cal-panel.leaving { animation: cal-panel-out 140ms ease-in forwards; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { .cal-panel, .cal-panel.leaving { animation: none; } }
 /* What is waiting or was refused: at the foot of the panel, so it never pushes a button from under the pointer. */
-.cal-foot { position: sticky; bottom: -12px; margin-top: auto; padding: 8px 0 12px; background: var(--bg); }
+.cal-foot { flex: none; padding: 8px 8px 10px; border-top: 1px solid var(--border); }
 .cal-foot .cal-refused { margin: 0; }
 /* The calendar's menus with a colour dot before a choice. */
 .cal-menu button { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }

@@ -35,6 +35,9 @@ const BAR_MIN = 600;
 const kept = (name: string, fallback: string) => localStorage.getItem(`lokus.calendar.${name}`) ?? fallback;
 const keep = (name: string, value: string) => localStorage.setItem(`lokus.calendar.${name}`, value);
 
+/** A new event not yet made: it outlives the calendar being left for another tab, and is there on coming back. */
+let unsaved: CalEvent | null = null;
+
 interface Props {
   onOpen: (path: string) => void;
   onNotice: (message: string) => void;
@@ -56,8 +59,9 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   const [zone, setZone] = useState(() => kept("zone", localZone));
   const [count, setCount] = useState(() => Number(kept("days", "7")));
   const [anchor, setAnchor] = useState(() => Date.now());
-  const [selected, setSelected] = useState<string | null>(null);
-  const [draft, setDraft] = useState<CalEvent | null>(null);
+  const [selected, setSelected] = useState<string | null>(() => (unsaved ? DRAFT : null));
+  const [draft, setDraft] = useState<CalEvent | null>(unsaved);
+  useEffect(() => void (unsaved = draft), [draft]);
   const [scope, setScope] = useState<Scope>("this");
   const [people, setPeople] = useState<string[]>(() => JSON.parse(kept("people", "[]")) as string[]);
   const [shownMembers, setShownMembers] = useState<string[]>([]);
@@ -132,7 +136,14 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   /** The day of the open event while its panel lies over the week. */
   const [pin, setPin] = useState<number | null>(null);
   // As many days as fit readably: never thin columns. A week steps down to 5, 3, 2, then a day.
-  const room = Math.max(1, Math.floor((weekWidth - 56) / DAY_MIN));
+  // An event opened beside the week narrows its days and does not take any away: the days in view stay the same ones.
+  const roomNow = Math.max(1, Math.floor((weekWidth - 56) / DAY_MIN));
+  const roomFree = useRef(roomNow);
+  // Whether an event's panel was drawn last time (it is known further down, once the event is).
+  const panelDrawn = useRef(false);
+  const panelOpen = panelDrawn.current;
+  if (!panelOpen) roomFree.current = roomNow;
+  const room = panelOpen && beside ? Math.max(roomNow, Math.min(roomFree.current, Math.floor((weekWidth + panelNow - 56) / DAY_MIN))) : roomNow;
   const fit = count <= room ? count : count === 7 ? ([5, 3, 2, 1].find((n) => n <= room) ?? 1) : room;
 
   // A week that shows only its working days still turns a whole week at a time, from its first day.
@@ -241,6 +252,7 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
     return () => window.clearTimeout(done);
   }, [current?.key]);
   const panel = current ?? left;
+  panelDrawn.current = !!panel;
   // A change in how many days are shown is eased in.
   const held = useRef<{ day: string; left: number; at: number } | null>(null);
   useLayoutEffect(() => {
@@ -300,19 +312,22 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   const [richOf, setRich] = useState<{ key: string; of: string; blocks: CalBlock[]; source?: string } | null>(null);
   // Just edited, the notes show as they last read until they are read again: never as their source.
   const rich = richOf && panel && richOf.key === panel.key && panel.description ? richOf.blocks : [];
+  // For a date of a series: the series' own guests and notes, which is what "All events" shows and changes.
+  const [wholeOf, setWhole] = useState<{ key: string; guests: CalEvent["guests"]; description: string; rich: CalBlock[]; source?: string } | null>(null);
   useEffect(() => {
     setSeriesReply(null);
     if (!current || selected === DRAFT || (!current.series && !current.description)) return;
     let stale = false;
-    void runCalendar<{ series_reply: string | null; held_scope: Scope | null; rich: CalBlock[]; source?: string }>("calendar.event.get", { key: current.key }).then((r) => {
+    void runCalendar<{ series_reply: string | null; held_scope: Scope | null; rich: CalBlock[]; source?: string; whole: { guests: CalEvent["guests"]; description: string; rich: CalBlock[]; source?: string } | null }>("calendar.event.get", { key: current.key }).then((r) => {
       if (stale) return;
+      setWhole(r.whole ? { key: current.key, ...r.whole } : null);
       setRich({ key: current.key, of: current.description, blocks: r.rich ?? [], source: r.source });
       setSeriesReply(r.series_reply);
       // Unsent changes made for all events: the panel opens on "All events", which is what "Send update" sends.
       if (r.held_scope === "all") setScope("all");
     }, () => undefined);
     return () => void (stale = true);
-  }, [current?.key, current?.reply, current?.queued, current?.pending, current?.description]);
+  }, [current?.key, current?.reply, current?.queued, current?.pending, current?.description, current?.guests.map((g) => g.email + g.optional).join()]);
 
   const select = (key: string | null) => {
     // Where the day of the event being opened stands now: if the panel leaves room for fewer days, the week eases from there.
@@ -377,6 +392,8 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
       const { meeting, repeat, ...rest } = fields;
       return setDraft({ ...draft, ...(rest as Partial<CalEvent>), ...(meeting === undefined ? {} : { want_meeting: !!meeting }), ...(repeat === undefined ? {} : { repeat: (repeat as string) || null }) });
     }
+    // "All events" shows the series' guests: the list just given is shown at once, so the next change starts from it and not from the one before.
+    if (current && scope === "all" && fields.guests && wholeOf?.key === current.key) setWhole({ ...wholeOf, guests: fields.guests as CalEvent["guests"] });
     if (current) void act("calendar.event.update", { key: current.key, scope, ...fields });
   };
   /** The event last made here: a crowded slot shows it rather than putting it behind "+N" at once. */
@@ -509,7 +526,8 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
     const typing = e.target instanceof HTMLElement && (e.target.closest("input, textarea, select, [contenteditable]") || !e.target.closest(".calendar, body"));
     // Sending and Escape are the calendar's only from inside it or with nothing focused: on a field, a button or a tab outside (the assistant), they are theirs.
     // A button pressed out there keeps no focus on macOS, so the last press or focus says where the person is.
-    const bare = e.target === document.body || e.target === document.documentElement;
+    // A field that kept what was typed and left the page with this very key (the notes) says nothing of where it was either.
+    const bare = e.target === document.body || e.target === document.documentElement || (e.target instanceof Node && !e.target.isConnected);
     const outside = bare ? away.current : !(e.target instanceof Element && e.target.closest(".calendar"));
     if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
       if (outside) return;
@@ -553,6 +571,7 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   }, []);
 
   if (!status) return <div className="calendar" />;
+  const whole = scope === "all" && panel?.series && wholeOf?.key === panel.key && selected !== DRAFT ? wholeOf : null;
   const available = status.available;
   // Only the services this build can sign in to are offered; one that cannot is not shown at all.
   const offered = ([["google", "Google Calendar"], ["microsoft", "Microsoft 365"]] as ["google" | "microsoft", string][]).filter(([id]) => available[id]);
@@ -853,11 +872,11 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
       {panel ? (
         <EventPanel
           refused={refused}
-          rich={rich}
-          source={rich.length ? richOf?.source : undefined}
+          rich={whole ? whole.rich : rich}
+          source={whole ? whole.source : rich.length ? richOf?.source : undefined}
           people={guestOffers}
           key={panel.key}
-          event={panel}
+          event={whole ? { ...panel, guests: whole.guests, description: whole.description } : panel}
           leaving={!current}
           seriesReply={seriesReply}
           draft={panel.key === DRAFT || selected === DRAFT}

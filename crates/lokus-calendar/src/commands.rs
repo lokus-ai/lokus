@@ -341,6 +341,50 @@ fn create(dir: &Path, args: &Value) -> Result<Value> {
     Ok(json!({ "event": store.event(&event.key)? }))
 }
 
+/// What "All events" shows on a date of a series: the series' guests and notes, with what is
+/// held here for the whole series. The date's own guests and notes are not the series'.
+fn whole(store: &Store, shown: &Event) -> Result<Option<(Vec<Guest>, String)>> {
+    if shown.series.is_none() {
+        return Ok(None);
+    }
+    let Some((mut guests, mut notes)) = store.series_whole(shown)? else {
+        return Ok(None);
+    };
+    // What is held for the whole series, or sent to it and still on its way to this date.
+    let mut changed = store
+        .held(&shown.key)?
+        .filter(|h| h.scope == "all")
+        .map(|h| h.changed)
+        .unwrap_or_default();
+    if store
+        .waiting()?
+        .iter()
+        .any(|q| q.key == shown.key && (q.body["scope"] == "all" || !q.body["after"].is_null()))
+    {
+        changed.push("guests".to_string());
+    }
+    if let (false, Some(base)) = (changed.is_empty(), store.stored(&shown.key)?) {
+        let has = |e: &Event, who: &str| e.guests.iter().any(|g| g.email.eq_ignore_ascii_case(who));
+        if changed.iter().any(|c| c == "guests") {
+            guests.retain(|g| !has(&base, &g.email) || has(shown, &g.email));
+            for g in &shown.guests {
+                match guests
+                    .iter_mut()
+                    .find(|w| w.email.eq_ignore_ascii_case(&g.email))
+                {
+                    Some(w) => w.optional = g.optional,
+                    None if !has(&base, &g.email) => guests.push(g.clone()),
+                    None => {}
+                }
+            }
+        }
+        if changed.iter().any(|c| c == "description") {
+            notes.clone_from(&shown.description);
+        }
+    }
+    Ok(Some((guests, notes)))
+}
+
 fn update(dir: &Path, args: &Value) -> Result<Value> {
     let store = Store::open(dir)?;
     let k = need(args, "key")?;
@@ -352,6 +396,36 @@ fn update(dir: &Path, args: &Value) -> Result<Value> {
         .ok_or_else(|| bad("That event is no longer there."))?;
     let mut event = shown.clone();
     apply(&mut event, args)?;
+    let series = if scope == "all" {
+        whole(&store, &shown)?
+    } else {
+        None
+    };
+    if let (Some(typed), Some((_, notes))) = (args["description"].as_str(), &series) {
+        // "All events" showed the series' notes: what was typed is those, changed.
+        event.description = rich::kept(notes, typed);
+    }
+    if let (false, Some((whole, _))) = (args["guests"].is_null(), series) {
+        // "All events" showed the series' guests, and the list given is that one changed. Who
+        // was added to it or taken off it is added to or taken off this date's own list, which
+        // is what is kept here; sending works the series' list out from the same difference.
+        let has = |l: &[Guest], who: &str| l.iter().any(|g| g.email.eq_ignore_ascii_case(who));
+        let given = std::mem::replace(&mut event.guests, shown.guests.clone());
+        event
+            .guests
+            .retain(|g| !has(&whole, &g.email) || has(&given, &g.email));
+        for g in given {
+            match event
+                .guests
+                .iter_mut()
+                .find(|e| e.email.eq_ignore_ascii_case(&g.email))
+            {
+                Some(e) => e.optional = g.optional,
+                None if !has(&whole, &g.email) => event.guests.push(g),
+                None => {}
+            }
+        }
+    }
     if !shown.mine {
         // A guest may do one thing to someone else's event: invite more people, when the organiser allows it.
         let had = |email: &str| {
@@ -848,7 +922,16 @@ async fn run_one(
                 .map(|e| rich::rich(&e.description))
                 .unwrap_or_default();
             let source = event.as_ref().map(|e| rich::source(&e.description));
+            // For a date of a series: what "All events" shows instead of the date's own.
+            let whole = match &event {
+                Some(e) => whole(&store, e)?.map(|(guests, notes)| {
+                    json!({ "guests": guests, "description": notes,
+                        "rich": rich::rich(&notes), "source": rich::source(&notes) })
+                }),
+                None => None,
+            };
             Ok(json!({
+                "whole": whole,
                 "event": event,
                 "rich": rich,
                 "source": source,

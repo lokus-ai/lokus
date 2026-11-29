@@ -85,12 +85,14 @@ const PLAIN = { autoCorrect: "off", autoCapitalize: "off", autoComplete: "off", 
 /** Counts the changes the provider or the rules refused. */
 const Refused = createContext(0);
 
-function Text({ value, placeholder, onCommit, onRest, className, focus, grow, label, tip, exact }: { exact?: boolean; onRest?: () => void; value: string; placeholder: string; onCommit: (v: string) => void; className?: string; focus?: boolean; grow?: boolean; label?: string; tip?: string }) {
+function Text({ value, placeholder, onCommit, onRest, className, focus, grow, label, tip, exact, lines, live }: { exact?: boolean; /** A new event's field: kept as it is typed, so leaving the calendar mid-word loses nothing. */ live?: boolean; /** Notes: Enter is a new line; leaving the field or Mod-Enter keeps what was typed. */ lines?: boolean; onRest?: () => void; value: string; placeholder: string; onCommit: (v: string) => void; className?: string; focus?: boolean; grow?: boolean; label?: string; tip?: string }) {
   const [text, setText] = useState(value);
   const field = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
   // A change that was refused leaves the event as it was: the field shows that again, not what was typed.
   const refused = useContext(Refused);
   const dropped = useRef(false);
+  /** What a live field held when it was entered: Escape goes back to it. */
+  const began = useRef(value);
   useEffect(() => setText(value), [value, refused]);
   useEffect(() => {
     if (focus) field.current?.focus();
@@ -110,13 +112,14 @@ function Text({ value, placeholder, onCommit, onRest, className, focus, grow, la
     title: tip,
     // Said again only when the field does not show all of it.
     "data-cut": tip ? "" : undefined,
-    onChange: (e: { target: { value: string } }) => setText(e.target.value),
+    onFocus: () => void (began.current = value),
+    onChange: (e: { target: { value: string } }) => (setText(e.target.value), live && onCommit(e.target.value)),
     // Left as it was, nothing is handed on: an untouched field writes nothing.
     onBlur: () => (text !== value && !dropped.current ? onCommit(text) : onRest?.(), (dropped.current = false)),
     onKeyDown: (e: React.KeyboardEvent) => {
-      if (e.key === "Enter" && !e.shiftKey) (e.preventDefault(), (e.target as HTMLElement).blur());
+      if (e.key === "Enter" && !e.shiftKey && !(lines && !e.metaKey && !e.ctrlKey)) (e.preventDefault(), (e.target as HTMLElement).blur());
       // Escape gives up what was typed in this field and nothing more; pressed again, with no field open, it closes the event.
-      if (e.key === "Escape") (e.preventDefault(), (dropped.current = true), setText(value), (e.target as HTMLElement).blur());
+      if (e.key === "Escape") (e.preventDefault(), (dropped.current = true), setText(live ? began.current : value), live && onCommit(began.current), (e.target as HTMLElement).blur());
     },
     // A time or an address is not prose: the system does not correct or capitalise it.
     ...(exact && PLAIN),
@@ -252,6 +255,8 @@ function Fields(p: Props) {
       })}
     </div>
   );
+  // The row below slides under the pointer when a guest is removed: a second click within half a second removes nobody.
+  const removedAt = useRef(0);
   // Escape in "Add guest" gives up what was typed: the blur that follows adds nobody.
   const givenUp = useRef(false);
   const addGuest = (picked?: string) => {
@@ -349,7 +354,7 @@ function Fields(p: Props) {
 
       <div className="cal-panel-body">
         {can ? (
-          <Text grow className="cal-title" value={e.title} placeholder="Title" tip={e.title || undefined} focus={p.draft} onCommit={(title) => p.onChange({ title })} />
+          <Text grow live={p.draft} className="cal-title" value={e.title} placeholder="Title" tip={e.title || undefined} focus={p.draft} onCommit={(title) => p.onChange({ title })} />
         ) : (
           <h2 className="cal-title" title={e.title || undefined} data-cut="">
             {e.title || "(No title)"}
@@ -435,7 +440,7 @@ function Fields(p: Props) {
             const under = [organizer && "Organizer", g.optional && "Optional", g.name && g.email].filter(Boolean).join(" · ");
             return (
               <Fragment key={g.email}>
-                <div className="cal-guest" tabIndex={0} title={[g.name, g.email, REPLY[g.reply ?? "needsAction"]].filter(Boolean).join(" · ")}>
+                <div className="cal-guest" tabIndex={0} data-side="" title={[g.name, g.email, REPLY[g.reply ?? "needsAction"]].filter(Boolean).join(" · ")}>
                   <span className="cal-avatar" style={{ "--c": hue(g.email) } as React.CSSProperties}>
                     {initial(g)}
                     {g.reply && g.reply !== "needsAction" && (
@@ -458,7 +463,7 @@ function Fields(p: Props) {
                     <Icon name={copied === g.email ? "check" : "copy"} size={12} />
                   </button>
                   {can && (
-                    <button className="cal-icon" title="Remove guest" onClick={() => guests(e.guests.filter((x) => x.email !== g.email))}>
+                    <button className="cal-icon" title="Remove guest" onClick={() => Date.now() - removedAt.current > 500 && ((removedAt.current = Date.now()), guests(e.guests.filter((x) => x.email !== g.email)))}>
                       <Icon name="close" size={12} />
                     </button>
                   )}
@@ -546,12 +551,12 @@ function Fields(p: Props) {
             )}
           </Row>
           <Row icon="place" top>
-            {can ? <Text grow value={e.location} placeholder="Location" onCommit={(location) => p.onChange({ location })} /> : e.location ? <span className="cal-value wrap">{e.location}</span> : <span className="cal-value muted">No location</span>}
+            {can ? <Text grow live={p.draft} value={e.location} placeholder="Location" onCommit={(location) => p.onChange({ location })} /> : e.location ? <span className="cal-value wrap">{e.location}</span> : <span className="cal-value muted">No location</span>}
           </Row>
           {
             <Row icon="text" top>
-              {can && (writing || !e.description) ? (
-                <Text key={writing ? "w" : "e"} grow focus={writing} onRest={() => setWriting(false)} value={p.source ?? e.description} placeholder="Description" onCommit={(description) => (setWriting(false), p.onChange({ description }))} />
+              {can && (writing || !e.description || p.draft) ? (
+                <Text key={p.draft ? "d" : writing ? "w" : "e"} grow lines live={p.draft} focus={writing} onRest={() => setWriting(false)} value={p.source ?? e.description} placeholder="Description" onCommit={(description) => (setWriting(false), p.onChange({ description }))} />
               ) : p.rich.length ? (
                 <Rich blocks={p.rich} onEdit={can ? () => setWriting(true) : undefined} />
               ) : (
@@ -617,31 +622,31 @@ function Fields(p: Props) {
             </Row>
           )}
         </section>
-        {(e.error || e.queued) && (
-          // What is waiting or was refused sits at the foot, so nothing above it moves when it comes and goes.
-          <div className="cal-foot">
-            {e.error && (
-              <div className="cal-refused" role="alert">
-                <small>{/[.!?]$/.test(e.error) && e.error.length < 90 && !/[{}<>]/.test(e.error) ? e.error : "The provider did not accept this change."}</small>
-                <div>
-                  <button className="cal-button" onClick={p.onRetry}>
-                    Retry
-                  </button>
-                  <button className="link" onClick={p.onDiscard}>
-                    Discard
-                  </button>
-                </div>
-              </div>
-            )}
-            {e.queued && !e.error && <p className="cal-waiting">Waiting to be sent to {account?.provider === "microsoft" ? "Microsoft 365" : "Google Calendar"}.</p>}
-          </div>
-        )}
       </div>
 
+      {(e.error || e.queued) && (
+        // What is waiting or was refused sits under the rows, in a strip of its own: no row moves and none is covered.
+        <div className="cal-foot">
+          {e.error && (
+            <div className="cal-refused" role="alert">
+              <small>{/[.!?]$/.test(e.error) && e.error.length < 90 && !/[{}<>]/.test(e.error) ? e.error : "The provider did not accept this change."}</small>
+              <div>
+                <button className="cal-button" onClick={p.onRetry}>
+                  Retry
+                </button>
+                <button className="link" onClick={p.onDiscard}>
+                  Discard
+                </button>
+              </div>
+            </div>
+          )}
+          {e.queued && !e.error && <p className="cal-waiting">Waiting to be sent to {account?.provider === "microsoft" ? "Microsoft 365" : "Google Calendar"}.</p>}
+        </div>
+      )}
       {/* What waits to be sent sits under the rows, not among them: it comes and goes and no row moves. */}
       {(pend || justSent) && (
         <div className="cal-pending" role="status" ref={(el) => void (el && pend && (before.current.height = el.offsetHeight))} style={justSent ? { minHeight: before.current.height } : undefined} onPointerEnter={() => setOver(true)} onPointerLeave={() => setOver(false)}>
-          <small>{justSent ? (e.queued ? "Goes out when you are back online." : "Nothing left to send.") : e.unsent ? "Invitation not sent. Guests have not been told." : `Pending changes: ${e.changes.map((c) => LABEL[c] ?? c).join(", ")}. Guests have not been told.`}</small>
+          <small>{justSent ? (e.queued ? "Goes out when you are back online." : "") : e.unsent ? "Invitation not sent. Guests have not been told." : `Pending changes: ${e.changes.map((c) => LABEL[c] ?? c).join(", ")}. Guests have not been told.`}</small>
           <Settle className="cal-split">
             <button className="primary" disabled={justSent} onClick={() => p.onSend(true)}>
               {e.unsent ? "Send invite" : "Send update"} <kbd>{formatKeys("Mod-Enter")}</kbd>

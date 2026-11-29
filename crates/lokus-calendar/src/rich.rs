@@ -69,9 +69,129 @@ pub fn source(description: &str) -> String {
     if !looks_like_html(description) {
         return description.to_string();
     }
+    let parts: Vec<String> = pieces(description).into_iter().map(|p| p.1).collect();
+    parts.join("\n\n")
+}
+
+/// What is kept when the description field is left holding `typed`: the description as it was
+/// when nothing was changed. HTML stays HTML, so Google shows the edit formatted, and only the
+/// top-level pieces (a paragraph, a whole list, a table) whose text was changed are written
+/// anew: every other piece keeps the HTML it had, whatever this module can or cannot say.
+pub fn kept(was: &str, typed: &str) -> String {
+    if !looks_like_html(was) {
+        return typed.to_string();
+    }
+    let parts = pieces(was);
+    let (mut rest, mut head, mut tail) = (typed, 0, parts.len());
+    while head < tail {
+        match rest.strip_prefix(parts[head].1.as_str()) {
+            Some("") => rest = "",
+            Some(after) if after.starts_with("\n\n") => rest = &after[2..],
+            _ => break,
+        }
+        head += 1;
+    }
+    while tail > head {
+        match rest.strip_suffix(parts[tail - 1].1.as_str()) {
+            Some("") => rest = "",
+            Some(before) if before.ends_with("\n\n") => rest = &before[..before.len() - 2],
+            _ => break,
+        }
+        tail -= 1;
+    }
+    let same = |from: &[(String, String)]| from.iter().map(|p| p.0.as_str()).collect::<String>();
+    format!(
+        "{}{}{}",
+        same(&parts[..head]),
+        written(rest),
+        same(&parts[tail..])
+    )
+}
+
+/// Google's HTML cut into its top-level pieces, each with the markdown that reads the same.
+/// A piece that says nothing (a spacer, a picture) rides with the one before it.
+fn pieces(html_text: &str) -> Vec<(String, String)> {
+    const BLOCKS: [&str; 13] = [
+        "p",
+        "div",
+        "ul",
+        "ol",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "blockquote",
+        "pre",
+        "table",
+    ];
+    let mut cuts = vec![0];
+    let (mut depth, mut at) = (0usize, 0);
+    while let Some(open) = html_text[at..].find('<').map(|n| at + n) {
+        // A "<" that opens no tag is a word.
+        if !html_text[open + 1..].starts_with(|c: char| c.is_ascii_alphabetic() || c == '/') {
+            at = open + 1;
+            continue;
+        }
+        let Some(end) = tag_end(&html_text[open..]).map(|n| open + n) else {
+            break;
+        };
+        let tag = &html_text[open + 1..end];
+        let name = tag
+            .trim_start_matches('/')
+            .split(|c: char| c.is_whitespace() || c == '/')
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        at = end + 1;
+        if !BLOCKS.contains(&name.as_str()) {
+            continue;
+        }
+        if tag.starts_with('/') {
+            depth = depth.saturating_sub(1);
+            if depth == 0 {
+                cuts.push(at);
+            }
+        } else {
+            if depth == 0 {
+                cuts.push(open);
+            }
+            depth += 1;
+        }
+    }
+    cuts.push(html_text.len());
+    let mut out: Vec<(String, String)> = Vec::new();
+    // What says nothing before the first piece that does.
+    let mut silent = String::new();
+    for pair in cuts.windows(2).filter(|p| p[0] < p[1]) {
+        let piece = &html_text[pair[0]..pair[1]];
+        let said = marked_up(&cleaned(html(piece)));
+        match out.last_mut() {
+            Some(last) if said.is_empty() => last.0.push_str(piece),
+            _ if said.is_empty() => silent.push_str(piece),
+            _ => out.push((std::mem::take(&mut silent) + piece, said)),
+        }
+    }
+    if out.is_empty() && !silent.is_empty() {
+        out.push((silent, String::new()));
+    }
+    out
+}
+
+fn cleaned(mut blocks: Vec<Block>) -> Vec<Block> {
+    for b in &mut blocks {
+        trim(&mut b.runs);
+    }
+    blocks.retain(|b| !b.runs.is_empty());
+    blocks
+}
+
+/// Blocks as the markdown that reads back as the same blocks.
+fn marked_up(blocks: &[Block]) -> String {
     let mut out = String::new();
     let mut last = "";
-    for b in rich(description) {
+    for b in blocks {
         let list = |k: &str| k == "bullet" || k == "number";
         if !out.is_empty() {
             out.push_str(if list(b.kind) && list(last) {
@@ -81,10 +201,24 @@ pub fn source(description: &str) -> String {
             });
         }
         last = b.kind;
-        let words: String = b.runs.iter().map(marked).collect();
+        let mut words: String = b.runs.iter().map(marked).collect();
+        if b.kind == "paragraph" {
+            // A line that would read as a list, a heading or a quote is kept as words.
+            words = words
+                .split('\n')
+                .map(|line| {
+                    let reads = markdown(line).first().map_or("paragraph", |m| m.kind);
+                    format!("{}{line}", if reads == "paragraph" { "" } else { "\\" })
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+        }
         let pad = "  ".repeat(usize::from(b.depth));
         match b.kind {
-            "heading" => out.push_str(&format!("# {words}")),
+            "heading" => out.push_str(&format!(
+                "{} {words}",
+                "#".repeat(b.number.clamp(1, 6) as usize)
+            )),
             "bullet" => out.push_str(&format!("{pad}- {words}")),
             "number" => out.push_str(&format!("{pad}{}. {words}", b.number)),
             "quote" => out.push_str(&format!("> {}", words.replace('\n', "\n> "))),
@@ -95,46 +229,57 @@ pub fn source(description: &str) -> String {
     out
 }
 
-/// What is kept when the description field is left holding `typed`: the description as it was
-/// when nothing was changed; HTML again when it was HTML, so Google shows the edit formatted.
-pub fn kept(was: &str, typed: &str) -> String {
-    if !looks_like_html(was) {
-        return typed.to_string();
-    }
-    if typed == source(was) {
-        return was.to_string();
-    }
+/// Typed markdown as the HTML Google keeps. Always read as markdown: a typed "<script>" is
+/// words, and is written as words.
+fn written(typed: &str) -> String {
     let mut out = String::new();
-    // Open lists, innermost last: true for a numbered one.
-    let mut lists: Vec<bool> = Vec::new();
-    for b in rich(typed) {
+    // Open lists, innermost last: whether it is numbered, and whether an item is open in it.
+    let mut lists: Vec<(bool, bool)> = Vec::new();
+    let close = |out: &mut String, (numbered, item): (bool, bool)| {
+        if item {
+            out.push_str("</li>");
+        }
+        out.push_str(if numbered { "</ol>" } else { "</ul>" });
+    };
+    for b in cleaned(markdown(typed)) {
+        let numbered = b.kind == "number";
         let want = match b.kind {
             "bullet" | "number" => usize::from(b.depth) + 1,
             _ => 0,
         };
         while lists.len() > want {
-            out.push_str(if lists.pop() == Some(true) {
-                "</ol>"
-            } else {
-                "</ul>"
-            });
+            if let Some(list) = lists.pop() {
+                close(&mut out, list);
+            }
+        }
+        if want > 0 && lists.len() == want && lists.last().is_some_and(|l| l.0 != numbered) {
+            if let Some(list) = lists.pop() {
+                close(&mut out, list);
+            }
         }
         while lists.len() < want {
-            lists.push(b.kind == "number");
-            out.push_str(if b.kind == "number" { "<ol>" } else { "<ul>" });
+            lists.push((numbered, false));
+            out.push_str(if numbered { "<ol>" } else { "<ul>" });
         }
         let words: String = b.runs.iter().map(tagged).collect();
+        if let Some(list) = lists.last_mut() {
+            if list.1 {
+                out.push_str("</li>");
+            }
+            list.1 = true;
+            out.push_str(&format!("<li>{words}"));
+            continue;
+        }
         let tag = match b.kind {
-            "heading" => "h3",
-            "bullet" | "number" => "li",
-            "quote" => "blockquote",
-            "pre" => "pre",
-            _ => "p",
+            "heading" => format!("h{}", b.number.clamp(1, 6)),
+            "quote" => "blockquote".to_string(),
+            "pre" => "pre".to_string(),
+            _ => "p".to_string(),
         };
         out.push_str(&format!("<{tag}>{words}</{tag}>"));
     }
-    while let Some(numbered) = lists.pop() {
-        out.push_str(if numbered { "</ol>" } else { "</ul>" });
+    while let Some(list) = lists.pop() {
+        close(&mut out, list);
     }
     out
 }
@@ -143,14 +288,40 @@ fn plain(runs: &[Run]) -> String {
     runs.iter().map(|r| r.text.as_str()).collect()
 }
 
-/// A run as markdown. Underline has no mark in markdown and is left out.
+/// The characters that mark something in a line of markdown.
+const MARKS: &str = "\\*_[]`~+";
+
+/// A run as markdown. Words that would read as marks (a literal `*x*` or `[a](b)`) get a
+/// backslash before each such character, and only then.
 fn marked(r: &Run) -> String {
     let mut t = r.text.clone();
+    if !r.code {
+        let mut w = Writer::default();
+        inline(&mut w, &t);
+        let as_is = w.blocks.first().is_some_and(|b| {
+            b.runs.iter().all(|x| {
+                Run {
+                    text: String::new(),
+                    href: None,
+                    ..x.clone()
+                } == Run::default()
+            }) && plain(&b.runs) == t
+        });
+        if !as_is && !t.trim().is_empty() {
+            t = t
+                .chars()
+                .flat_map(|c| MARKS.contains(c).then_some('\\').into_iter().chain([c]))
+                .collect();
+        }
+    }
     if r.code {
         t = format!("`{t}`");
     }
     if r.strike {
         t = format!("~~{t}~~");
+    }
+    if r.underline {
+        t = format!("++{t}++");
     }
     if r.italic {
         t = format!("_{t}_");
@@ -189,7 +360,7 @@ fn tagged(r: &Run) -> String {
     }
 }
 
-const KNOWN: [&str; 30] = [
+const KNOWN: [&str; 34] = [
     "p",
     "br",
     "b",
@@ -220,6 +391,10 @@ const KNOWN: [&str; 30] = [
     "script",
     "style",
     "img",
+    "table",
+    "tr",
+    "td",
+    "th",
 ];
 
 fn looks_like_html(text: &str) -> bool {
@@ -474,7 +649,7 @@ fn html(source: &str) -> Vec<Block> {
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
                 w.end();
                 if !closing {
-                    w.start("heading", 0, 0);
+                    w.start("heading", 0, name[1..].parse().unwrap_or(3));
                 }
             }
             "blockquote" => {
@@ -488,6 +663,12 @@ fn html(source: &str) -> Vec<Block> {
                 pre = if closing { 0 } else { 1 };
                 if !closing {
                     w.start("pre", 0, 0);
+                }
+            }
+            // A table reads a row to a line, its cells set apart.
+            "td" | "th" => {
+                if !closing && w.open && w.blocks.last().is_some_and(|b| !b.runs.is_empty()) {
+                    w.text(" | ");
                 }
             }
             "p" | "div" | "tr" | "table" | "hr" | "section" | "article" => w.end(),
@@ -571,6 +752,10 @@ fn markdown(source: &str) -> Vec<Block> {
             w.end();
             continue;
         }
+        // "\1. words" are words, not the first item of a list.
+        let literal = bare
+            .strip_prefix('\\')
+            .filter(|r| r.starts_with(|c: char| c.is_ascii_digit() || c == '•'));
         let depth = ((line.len() - bare.len()) / 2).min(5) as u8;
         let hashes = bare.chars().take_while(|c| *c == '#').count();
         let numbered = bare.split_once(['.', ')']).filter(|(n, rest)| {
@@ -579,8 +764,16 @@ fn markdown(source: &str) -> Vec<Block> {
                 && n.chars().all(|c| c.is_ascii_digit())
                 && rest.starts_with(' ')
         });
-        if (1..=6).contains(&hashes) && bare[hashes..].starts_with(' ') {
-            w.start("heading", 0, 0);
+        if let Some(words) = literal {
+            let again = w.open && w.blocks.last().is_some_and(|b| b.kind == "paragraph");
+            if again {
+                w.text("\n");
+            } else {
+                w.start("paragraph", 0, 0);
+            }
+            inline(&mut w, words);
+        } else if (1..=6).contains(&hashes) && bare[hashes..].starts_with(' ') {
+            w.start("heading", 0, hashes as u32);
             inline(&mut w, bare[hashes..].trim());
             w.end();
         } else if let Some(item) = ["- ", "* ", "+ ", "• "]
@@ -616,13 +809,25 @@ fn markdown(source: &str) -> Vec<Block> {
     w.blocks
 }
 
-/// One line's marks: `**bold**`, `*italic*`, `_italic_`, `~~struck~~`, `` `code` ``, `[words](address)`.
+/// One line's marks: `**bold**`, `*italic*`, `_italic_`, `++underlined++`, `~~struck~~`, `` `code` ``, `[words](address)`.
 /// A mark with no partner on the line is a plain character.
 fn inline(w: &mut Writer, line: &str) {
     let mut rest = line;
     let mut plain = String::new();
     while let Some(c) = rest.chars().next() {
         let before = plain.chars().next_back();
+        if c == '\\' {
+            // A backslash before a mark: the mark is a plain character.
+            if let Some(next) = rest[1..]
+                .chars()
+                .next()
+                .filter(|n| n.is_ascii_punctuation())
+            {
+                plain.push(next);
+                rest = &rest[1 + next.len_utf8()..];
+                continue;
+            }
+        }
         let hit = if c == '`' {
             rest[1..].find('`').map(|n| (1, n, 1, "code"))
         } else if let Some(inner) = rest.strip_prefix("**") {
@@ -630,6 +835,11 @@ fn inline(w: &mut Writer, line: &str) {
                 .find("**")
                 .filter(|n| *n > 0)
                 .map(|n| (2, n, 2, "bold"))
+        } else if let Some(inner) = rest.strip_prefix("++") {
+            inner
+                .find("++")
+                .filter(|n| *n > 0)
+                .map(|n| (2, n, 2, "underline"))
         } else if let Some(inner) = rest.strip_prefix("~~") {
             inner
                 .find("~~")
@@ -669,6 +879,7 @@ fn inline(w: &mut Writer, line: &str) {
             "code" => w.mark.code = true,
             "bold" => w.mark.bold = true,
             "strike" => w.mark.strike = true,
+            "underline" => w.mark.underline = true,
             "italic" => w.mark.italic = true,
             _ => w.mark.href = safe(&rest[open + len + 2..open + len + close - 1]),
         }
@@ -748,7 +959,28 @@ mod tests {
             "<p>Hi <b>team</b>,</p><ul><li>Agenda &amp; goals</li><li><a href=\"https://example.com/doc\">Doc</a></li><li>1 &lt; 2</li></ul>"
         );
         assert_eq!(kept("plain", "**typed**"), "**typed**");
-        assert_eq!(rich(&kept(was, &shown)), rich(&shown));
+        // One word changed in one piece: every other piece keeps its HTML, byte for byte.
+        let was = "<h1>Plan</h1><p>Hi <u>all</u>, <font color=\"red\">red</font></p><ul><li>a<ul><li>b</li></ul></li></ul><ol><li>c</li></ol><p>[a](b) and *x* &lt;script&gt;alert(1)&lt;/script&gt;</p><table><tr><td>Owner</td><td>Ana</td></tr></table>";
+        let shown = source(was);
+        assert_eq!(
+            shown,
+            "# Plan\n\nHi ++all++, red\n\n- a\n  - b\n\n1. c\n\n\\[a\\](b) and \\*x\\* <script>alert(1)</script>\n\nOwner | Ana"
+        );
+        assert_eq!(kept(was, &shown), was);
+        assert_eq!(
+            kept(was, &shown.replace("1. c", "1. cc")),
+            was.replace("<li>c</li>", "<li>cc</li>")
+        );
+        // Every piece written anew still reads the same.
+        let all = kept(was, &format!("{shown}\n\nmore"));
+        assert_eq!(all, format!("{was}<p>more</p>"));
+        let anew = written(&shown);
+        assert_eq!(
+            anew,
+            "<h1>Plan</h1><p>Hi <u>all</u>, red</p><ul><li>a<ul><li>b</li></ul></li></ul><ol><li>c</li></ol><p>[a](b) and *x* &lt;script&gt;alert(1)&lt;/script&gt;</p><p>Owner | Ana</p>"
+        );
+        assert_eq!(said(&rich("<table><tr><th>Owner</th><td>Ana</td></tr><tr><td>When</td><td>Mon</td></tr></table>")), "paragraph:Owner | Ana|paragraph:When | Mon");
+        assert_eq!(rich(&anew), cleaned(markdown(&shown)));
     }
 
     #[test]

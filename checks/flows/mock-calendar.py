@@ -12,7 +12,8 @@ would have been emailed. /_ctl?offline=1|0 makes it unreachable; /_ctl?log=1 ret
 (the change itself is made at once, as a slow provider does); /_ctl?fail=500 (or 429, with &after=3
 for Retry-After) refuses the next change that way without making it (&made=1: makes it, then
 answers that way; &also=someone@acme.test: someone else invites that person in between); /_ctl?drop=1 makes the next
-change and then closes the connection with no answer. It proves the app's side only: it is not the real services.
+change and then closes the connection with no answer; &skip=1 lets one change through first, untouched;
+/_ctl?cut=1 makes it unreachable once one more change has been answered. It proves the app's side only: it is not the real services.
 """
 import base64, hashlib, json, os, re, sys, threading, time, uuid
 from datetime import datetime, timedelta, timezone
@@ -312,6 +313,8 @@ class H(BaseHTTPRequestHandler):
                 if "fail" in q: S["fail"] = [int(q["fail"]), q.get("after"), q.get("made") == "1"]
                 if "also" in q: S["also"] = q["also"]
                 if "drop" in q: S["drop"] = q["drop"] == "1"
+                if "skip" in q: S["skip"] = int(q["skip"])
+                if "cut" in q: S["cut"] = int(q["cut"])
                 if "reset" in q:
                     S = fresh()
                     if LOG: open(LOG, "w").close()
@@ -331,10 +334,15 @@ class H(BaseHTTPRequestHandler):
             me = self.who(); self.entry["as"] = me
             global AS_TEXT
             AS_TEXT = 'outlook.body-content-type="text"' in self.headers.get("prefer", "")
-            if method != "GET" and "/events" in u.path and S.get("delay"):
-                self.late, S["delay"] = S["delay"], 0; self.entry["late"] = self.late
             change = method != "GET" and "/events" in u.path
-            if change and S.get("fail") and S["fail"][2:] == [True]:
+            if change and S.get("cut"):
+                S["cut"] -= 1; S["offline"] = S["cut"] == 0
+            skipped = change and S.get("skip", 0) > 0
+            if skipped: S["skip"] -= 1
+            elif change and S.get("delay"):
+                self.late, S["delay"] = S["delay"], 0; self.entry["late"] = self.late
+            if skipped: pass
+            elif change and S.get("fail") and S["fail"][2:] == [True]:
                 self.failed, S["fail"] = S["fail"][0], None; self.late = -1; self.entry["made_then"] = self.failed
             elif change and S.get("fail"):
                 (code, after), S["fail"] = S["fail"][:2], None; self.entry["status"] = code; save()
@@ -342,7 +350,7 @@ class H(BaseHTTPRequestHandler):
                 self.send_response(code); self.send_header("content-type", "application/json"); self.send_header("content-length", str(len(data)))
                 if after: self.send_header("retry-after", after)
                 self.end_headers(); self.wfile.write(data); record(self.entry); return
-            if change and S.get("drop"):
+            if change and not skipped and S.get("drop"):
                 S["drop"] = False; self.late = -1; self.entry["dropped"] = True
             try:
                 parts = [p for p in u.path.split("/") if p]
