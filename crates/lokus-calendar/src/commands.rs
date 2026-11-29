@@ -481,7 +481,11 @@ fn update(dir: &Path, args: &Value) -> Result<Value> {
             // Whether this date keeps a list of its own, apart from the series' as it stands
             // with what is already on its way: then the change is made on the date as well.
             let names = |l: &[Guest]| {
-                let mut who: Vec<String> = l.iter().map(|g| g.email.to_lowercase()).collect();
+                // The same people in other roles are a list of its own as well.
+                let mut who: Vec<(String, bool)> = l
+                    .iter()
+                    .map(|g| (g.email.to_lowercase(), g.optional))
+                    .collect();
                 who.sort();
                 who
             };
