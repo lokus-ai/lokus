@@ -1,6 +1,6 @@
 /** @part-of ui.tasks */
 import { track } from "../../bridge/analytics";
-import { type KeyboardEvent, type MouseEvent, type PointerEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { Icon } from "../../shell/Icon";
 import { useStore } from "../../shell/store";
@@ -9,7 +9,7 @@ import { showContextMenu, type ContextMenuItem } from "../../shell/contextMenu";
 import { app, deleteEntry, getEditor, notify, retainTaskChanges } from "../../shell/workspace";
 import { Face } from "../profile/Profile";
 import { columnOrder, columnsOf, dueText, editTask, inOrder, isDone, loadTasks, placesFor, placeTask, PRIORITIES, recordTask, STATUSES, statusName, type Task, type TaskField } from "./data";
-import { SaveFeedback } from "./TaskProfile";
+import { SaveFeedback, SetAssignee, SetDue, SetPriority } from "./TaskProfile";
 
 interface Props {
   version: number;
@@ -38,8 +38,7 @@ export function Priority({ level }: { level: string }) {
 }
 
 /** What a task carries besides its title: who it is for, how it is labelled, whose it is, when it is due. */
-function Facts({ task, onOpenCustomer, compact = false }: { task: Task; onOpenCustomer?(name: string): void; compact?: boolean }) {
-  const due = dueText(task.due);
+function Facts({ task, onOpenCustomer, children }: { task: Task; onOpenCustomer?(name: string): void; children?: ReactNode }) {
   return (
     <span className="task-facts">
       {task.customer && (
@@ -61,12 +60,7 @@ function Facts({ task, onOpenCustomer, compact = false }: { task: Task; onOpenCu
           {label}
         </span>
       ))}
-      {!compact && due && <span className={`task-due${due.late && !isDone(task) ? " late" : ""}`}>{due.text}</span>}
-      {!compact && task.assignee && (
-        <span className="task-who" title={`Assigned to ${task.assignee}`}>
-          <Face name={task.assignee} />
-        </span>
-      )}
+      {children}
     </span>
   );
 }
@@ -238,6 +232,12 @@ export default function TasksBoard({ version, onOpen }: Props) {
     } catch { notify("Columns could not be changed. Try again."); }
   };
   /** What a card says while a change to it is on its way, or when it did not go through. */
+  // Priority, assignee and due date are changed on the card or the row itself; a viewer only reads them.
+  // They stay enabled while one is being saved (a second change then is ignored), so the keyboard keeps its place.
+  const still = () => readOnly || Boolean(loadError);
+  const priority = (task: Task) => <SetPriority value={task.priority} disabled={still()} onChange={(v) => void change(task, "priority", v)} />;
+  const who = (task: Task) => <SetAssignee value={task.assignee} disabled={still()} onChange={(v) => void change(task, "assignee", v)} />;
+  const due = (task: Task) => <SetDue value={task.due} late={Boolean(dueText(task.due)?.late) && !isDone(task)} disabled={still()} onChange={(v) => void change(task, "due", v)} />;
   const feedback = (task: Task) => writes[task.path] && (
     <span role="status" className={`task-card-status ${writes[task.path].error ? "task-error" : "task-save"}`} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
       {writes[task.path].intent && <span>{writes[task.path].intent!.field}: {writes[task.path].intent!.value || "None"}{writes[task.path].error ? " — not saved. " : " — "}</span>}
@@ -309,7 +309,7 @@ export default function TasksBoard({ version, onOpen }: Props) {
   };
   const start = (e: PointerEvent, task: Task) => {
     // A viewer cannot move a card, and still opens it with a click.
-    if (e.button !== 0 || busy.current.has(task.path) || writesRef.current[task.path]?.intent || (e.target as HTMLElement).closest("button, input, .task-chip[data-open]")) return;
+    if (e.button !== 0 || busy.current.has(task.path) || writesRef.current[task.path]?.intent || (e.target as HTMLElement).closest("button, input, select, label, .task-chip[data-open]")) return;
     const from = { x: e.clientX, y: e.clientY };
     // Where on the card it was picked up, so the card stays under the pointer the same way.
     const box = e.currentTarget.getBoundingClientRect();
@@ -405,11 +405,11 @@ export default function TasksBoard({ version, onOpen }: Props) {
                 {cards.map((task, i) => (
                   <article key={task.path} data-task-path={task.path} tabIndex={0} aria-label={`Task ${task.title}`} onContextMenu={(e) => menu(e, task)} onKeyDown={(e) => (e.key === "Enter" && e.target === e.currentTarget ? onOpen(task.path) : menu(e, task))} className={`task-card${drag?.path === task.path ? " dragging" : ""}${drag?.over === status && drag.path !== task.path && cards.filter((c) => c.path !== drag.path).indexOf(task) === drag.at ? " drop-above" : ""}${drag?.over === status && i === cards.length - 1 && drag.path !== task.path && drag.at >= cards.filter((c) => c.path !== drag.path).length ? " drop-below" : ""}`} onPointerDown={(e) => start(e, task)}>
                     <div className="task-card-top">
-                      <Priority level={task.priority} />
+                      {priority(task)}
                       <span className="task-key">{task.key}</span>
                     </div>
                     <span className="task-title">{task.title}</span>
-                    <Facts task={task} onOpenCustomer={openCustomer} />
+                    <Facts task={task} onOpenCustomer={openCustomer}>{due(task)}{who(task)}</Facts>
                     {feedback(task)}
                   </article>
                 ))}
@@ -440,15 +440,14 @@ export default function TasksBoard({ version, onOpen }: Props) {
                 </h2>
                 {newCard(status)}
                 {rows.map((task) => {
-                  const due = dueText(task.due);
                   return (
                     <article key={task.path} data-task-path={task.path} tabIndex={0} aria-label={`Task ${task.title}`} onContextMenu={(e) => menu(e, task)} onKeyDown={(e) => (e.key === "Enter" && e.target === e.currentTarget ? onOpen(task.path) : menu(e, task))} className="task-row" onClick={() => onOpen(task.path)}>
-                      <Priority level={task.priority} />
+                      {priority(task)}
                       <span className="task-key">{task.key}</span>
                       <span className="task-row-title" title={task.title}>{task.title}</span>
-                      <Facts task={task} compact onOpenCustomer={openCustomer} />
-                      <span className="task-row-who" title={task.assignee}>{task.assignee}</span>
-                      <span className={`task-due${due?.late && !isDone(task) ? " late" : ""}`}>{due?.text}</span>
+                      <Facts task={task} onOpenCustomer={openCustomer} />
+                      {who(task)}
+                      {due(task)}
                       {feedback(task)}
                     </article>
                   );
@@ -469,7 +468,7 @@ export default function TasksBoard({ version, onOpen }: Props) {
                 <Priority level={carried.priority} />
               </div>
               <p>{carried.title}</p>
-              <Facts task={carried} />
+              <Facts task={carried}>{carried.due && <span className="task-due">{dueText(carried.due)?.text}</span>}{carried.assignee && <span className="task-who"><Face name={carried.assignee} /></span>}</Facts>
             </article>
           ) : null;
         })()}

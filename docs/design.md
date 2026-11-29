@@ -360,15 +360,20 @@ The team's work, kept the way customers are: one note each.
   make two. The command is `tasks.record`.
 - **The board** has a column per status and cards dragged between them; **the list** is the same
   tasks grouped the same way, one line a task in columns. A card shows the number, priority,
-  customer, labels, due date and whose it is, and nothing to fill in: it is dragged from anywhere
-  on it, and its menu moves or trashes it. A card stays where it was dropped: the task's note
+  customer, labels, due date and whose it is, and stays a card, not a form: the priority mark, the
+  date and the person are themselves the controls (a date or a person not yet given shows its
+  control when the card is pointed at or reached by keyboard). It is dragged from anywhere else
+  on it, and its menu opens, moves or trashes it. A card stays where it was dropped: the task's note
   keeps a `position` number, written by `tasks.record`. A card nobody has placed stands where its
   priority and number put it, so one drop writes one note; only when the cards around the gap
   share a number (a note edited by hand, two devices placing at once) do the fewer of them on
   one side move a hair too. Drops are written one after another, in the order they were made. A task's own page shows those as properties, changed in place, above its
   text, with a way back to the board.
-- **Edit without leaving the board or list.** Status, priority, assignee and due date have inline
-  controls. They confirm only after the existing task writer succeeds; a failed change keeps
+- **Edit without leaving the board or list.** Priority, assignee and due date are changed on the
+  card and on the list row: the priority mark is a drop-down, the person opens the list of people
+  (or a typed name), the date opens a date field kept on Return or on leaving it and dropped on
+  Escape, with a button to remove the date. Status is changed by dragging the card or from its
+  menu. All are reached with Tab, and a viewer sees them disabled. They confirm only after the existing task writer succeeds; a failed change keeps
   the saved value alongside the attempted field/value and offers Retry or Cancel change. In-flight
   or failed inline edits keep their board open through note navigation, close and folder changes;
   Cancel discards only that failed inline intent, never shared text or a running write, and remains
@@ -413,7 +418,7 @@ The team's work, kept the way customers are: one note each.
   rename, trash, role or new-data notice cannot change the retained session or current workspace.
   A shared document without a materialized file refuses local updates before changing sync state
   or the outbox. Pending words stay unsaved after peer deletion; Retry never resurrects the note.
-- **Context actions and trash.** Right-click a task to open it, focus its inline fields or move
+- **Context actions and trash.** Right-click a task to open it, move it to another column or move
   that task to the vault trash; right-click a column to manage columns. These use the shared
   command-menu presentation and capture the clicked target, invalidating on context changes,
   including a board hidden behind Graph or a file. Delayed column actions recheck that visibility.

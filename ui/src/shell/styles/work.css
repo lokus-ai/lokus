@@ -664,3 +664,26 @@ body:has(.task-card.carried) { cursor: grabbing; }
 .ai-compose-row .ai-model-chip { max-width: calc(100% + 6px); }
 .ai-compose { container-type: inline-size; }
 @container (max-width: 380px) { .ai-services-word { display: none; } .ai-compose-row { gap: 3px; } .ai-mode { padding: 0 7px; } }
+/* Priority, assignee and due date are changed on the card or the row: each is a small control over what is already shown. */
+.task-set { position: relative; display: inline-flex; align-items: center; min-width: 18px; min-height: 18px; justify-content: center; border-radius: var(--radius-xs); cursor: pointer; color: var(--fg-2); font-size: var(--text-caption); }
+.task-set:hover, .task-set:focus-within, .task-set:focus-visible { background: var(--bg-hover); box-shadow: 0 0 0 3px var(--bg-hover); }
+.task-set:focus-within, .task-set:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.task-set select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; border: 0; padding: 0; }
+.task-set-date { height: 20px; padding: 0 4px; border: 0; border-radius: var(--radius-xs); box-shadow: 0 0 0 1px var(--accent); outline: 0; background: var(--bg); color: var(--fg); font: inherit; font-size: var(--text-caption); }
+.task-set:has(:disabled), .task-set:disabled { cursor: default; pointer-events: none; }
+.task-set > .icon { color: var(--fg-3); }
+.task-set-due { display: inline-flex; align-items: center; gap: 2px; }
+.task-set-clear { display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: var(--radius-xs); color: var(--fg-3); opacity: 0; }
+.task-set-clear:hover { background: var(--bg-hover); color: var(--fg); }
+.task-set-who { display: inline-flex; min-width: 0; }
+.task-set-who .cust-menu-at { display: inline-flex; min-width: 0; }
+.task-set-who .face { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-set-who .cust-menu { width: 240px; z-index: 30; }
+.task-card .task-set-who { margin-left: auto; }
+/* A date or a person not yet given shows its control when the card or row is pointed at or reached by keyboard. */
+.task-card .task-set:has(> .icon), .task-row .task-set:has(> .icon) { opacity: 0; }
+:is(.task-card, .task-row):is(:hover, :focus-within) :is(.task-set, .task-set-clear) { opacity: 1; }
+.task-set:has(:disabled) > .icon, .task-set:disabled > .icon { display: none; }
+.task-row > .task-set-due { justify-self: end; white-space: nowrap; }
+.task-row > .task-set-who { justify-self: start; max-width: 100%; }
+.task-card .task-set-who { max-width: calc(100% - 24px); }

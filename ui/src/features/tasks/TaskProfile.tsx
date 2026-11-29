@@ -33,9 +33,12 @@ function Row({ icon, name, children }: { icon: IconName; name: string; children:
 }
 
 /** Whose the task is: shown as a person, chosen from the people the team already works with. */
-function Assignee({ value, onChange }: { value: string; onChange(next: string | null): void }) {
+function Assignee({ value, onChange, compact = false, disabled = false }: { value: string; onChange(next: string | null): void; compact?: boolean; disabled?: boolean }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
+  // On a card or a row the choices are placed against the window, so a scrolling column cannot cut them off.
+  const box = compact && open ? trigger.current?.getBoundingClientRect() : undefined;
+  const at = box && { position: "fixed" as const, top: Math.min(box.bottom + 4, window.innerHeight - 260), left: Math.max(8, Math.min(box.left, window.innerWidth - 248)) };
   const [people, setPeople] = useState<string[]>([]);
   const [typed, setTyped] = useState("");
   const me = useStore(app, (s) => s.account?.email ?? null);
@@ -72,13 +75,13 @@ function Assignee({ value, onChange }: { value: string; onChange(next: string | 
   const shown = people.filter((p) => !q || p.toLowerCase().includes(q));
   return (
     <span className="cust-menu-at task-pick">
-      <button ref={trigger} className="cust-value" aria-label="Assignee" aria-expanded={open} title="Change who this is assigned to" onClick={() => setOpen((o) => !o)}>
-        {value ? <Face name={value} /> : <span className="cust-none">Nobody yet</span>}
+      <button ref={trigger} className={compact ? "task-set" : "cust-value"} disabled={disabled} aria-label={compact ? `Assignee: ${value || "nobody"}` : "Assignee"} aria-expanded={open} title="Change who this is assigned to" onClick={() => setOpen((o) => !o)}>
+        {value ? <Face name={value} /> : compact ? <Icon name="person" size={13} /> : <span className="cust-none">Nobody yet</span>}
       </button>
       {open && (
         <>
           <div className="cust-shade" onClick={() => setOpen(false)} />
-          <div className="cust-menu left" onKeyDown={(e) => {
+          <div className="cust-menu left" style={at} onKeyDown={(e) => {
             if (e.key === "Escape") { e.stopPropagation(); setOpen(false); trigger.current?.focus(); }
           }}>
             <input
@@ -89,7 +92,10 @@ function Assignee({ value, onChange }: { value: string; onChange(next: string | 
               value={typed}
               onChange={(e) => setTyped(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && typed.trim()) pick(shown[0] ?? typed.trim());
+                if (e.key !== "Enter" || !typed.trim()) return;
+                // Return has done its work here; left alone it would also press the button the focus goes back to.
+                e.preventDefault();
+                pick(shown[0] ?? typed.trim());
               }}
             />
             {shown.map((name) => (
@@ -149,6 +155,94 @@ function Due({ value, late, onChange }: { value: string; late: boolean; onChange
       {value && (
         <button className="cust-more shown" title="Remove the due date" onClick={() => onChange(null)}>
           <Icon name="close" size={12} />
+        </button>
+      )}
+    </span>
+  );
+}
+
+const quiet = { onPointerDown: (e: React.SyntheticEvent) => e.stopPropagation(), onClick: (e: React.SyntheticEvent) => e.stopPropagation() };
+
+/**
+ * A card's or a row's priority, assignee and due date, each changed where it is shown, so
+ * nobody has to open the task to assign it. Small enough to leave the card a card.
+ */
+export function SetPriority({ value, disabled, onChange }: { value: string; disabled: boolean; onChange(next: string | null): void }) {
+  return (
+    <label className="task-set" title="Change the priority" {...quiet}>
+      <Priority level={value} />
+      <select aria-label="Priority" disabled={disabled} value={PRIORITIES.includes(value) ? value : ""} onChange={(e) => onChange(e.target.value || null)}>
+        <option value="">No priority</option>
+        {PRIORITIES.map((p) => (
+          <option key={p} value={p}>
+            {cap(p)}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+export function SetAssignee({ value, disabled, onChange }: { value: string; disabled: boolean; onChange(next: string | null): void }) {
+  return (
+    <span className="task-set-who" {...quiet}>
+      <Assignee compact value={value} disabled={disabled} onChange={onChange} />
+    </span>
+  );
+}
+
+export function SetDue({ value, late, disabled, onChange }: { value: string; late: boolean; disabled: boolean; onChange(next: string | null): void }) {
+  const shown = dueText(value);
+  const saved = /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : "";
+  // The date being typed or picked; it is kept when the field is left or Return is pressed, and dropped on Escape.
+  const [draft, setDraft] = useState<string | null>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const how = useRef({ pointer: false, dropped: false, keys: false });
+  useEffect(() => {
+    if (draft === null && how.current.keys) trigger.current?.focus();
+    how.current.keys = false;
+  }, [draft]);
+  if (draft !== null) {
+    return (
+      <span className="task-set-due" {...quiet}>
+        <input
+          type="date"
+          className="task-set-date"
+          aria-label="Due date"
+          autoFocus
+          value={draft}
+          ref={(el) => {
+            if (!el || !how.current.pointer) return;
+            how.current.pointer = false;
+            try { el.showPicker(); } catch { /* The field itself can still be typed in. */ }
+          }}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter" && e.key !== "Escape") return;
+            e.preventDefault();
+            e.stopPropagation();
+            how.current.keys = true;
+            how.current.dropped = e.key === "Escape";
+            e.currentTarget.blur();
+          }}
+          onBlur={() => {
+            const dropped = how.current.dropped;
+            how.current.dropped = false;
+            setDraft(null);
+            if (!dropped && draft !== saved) onChange(draft || null);
+          }}
+        />
+      </span>
+    );
+  }
+  return (
+    <span className="task-set-due" {...quiet}>
+      <button ref={trigger} className={`task-set task-due${late ? " late" : ""}`} disabled={disabled} aria-label={shown ? `Due ${shown.text}` : "Set a due date"} title="Change the due date" onClick={(e) => { how.current.pointer = e.detail > 0; setDraft(saved); }}>
+        {shown ? shown.text : <Icon name="calendar" size={13} />}
+      </button>
+      {value && !disabled && (
+        <button className="task-set-clear" title="Remove the due date" aria-label="Remove the due date" onClick={() => onChange(null)}>
+          <Icon name="close" size={11} />
         </button>
       )}
     </span>
