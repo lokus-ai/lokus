@@ -1104,6 +1104,12 @@ confirms that everything it must not be able to do is refused.
 - **Bring your own key.** The key lives in the OS keychain. Every provider call is made from
   Rust, so the UI and plugins never see a key. `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` are read
   as a fallback, which is how the command line and the scripted flow supply one.
+- **A key says what it is for.** Connected from the assistant's panel or the setup screens it
+  is the provider's own: tried at the provider's own address, and once kept, an address typed
+  earlier and its model stop being used. Typed in Settings it belongs to the address shown
+  beside it: tried there, and kept only while that provider and address are still the saved
+  ones. A key that is refused, cannot be tried, or that the keychain will not keep changes
+  nothing: the address, model, provider and earlier key stay as they were.
 - **Three wire formats:** Anthropic's Messages API for Claude (default model Claude Opus 5.5), the
   OpenAI Responses API for OpenAI itself (a key or a ChatGPT plan), and the OpenAI
   chat-completions format for any compatible service at another address. Conversations are
