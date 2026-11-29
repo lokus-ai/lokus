@@ -185,6 +185,12 @@ export function onAiAct(handler: (chat: string, id: string, name: string, input:
   return () => void stop.then((off) => off());
 }
 
+/** The assistant's settings were saved, in this window or another. */
+export function onAiSettings(handler: () => void): () => void {
+  const stop = listen("ai:settings", () => handler());
+  return () => void stop.then((off) => off());
+}
+
 export function onAiEvent(handler: (chat: string, event: AiEvent) => void): () => void {
   const stop = listen<{ chat: string; event: AiEvent }>("ai:event", ({ payload }) => handler(payload.chat, payload.event));
   return () => void stop.then((off) => off());

@@ -12,7 +12,7 @@ import { Icon } from "../../shell/Icon";
 import { type Command, listCommands, runCommand } from "../../shell/commands";
 import { useStore } from "../../shell/store";
 import { allFiles, app, getEditor, notify, openNote, renderMarkdown } from "../../shell/workspace";
-import { aiSettings, saveAiConfig } from "../../bridge/ai";
+import { aiSettings, onAiSettings, saveAiConfig } from "../../bridge/ai";
 import { type CalEvent, runCalendar } from "../../bridge/calendar";
 import { CALENDAR, calendarDetail } from "./calendarWords";
 import { Logo } from "../connections/logos";
@@ -314,11 +314,15 @@ function Earlier() {
 function Mode() {
   const [auto, setAuto] = useState<boolean | null>(null);
   const [open, setOpen] = useState(false);
+  // The pill shows the saved mode, wherever it was changed: Settings, another window, a command.
   useEffect(() => {
-    void aiSettings().then(
-      (s) => setAuto(s.config.auto_approve),
-      () => {},
-    );
+    const read = () =>
+      void aiSettings().then(
+        (s) => setAuto(s.config.auto_approve),
+        () => {},
+      );
+    read();
+    return onAiSettings(read);
   }, []);
   useEffect(() => {
     if (!open) return;
@@ -334,8 +338,9 @@ function Mode() {
   if (auto === null) return null;
   const choose = async (next: boolean) => {
     setOpen(false);
-    if (next === auto) return;
+    // What is saved decides, not what the pill last showed: choosing "Asks first" always leaves it asking.
     const { config } = await aiSettings();
+    if (config.auto_approve === next) return setAuto(next);
     await saveAiConfig({ ...config, auto_approve: next });
     setAuto(next);
     notify(next ? "Auto: the assistant makes changes without asking" : "The assistant asks before each change");

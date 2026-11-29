@@ -178,7 +178,10 @@ pub fn ai_settings(app: AppHandle) -> Result<Value, Value> {
 
 #[tauri::command(async)]
 pub fn ai_settings_save(app: AppHandle, config: Seen) -> Result<(), Value> {
-    Config::put(&config_dir(&app)?, &id_at(&config.root)?, config.config).map_err(|e| e.body())
+    Config::put(&config_dir(&app)?, &id_at(&config.root)?, config.config).map_err(|e| e.body())?;
+    // Every window shows the saved settings, whichever of them changed them.
+    let _ = app.emit("ai:settings", json!({}));
+    Ok(())
 }
 
 /// Store or (with an empty value) remove a provider key, or the key of one of the
