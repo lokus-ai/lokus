@@ -484,13 +484,13 @@ fn inline(w: &mut Writer, line: &str) {
         let before = plain.chars().next_back();
         let hit = if c == '`' {
             rest[1..].find('`').map(|n| (1, n, 1, "code"))
-        } else if rest.starts_with("**") {
-            rest[2..]
+        } else if let Some(inner) = rest.strip_prefix("**") {
+            inner
                 .find("**")
                 .filter(|n| *n > 0)
                 .map(|n| (2, n, 2, "bold"))
-        } else if rest.starts_with("~~") {
-            rest[2..]
+        } else if let Some(inner) = rest.strip_prefix("~~") {
+            inner
                 .find("~~")
                 .filter(|n| *n > 0)
                 .map(|n| (2, n, 2, "strike"))

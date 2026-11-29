@@ -276,8 +276,14 @@ export function Grid({ days, zone, events, selected, fresh, overlays, zoneLabel,
             // Not one or two letters alone on the next line ("Roadma", "p"): the break moves back so three go on.
             const alone = left[0].length - part.length;
             if (!ends && alone > 0 && alone < 3 && part.length >= 6 - alone) part = part.slice(0, alone - 3);
+            // A hyphen the word has is where it breaks, and it stays at the end of its line, never the start of the next ("Team-", "Planung").
+            const own = part.lastIndexOf("-");
+            if (!ends && own >= 2 && own < part.length - 1) part = part.slice(0, own + 1);
+            else if (!ends && [...left[0]][part.length] === "-") part.push("-");
             const rest = [...left[0]].slice(part.length).join("");
-            rows.push(`${part.join("")}${!ends && rest && /[\p{L}\p{N}]$/u.test(part.join("")) && /^[\p{L}\p{N}]/u.test(rest) ? "-" : ""}`);
+            // Scripts written without spaces break anywhere and take no hyphen.
+            const joins = (c: string) => /[\p{L}\p{N}]/u.test(c) && !/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(c);
+            rows.push(`${part.join("")}${!ends && rest && joins(part[part.length - 1]) && joins([...rest][0]) ? "-" : ""}`);
             left[0] = rest;
             if (!left[0]) left.shift();
           }

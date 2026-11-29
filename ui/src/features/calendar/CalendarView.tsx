@@ -159,6 +159,8 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
     try {
       const [s, e] = await Promise.all([runCalendar<CalStatus>("calendar.status"), runCalendar<{ events: CalEvent[] }>("calendar.events", { from: stamp(from), to: stamp(to) })]);
       setStatus(s);
+      // Hours kept for a whole-day event are no use once it has hours again, wherever that was done.
+      for (const event of e.events) if (!event.all_day) hours.delete(event.key);
       setEvents(e.events);
       setBriefing(await runCalendar<{ text: string; events: CalEvent[] }>("calendar.briefing", { zone }));
       // The open folder may not be a team's, or there may be none: then nobody is listed.
@@ -334,6 +336,7 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
 
   /** Do something to the calendar, show what it left, and send it on if it is not being held. */
   const last = useRef<Promise<unknown>>(Promise.resolve());
+  const [refused, setRefused] = useState(0);
   const act = (name: string, args: Record<string, unknown>, send = true): Promise<CalEvent | null> => {
     // One after another, so a send never overtakes the edit made just before it.
     const run = last.current.then(async () => {
@@ -344,6 +347,8 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
         return done.event ?? null;
       } catch (e) {
         fail(e);
+        // What was typed was not taken: the fields show what the event has again.
+        setRefused((n) => n + 1);
         return null;
       }
     });
@@ -389,6 +394,8 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   settleRef.current = settle;
   useEffect(() => () => settleRef.current(), []);
   const removing = useRef(false);
+  /** When the panel last closed on a delete: the second click of a double click then lands on the week, and is not a new event. */
+  const goneAt = useRef(0);
   const picked = useRef(selected);
   picked.current = selected;
   const remove = async (notify?: boolean) => {
@@ -413,11 +420,13 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
       const hide = { title: current.title || "(No title)", ...(scope === "all" && current.series ? { series: current.series } : { key: current.key }) };
       gone.current = { args, timer: window.setTimeout(settle, 5000) };
       setHidden(hide);
+      goneAt.current = Date.now();
       return select(null);
     }
     removing.current = true;
     await act("calendar.event.delete", { key: current.key, scope, notify });
     removing.current = false;
+    goneAt.current = Date.now();
     select(null);
   };
   const note = async (shared = false) => {
@@ -485,20 +494,20 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   const keys = useRef<(e: KeyboardEvent) => void>(() => undefined);
   keys.current = (e) => {
     const typing = e.target instanceof HTMLElement && (e.target.closest("input, textarea, select, [contenteditable]") || !e.target.closest(".calendar, body"));
+    // Sending and Escape are the calendar's only from inside it or with nothing focused: on a field, a button or a tab outside (the assistant), they are theirs.
+    // A button pressed out there keeps no focus on macOS, so the last press or focus says where the person is.
+    const bare = e.target === document.body || e.target === document.documentElement;
+    const outside = bare ? away.current : !(e.target instanceof Element && e.target.closest(".calendar"));
     if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-      // The calendar's only from inside it or with nothing focused: on a field, a button or a tab outside (the assistant), it is theirs.
-      // A button pressed out there keeps no focus on macOS, so the last press or focus says where the person is.
-      const bare = e.target === document.body || e.target === document.documentElement;
-      if (bare ? away.current : !(e.target instanceof Element && e.target.closest(".calendar"))) return;
+      if (outside) return;
       (document.activeElement as HTMLElement | null)?.blur();
       setTimeout(() => submit.current(), 0);
       return e.preventDefault();
     }
-    // Escape in a field of the calendar leaves the field; typed in the assistant beside it, it still closes the event.
-    const outside = e.target instanceof HTMLElement && !e.target.closest(".calendar");
-    if (e.key === "Escape" && e.defaultPrevented) return;
+    // Escape in a field of the calendar leaves the field; pressed in the assistant beside it, it is the assistant's.
+    if (e.key === "Escape" && (e.defaultPrevented || outside)) return;
     // Escape in a field of the open event closes the event in one press (what was typed is kept, as on leaving the field); in any other field it leaves the field.
-    if (e.key === "Escape" && typing && !(selected && (outside || (e.target as HTMLElement).closest(".cal-panel")))) return (document.activeElement as HTMLElement | null)?.blur();
+    if (e.key === "Escape" && typing && !(selected && (e.target as HTMLElement).closest(".cal-panel"))) return (document.activeElement as HTMLElement | null)?.blur();
     if (e.key === "Escape" && typing) (document.activeElement as HTMLElement | null)?.blur();
     if (e.key === "Escape" && sideOpen && !sideFits) return setSideOpen(false);
     if (e.key === "Escape" && dayOpen && !selected) return setDayOpen(false);
@@ -825,12 +834,13 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
             </button>
           </div>
         )}
-        <Grid days={days} zone={zone} zoneLabel={offsetName(zone, days[0])} events={shown} selected={selected} fresh={fresh} overlays={overlays} colorOf={colorOf} onSelect={select} onNew={startDraft} onMove={(e, start, end) => void act("calendar.event.update", { key: e.key, scope: "this", start, end })} />
+        <Grid days={days} zone={zone} zoneLabel={offsetName(zone, days[0])} events={shown} selected={selected} fresh={fresh} overlays={overlays} colorOf={colorOf} onSelect={select} onNew={(...at) => Date.now() - goneAt.current > 500 && startDraft(...at)} onMove={(e, start, end) => void act("calendar.event.update", { key: e.key, scope: "this", start, end })} />
       </section>
 
       {(panel ? beside : wide) && <div className="cal-edge panel" role="separator" aria-orientation="vertical" aria-label="Resize the event" title="Drag to resize. Double-click to put back." {...resize("panel")} />}
       {panel ? (
         <EventPanel
+          refused={refused}
           rich={rich}
           people={guestOffers}
           key={panel.key}

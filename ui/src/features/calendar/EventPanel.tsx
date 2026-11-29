@@ -1,5 +1,5 @@
 /** @part-of ui.calendar */
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CalAccount, CalBlock, CalCalendar, CalEvent, CalGuest } from "../../bridge/calendar";
 import { openWeb } from "../../bridge/updates";
 import { formatKeys } from "../../shell/commands";
@@ -42,6 +42,8 @@ interface Props {
   /** My answer to the series as a whole; a date answered on its own keeps its own. */
   seriesReply: string | null;
   /** The notes as formatted text, read out of the provider's HTML or markdown in Rust. */
+  /** How many changes have been refused so far: the fields go back to the event's own values on each. */
+  refused: number;
   rich: CalBlock[];
   /** People to offer while a guest is typed: those met in the events kept here, and the team. */
   people: { email: string; name: string }[];
@@ -55,29 +57,35 @@ interface Props {
 }
 
 /** A text field that keeps what is typed until it is left, then hands it on once. `grow` wraps and is as tall as its text. */
-/** The hours an event had before it was made all-day here (minutes into its day, minutes long): switching back returns them.
+/** The hours an event had before it was made all-day here (minutes into its day, minutes long), and the day that made it: switching back returns them.
+ * They count only while the event is still that whole day: made timed again, or moved or made all-day elsewhere, they are dropped.
  * Kept in this window's own storage like the days shown and the zone, the last fifty, so they are still there after a restart. */
 const HOURS = "lokus.calendar.hours";
-const remembered = (): [string, number, number][] => {
+const remembered = (): [string, number, number, string?][] => {
   try {
-    return JSON.parse(localStorage.getItem(HOURS) ?? "[]") as [string, number, number][];
+    return JSON.parse(localStorage.getItem(HOURS) ?? "[]") as [string, number, number, string?][];
   } catch {
     return [];
   }
 };
 export const hours = {
-  get: (key: string): [number, number] | undefined => {
-    const found = remembered().find((h) => h[0] === key);
+  get: (key: string, day: string): [number, number] | undefined => {
+    const found = remembered().find((h) => h[0] === key && h[3] === day);
     return found && [found[1], found[2]];
   },
-  set: (key: string, [from, length]: [number, number]) => localStorage.setItem(HOURS, JSON.stringify([[key, from, length], ...remembered().filter((h) => h[0] !== key)].slice(0, 50))),
-  delete: (key: string) => localStorage.setItem(HOURS, JSON.stringify(remembered().filter((h) => h[0] !== key))),
+  set: (key: string, [from, length]: [number, number], day: string) => localStorage.setItem(HOURS, JSON.stringify([[key, from, length, day], ...remembered().filter((h) => h[0] !== key)].slice(0, 50))),
+  delete: (key: string) => remembered().some((h) => h[0] === key) && localStorage.setItem(HOURS, JSON.stringify(remembered().filter((h) => h[0] !== key))),
 };
+
+/** Counts the changes the provider or the rules refused. */
+const Refused = createContext(0);
 
 function Text({ value, placeholder, onCommit, onRest, className, focus, grow, label, tip }: { onRest?: () => void; value: string; placeholder: string; onCommit: (v: string) => void; className?: string; focus?: boolean; grow?: boolean; label?: string; tip?: string }) {
   const [text, setText] = useState(value);
   const field = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
-  useEffect(() => setText(value), [value]);
+  // A change that was refused leaves the event as it was: the field shows that again, not what was typed.
+  const refused = useContext(Refused);
+  useEffect(() => setText(value), [value, refused]);
   useEffect(() => {
     if (focus) field.current?.focus();
   }, [focus]);
@@ -175,6 +183,14 @@ const initial = (g: { name: string; email: string }) => (g.name || g.email).trim
 
 /** The event on the right: every part is edited where it stands. */
 export function EventPanel(p: Props) {
+  return (
+    <Refused.Provider value={p.refused}>
+      <Fields {...p} />
+    </Refused.Provider>
+  );
+}
+
+function Fields(p: Props) {
   const e = p.event;
   const account = p.accounts.find((a) => a.id === e.account);
   const calendar = p.calendars.find((c) => c.account === e.account && c.id === e.calendar);
@@ -267,16 +283,18 @@ export function EventPanel(p: Props) {
   /** To a whole day and back: the day it is on stays; back, it has the hours it had before, or half an hour at nine. */
   const allDay = () => {
     if (e.all_day) {
-      const [from, length] = hours.get(e.key) ?? [9 * 60, 30];
+      const day = dateOf(instant(start + DAY / 2, p.zone), p.zone);
+      const [from, length] = hours.get(e.key, day) ?? [9 * 60, 30];
+      hours.delete(e.key);
       // The same clock time on its date, whatever the clocks do that day.
-      const at = instant(Date.parse(`${dateOf(instant(start + DAY / 2, p.zone), p.zone)}T00:00:00Z`) + from * 60_000, p.zone);
+      const at = instant(Date.parse(`${day}T00:00:00Z`) + from * 60_000, p.zone);
       return p.onChange({
         all_day: false,
         start: stamp(at),
         end: stamp(at + length * 60_000),
       });
     }
-    hours.set(e.key, [minuteOfDay(start, p.zone), Math.round((end - start) / 60_000)]);
+    hours.set(e.key, [minuteOfDay(start, p.zone), Math.round((end - start) / 60_000)], dateOf(start, p.zone));
     const first = Date.parse(`${dateOf(start, p.zone)}T00:00:00Z`);
     const last = Date.parse(`${dateOf(Math.max(start, end - 1), p.zone)}T00:00:00Z`);
     p.onChange({ all_day: true, start: stamp(first), end: stamp(last + DAY) });
