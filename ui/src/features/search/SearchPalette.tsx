@@ -8,6 +8,11 @@ interface Props {
   onClose(): void;
 }
 
+const LIMIT = 40;
+/** A note is called what the sidebar calls it: its file name. Its folder says which one. */
+const name = (path: string) => path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, "");
+const folder = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
+
 /** `[[[hit]]]` markers from the index become highlighted text. */
 function highlight(snippet: string): ReactNode[] {
   return snippet.split(/\[\[\[|\]\]\]/).map((part, i) => (i % 2 ? <mark key={i}>{part}</mark> : part));
@@ -23,7 +28,7 @@ export function SearchPalette({ onOpen, onClose }: Props) {
   useEffect(() => {
     let current = true;
     const timer = window.setTimeout(() => {
-      void runCore<SearchHit[]>("search.query", { q: query, limit: 40 })
+      void runCore<SearchHit[]>("search.query", { q: query, limit: LIMIT })
         .then((found) => {
           if (!current) return;
           setHits(found);
@@ -52,12 +57,20 @@ export function SearchPalette({ onOpen, onClose }: Props) {
       <div className="palette wide" onMouseDown={(e) => e.stopPropagation()}>
         <input
           autoFocus
+          spellCheck={false}
+          autoCorrect="off"
+          autoCapitalize="off"
+          autoComplete="off"
           value={query}
           placeholder="Search in all notes…"
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Escape") onClose();
-            else if (e.key === "Enter") choose(hits[index]);
+            else if (e.key === "Enter") {
+              // Used up here, so it does not go on into the note that opens.
+              e.preventDefault();
+              if (!e.nativeEvent.isComposing) choose(hits[index]);
+            }
             else if (e.key === "ArrowDown") {
               e.preventDefault();
               setIndex((i) => Math.min(i + 1, hits.length - 1));
@@ -67,6 +80,11 @@ export function SearchPalette({ onOpen, onClose }: Props) {
             }
           }}
         />
+        {query.trim() && hits.length > 0 && (
+          <p className="palette-count" role="status">
+            {hits.length === LIMIT ? `First ${LIMIT} notes` : hits.length === 1 ? "1 note" : `${hits.length} notes`}
+          </p>
+        )}
         <div className="palette-list" ref={list}>
           {hits.map((hit, i) => (
             <button
@@ -76,8 +94,8 @@ export function SearchPalette({ onOpen, onClose }: Props) {
               onClick={() => choose(hit)}
             >
               <span className="search-title">
-                {hit.title}
-                <span className="palette-hint">{hit.path.replace(/\.md$/i, "")}</span>
+                {name(hit.path)}
+                {folder(hit.path) && <span className="palette-hint">{folder(hit.path)}</span>}
               </span>
               <span className="search-snippet">{highlight(hit.snippet.replace(/\s+/g, " "))}</span>
             </button>

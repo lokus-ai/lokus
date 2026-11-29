@@ -55,6 +55,15 @@ export async function runCore<T = unknown>(name: string, args?: Record<string, u
   }
 }
 
+/** Show a file of this window's vault in Finder (the file manager elsewhere). */
+export async function revealFile(path: string, root?: string): Promise<void> {
+  try {
+    await invoke("file_reveal", { path, root: root ?? windowRoot });
+  } catch (raw) {
+    throw toCoreError(raw);
+  }
+}
+
 export async function openVault(path: string, root?: string): Promise<VaultInfo> {
   try {
     return await invoke<VaultInfo>("vault_open", { path, root });

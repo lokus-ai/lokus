@@ -1,5 +1,5 @@
 /** @part-of ui.shell */
-import { runCommand } from "./commands";
+import { isMac, runCommand } from "./commands";
 import { app, CALENDAR_TAB, GRAPH_TAB, isNotePath, notify } from "./workspace";
 
 export interface ContextMenuItem {
@@ -181,12 +181,17 @@ export function openMenu(event: MenuEvent, label: string, items: (ContextMenuIte
 /** The menu of a note or a file, the same wherever it is shown; the sidebar adds its own to it. */
 export function fileMenu(event: MenuEvent, path: string, where: "tab" | "row" | "tree" | "draft" = "row", folder?: string): void {
   const name = path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, "");
-  openMenu(event, path === GRAPH_TAB ? "Graph" : path === CALENDAR_TAB ? "Calendar" : name, path === GRAPH_TAB || path === CALENDAR_TAB ? [{ id: "note.close", label: "Close tab" }] : [
+  const { tabs } = app.get();
+  const special = path === GRAPH_TAB || path === CALENDAR_TAB;
+  openMenu(event, path === GRAPH_TAB ? "Graph" : path === CALENDAR_TAB ? "Calendar" : name, special ? [{ id: "note.close", label: "Close tab" }, { id: "tab.closeOthers", label: "Close others", disabled: tabs.length < 2 }, { id: "tab.closeRight", label: "Close to the right", disabled: tabs.indexOf(path) === tabs.length - 1 }] : [
     where === "tab" ? { id: "note.close", label: "Close tab" } : { id: "note.open", label: "Open" },
+    ...(where === "tab" ? [{ id: "tab.closeOthers", label: "Close others", disabled: tabs.length < 2 }, { id: "tab.closeRight", label: "Close to the right", disabled: tabs.indexOf(path) === tabs.length - 1 }] : where === "draft" ? [] : [{ id: "note.openBeside", label: "Open in new tab" }]),
     ...(where === "tree" ? [{ id: "tree.newNote", label: "New note" }, { id: "tree.newFolder", label: "New folder" }] : [{ id: "tree.revealActive", label: "Reveal in sidebar" }]),
     null,
     // A file waiting on a message is named by its path, so it is renamed elsewhere.
-    ...(where === "draft" ? [] : [{ id: "tree.rename", label: "Rename" }]),
+    ...(where === "draft" ? [] : [{ id: "tree.rename", label: "Rename" }, { id: "note.move", label: "Move to…" }]),
+    ...(where === "draft" || !isNotePath(path) ? [] : [{ id: "note.duplicate", label: "Duplicate" }, { id: "note.copyLink", label: "Copy link" }]),
+    ...(where === "draft" ? [] : [{ id: "note.reveal", label: isMac ? "Show in Finder" : "Show in folder" }]),
     ...(isNotePath(path) || where === "draft" ? [] : [{ id: "ai.attach", label: "Ask the assistant about this" }]),
     where === "draft" ? { id: "ai.detach", label: "Remove from message" } : { id: "note.trash", label: "Move to trash", danger: true },
   ], { args: { path, folder } });
