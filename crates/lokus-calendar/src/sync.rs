@@ -274,14 +274,23 @@ async fn send(dir: &Path, q: &Queued) -> Result<()> {
                     // Each date is compared with the series as it is kept here (what most of
                     // its dates carry), not with the provider's list of this moment: the dates
                     // kept here have not been read again since an earlier change.
-                    let whole: Vec<String> = store
-                        .series_whole(&event)?
-                        .map_or(whole, |w| w.0.iter().map(|g| g.email.clone()).collect());
+                    let kept = store.series_whole(&event)?.map(|w| w.0);
+                    let whole: Vec<String> = kept
+                        .as_ref()
+                        .map_or(whole, |w| w.iter().map(|g| g.email.clone()).collect());
+                    // A date whose guests are the same people in other roles keeps its own
+                    // list at the provider as well.
+                    let role = |g: &crate::model::Guest| {
+                        kept.as_ref().is_none_or(|k| {
+                            k.iter()
+                                .any(|w| same(&w.email, &g.email) && w.optional == g.optional)
+                        })
+                    };
                     let own = |e: &Event| {
                         e.guests.len() != whole.len()
                             || e.guests
                                 .iter()
-                                .any(|g| !whole.iter().any(|w| same(w, &g.email)))
+                                .any(|g| !whole.iter().any(|w| same(w, &g.email)) || !role(g))
                     };
                     let mut dates = Vec::new();
                     // The opened date: whether it keeps a list of its own was seen when the
