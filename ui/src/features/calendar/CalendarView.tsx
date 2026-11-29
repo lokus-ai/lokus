@@ -373,7 +373,8 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
     setScope("this");
     setDeleting(false);
     setNoteAsk(null);
-    if (key !== DRAFT) setDraft(null);
+    // Opening another event does not throw away a new one with something typed in it: it stays on the week, a click away. Closing the panel does.
+    if (key === null || (key !== DRAFT && !typed)) setDraft(null);
   };
 
   /** A draft's id is chosen when it is opened: however often it is sent, it is one event. */
@@ -640,6 +641,8 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
       // Under a long day of events: brought into view once the side is drawn.
       window.setTimeout(() => rootEl?.querySelector(".cal-keys")?.scrollIntoView({ block: "end" }), 200);
     } else if (e.key === "n" && !(current && !current.mine && selected !== DRAFT)) {
+      // As a stray click: nothing while a new event with something typed in it is open.
+      if (selected === DRAFT && typed) return;
       // The next event from now, among those on this device; on an invitation N stays the answer "No".
       const next = shown.filter((x) => !x.all_day && Date.parse(x.start) > Date.now()).sort((a, b) => Date.parse(a.start) - Date.parse(b.start))[0];
       if (!next) return;
