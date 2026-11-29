@@ -462,7 +462,8 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   };
   useEffect(() => {
     const on = (e: KeyboardEvent) => keys.current(e);
-    const where = (e: Event) => (away.current = !(e.target instanceof Element && e.target.closest(".calendar")));
+    // The app's menu hangs off the page, not the calendar: a press in it belongs to whoever opened it.
+    const where = (e: Event) => e.target instanceof Element && e.target.closest(".context-menu") ? undefined : (away.current = !(e.target instanceof Element && e.target.closest(".calendar")));
     window.addEventListener("keydown", on);
     window.addEventListener("pointerdown", where, true);
     window.addEventListener("focusin", where, true);
