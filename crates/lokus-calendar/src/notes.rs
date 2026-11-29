@@ -135,7 +135,7 @@ pub fn meeting_note(
     );
     let guests = who(&event);
     let mut text = format!(
-        "---\ntype: meeting\nevent: {key}\ndate: {day}\ntime: {hours}\nguests: [{}]\n---\n# {title}\n\n**When:** {day}, {hours}\n",
+        "---\ntype: meeting\nevent: {key}\ndate: {day}\ntime: {hours}\nguests: [{}]\n---\n**When:** {day}, {hours}\n",
         guests.join(", ")
     );
     if !guests.is_empty() {

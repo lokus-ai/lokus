@@ -116,11 +116,13 @@ export interface Placed {
 
 /** The least an event is drawn tall, in minutes: a quarter of an hour, which has room for its title. */
 const MIN_HEIGHT = 15;
-/** The least width an event is drawn beside another, in pixels: room for about two words. A day shows as many side by side as fit at that width; one more is laid over a column when it can be, and the rest are behind "+N". */
+/** The least width an event is drawn beside another, in pixels: room for about two words. Below it a later event is laid over a column rather than set beside it. */
 const FACE = 72;
-/** The least width when that would leave one event showing and the others hidden: room for one word. Two side by side beat one and "+2". */
+/** The least width of a card shown side by side with others: room for one short word ("Hiring", "Design") with the strip and the gap. */
 const SLIM = 48;
-/** How many events a width shows side by side: as many as keep two words each, and two when both still keep a word. */
+/** The most a card's first word can ask of its column: half of the narrowest day (136 pixels), so two always fit. A longer word is cut. */
+const WORD = 64;
+/** How many events a width holds side by side before a later one is laid over: as many as keep two words each, and two when both still keep a word. */
 const across = (room: number) => Math.max(1, Math.floor(room / FACE), Math.min(2, Math.floor(room / SLIM)));
 /** The least width of an event laid over a column, in pixels: its title's first word is whole. */
 const LAID = 64;
@@ -157,7 +159,7 @@ interface Cluster {
  * the day's right edge: those beneath keep their title line. Columns narrower than a word
  * (`width` is the day's width in pixels) are gathered into a "+N more".
  */
-export function place(events: CalEvent[], day: number, next: number, width = 160): { placed: Placed[]; more: More[] } {
+export function place(events: CalEvent[], day: number, next: number, width = 160, word: (e: CalEvent) => number = () => 0, first: (e: CalEvent) => number = () => 0): { placed: Placed[]; more: More[] } {
   const minutes = (next - day) / MINUTE;
   const items: Placed[] = events
     .filter((e) => !e.all_day && Date.parse(e.start) < next && Date.parse(e.end) > day)
@@ -166,7 +168,8 @@ export function place(events: CalEvent[], day: number, next: number, width = 160
       const bottom = Math.min(minutes, (Date.parse(event.end) - day) / MINUTE);
       return { event, top, height: Math.max(MIN_HEIGHT, bottom - top), left: 0, right: 1, depth: 0, clear: 0 };
     })
-    .sort((a, b) => a.top - b.top || b.height - a.height);
+    // Of events with the same start and length, the one with the shorter first word goes first: it is the one a narrow column can show whole.
+    .sort((a, b) => a.top - b.top || b.height - a.height || word(a.event) - word(b.event));
   const step = STEP / width;
   const ends = (p: Placed) => p.top + p.height;
   /** Where a group lies across the day, as it stands: its edges, how many boxes it shows, each one's share, its "+N" strip. */
@@ -178,9 +181,17 @@ export function place(events: CalEvent[], day: number, next: number, width = 160
       hi = under.lo + under.share * (c.over.to ?? c.over.column + 1);
     }
     const room = width * (hi - lo) - 8;
-    const fits = c.columns.length <= across(room);
-    const boxes = fits ? c.columns.length : across(room - CHIP);
-    const chip = fits ? 0 : Math.min((hi - lo) * 0.4, (CHIP + 8) / width);
+    // As many side by side as stay readable: each card at least SLIM wide, and a third or later one only while every card shown keeps the first word of its title whole. The rest go behind "+N".
+    const strip = Math.min((hi - lo) * 0.4, (CHIP + 8) / width);
+    const most = (taken: number) => {
+      let n = Math.min(c.columns.length, Math.max(1, Math.floor((room - taken * width) / SLIM)));
+      const card = () => ((hi - lo - taken) / n) * (width - 8) - 2;
+      while (n > 2 && card() < Math.max(SLIM, ...c.columns.slice(0, n).flat().map((p) => Math.min(WORD, word(p.event))))) n--;
+      return n;
+    };
+    const fits = most(0) === c.columns.length;
+    const boxes = fits ? c.columns.length : most(strip);
+    const chip = fits ? 0 : strip;
     return { lo, hi, boxes, share: (hi - lo - chip) / boxes, chip };
   };
   const clusters: Cluster[] = [];
@@ -195,10 +206,10 @@ export function place(events: CalEvent[], day: number, next: number, width = 160
       // Beside the ones it starts with: the first column that is free, or one more.
       const beside = home.get(close[close.length - 1])!;
       cluster = beside;
-      const free = beside.columns.find((c) => ends(c[c.length - 1]) <= item.top);
       const { lo, hi } = lie(beside);
-      // No room for one more column: over a column whose event began long enough ago, if nothing lies on it yet.
+      // A column with a later event still laid over it is not free, nor to be laid over again: what went there would be under that event.
       const taken = (k: number) => going.some((p) => home.get(p)!.over?.cluster === beside && home.get(p)!.over?.column === k);
+      const free = beside.columns.find((c, k) => ends(c[c.length - 1]) <= item.top && !taken(k));
       // A column too narrow for a card set in by one step to show a word takes none: the event goes behind the "+N" instead.
       const holds = lie(beside).share * width - STEP >= LAID;
       // Over rather than beside as soon as one more column would leave each less than a few words wide.
@@ -221,6 +232,36 @@ export function place(events: CalEvent[], day: number, next: number, width = 160
     home.set(item, cluster);
     seen.push(item);
   }
+  // A group laid over a column that has since gone behind the "+N" goes behind it too, with whatever was laid over it.
+  const fold = () => {
+    for (let i = 0; i < clusters.length; i++) {
+      const c = clusters[i];
+      if (!c.over || c.over.column < lie(c.over.cluster).boxes) continue;
+      const under = c.over.cluster;
+      under.columns.push(...c.columns.flat().map((p) => [p]));
+      for (const o of clusters) if (o.over?.cluster === c) o.over = { cluster: under, column: under.columns.length - 1 };
+      clusters.splice(i, 1);
+      i = -1;
+    }
+  };
+  // Which columns are behind the "+N" is the order they came in, but for the events that matter most (`first`: lower is sooner):
+  // a column holding one changes places with the shown column that matters least.
+  const best = (column: Placed[]) => Math.min(...column.map((p) => first(p.event)));
+  const promote = (): boolean => {
+    for (const c of clusters) {
+      const boxes = lie(c).boxes;
+      const hidden = c.columns.slice(boxes).reduce((h, col, k) => (best(col) < best(c.columns[h]) ? boxes + k : h), boxes);
+      if (boxes >= c.columns.length) continue;
+      const shown = c.columns.slice(0, boxes).reduce((s, col, k) => (best(col) >= best(c.columns[s]) ? k : s), 0);
+      if (best(c.columns[hidden]) >= best(c.columns[shown])) continue;
+      [c.columns[shown], c.columns[hidden]] = [c.columns[hidden], c.columns[shown]];
+      for (const o of clusters) if (o.over?.cluster === c && (o.over.column === shown || o.over.column === hidden)) o.over = { cluster: c, column: o.over.column === shown ? hidden : shown };
+      return true;
+    }
+    return false;
+  };
+  do fold();
+  while (promote());
   // One laid over a column widens into the columns to its right that hold nothing, beneath or laid over, while it lasts.
   for (const c of clusters) {
     if (!c.over) continue;

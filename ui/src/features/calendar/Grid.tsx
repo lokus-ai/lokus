@@ -19,6 +19,8 @@ interface Props {
   zone: string;
   events: CalEvent[];
   selected: string | null;
+  /** The event last made here, if any. */
+  fresh: string | null;
   overlays: Overlay[];
   /** The zone the week is shown in, in short ("GMT-8"): it heads the hours. */
   zoneLabel: string;
@@ -58,7 +60,7 @@ const initials = (label: string) =>
     .map((w) => w[0].toUpperCase())
     .join("");
 
-export function Grid({ days, zone, events, selected, overlays, zoneLabel, colorOf, onSelect, onNew, onMove }: Props) {
+export function Grid({ days, zone, events, selected, fresh, overlays, zoneLabel, colorOf, onSelect, onNew, onMove }: Props) {
   const scroll = useRef<HTMLDivElement>(null);
   const hours = useRef<HTMLDivElement>(null);
   /** A day's width in pixels: how many events fit side by side depends on it. */
@@ -222,9 +224,86 @@ export function Grid({ days, zone, events, selected, overlays, zoneLabel, colorO
     onNew(`${dates[a]}T00:00:00Z`, `${nextDate(dates[b])}T00:00:00Z`, undefined, true);
   };
 
-  const laid = days.map((day, i) => place(shown, day, days[i + 1] ?? addDays(day, 1, zone), dayWidth));
+  // How wide a card must be for its first word to show whole at the small size: the word, the strip and the gap.
+  const firstWord = (e: CalEvent) => {
+    const w = (e.title || "(No title)").split(/\s+/)[0];
+    return Math.ceil((widthOf(w) * 10.5) / 12 - 0.21 * w.length) + 9;
+  };
+  // Which events a crowded slot shows before the rest: the open one always, then those going on now (of them, the longer title: it says more of what is happening), then the one just made.
+  const first = (e: CalEvent) => (e.key === selected ? 0 : Date.parse(e.start) <= now && Date.parse(e.end) > now ? 2 - Math.min(999, e.title.length) / 1000 : `${e.calendar} ${Date.parse(e.start)} ${e.title}` === fresh ? 2 : 3);
+  const laid = days.map((day, i) => place(shown, day, days[i + 1] ?? addDays(day, 1, zone), dayWidth, firstWord, first));
   const weekend = (day: number) => [0, 6].includes(weekday(day + DAY / 2, zone));
   const hourName = (h: number) => new Date(Date.UTC(2026, 0, 5, h)).toLocaleTimeString([], { timeZone: "UTC", hour: "numeric" });
+
+  /** A day's cards with their words: whole words on the lines each card has, then "…"; the time has a line only when one is left over. */
+  const cards = (i: number) => {
+    const made = laid[i].placed.map((p) => {
+      const e = p.event;
+      const tall = p.height * PX - 2;
+      // Only the part no later event lies over is written on; the open event is drawn over the rest and out to the day's edge, so all of it is.
+      // One of three hours or more has the room for its title already, and drawn over the rest would hide the day.
+      const picked = e.key === selected && p.height < 180;
+      // It stops at an event beside it that began with it or before it, and at the "+N": those stay in reach.
+      const beside = [...laid[i].placed.filter((o) => o.top < p.top + 30), ...laid[i].more].filter((o) => o !== p && o.left >= p.right - 0.001 && o.top < p.top + p.height && ("height" in o ? o.top + o.height > p.top : true));
+      const right = picked ? Math.min(1, ...beside.map((o) => o.left)) : p.right;
+      const wide = (right - p.left) * (dayWidth - 8) - 2;
+      const face = Math.min(tall, Math.max(14, picked ? tall : p.clear * PX - 1));
+      // A line is 15 pixels; a part cut short by a later event closes its lines up to 13, so half an hour still holds two.
+      const tight = face < 34 && face >= 29;
+      const line = tight ? 13 : 15;
+      const room = Math.floor((face - (tight ? 3 : 5)) / line);
+      const short = room < 2;
+      const dragged = drag?.event?.key === e.key && drag.moved;
+      // The title is whole words on as many lines as the card has, then "…"; the time takes a line only when one is left over, so the title beats it.
+      const over = (w: string) => widthOf(w) * (wide < 72 ? 10.5 / 12 : wide < 96 || tall < 18 ? 11 / 12 : 1) - (wide < 72 ? 0.21 * w.length : 0) > wide - (wide < 72 ? 8 : wide < 96 ? 10.5 : 17);
+      const all = (e.title || "(No title)").split(/\s+/);
+      /** The words fitted on so many lines; `cut` says words were left over. */
+      const write = (words: string[], lines: number) => {
+        const rows: string[] = [];
+        const left = [...words];
+        while (rows.length < lines && left.length) {
+          let row = "";
+          for (let next = left[0]; left.length && !over(next); next = `${row} ${left[0]}`) (row = next), left.shift();
+          if (row) rows.push(row);
+          else {
+            // A word wider than the card goes on over the next line; on the last line it is cut to fit.
+            const ends = rows.length === lines - 1;
+            let part = [...left[0]];
+            while (part.length > 1 && over(`${part.join("")}${ends ? "…" : ""}`)) part = part.slice(0, -1);
+            // Not one or two letters alone on the next line ("Roadma", "p"): the break moves back so three go on.
+            const alone = left[0].length - part.length;
+            if (!ends && alone > 0 && alone < 3 && part.length >= 6 - alone) part = part.slice(0, alone - 3);
+            rows.push(part.join(""));
+            left[0] = [...left[0]].slice(part.length).join("");
+            if (!left[0]) left.shift();
+          }
+        }
+        return { rows, cut: left.length > 0 };
+      };
+      const lines = short ? 1 : room;
+      const { rows, cut } = write(all, lines);
+      // Words left over are said by "…", where the last line has room for it; a card too narrow for that keeps its whole word instead.
+      const last = rows.length - 1;
+      if (cut) {
+        while (over(`${rows[last]}…`) && rows[last].includes(" ")) rows[last] = rows[last].slice(0, rows[last].lastIndexOf(" "));
+        if (!over(`${rows[last]}…`)) rows[last] += "…";
+      }
+      return { p, e, tall, picked, right, face, tight, line, room, short, dragged, wide, all, lines, rows, cut, reads: rows.join(" "), over, write };
+    });
+    // Two cards side by side that would read the same though their titles differ: a cut one ends on the word that tells it apart ("…legal").
+    for (const c of made) {
+      if (!c.cut) continue;
+      const twins = made.filter((o) => o !== c && o.reads === c.reads && o.e.title !== c.e.title && o.p.top < c.p.top + c.p.height && o.p.top + o.p.height > c.p.top);
+      const at = Math.max(-1, ...twins.map((o) => c.all.findIndex((w, k) => w !== o.all[k])));
+      if (at < 1) continue;
+      let tail = `…${c.all[at]}`;
+      while (tail.length > 2 && c.over(tail)) tail = tail.slice(0, -1);
+      // On one line the first word stays in front of it where both fit ("Pricing…legal").
+      const both = `${c.all[0]}${tail}`;
+      c.rows = c.lines > 1 ? [...c.write(c.all.slice(0, at), c.lines - 1).rows, tail] : [c.over(both) ? tail : both];
+    }
+    return made;
+  };
 
   return (
     <div className="cal-grid" role="group" aria-label="Events. Arrow keys move between them, Enter opens one." style={{ "--days": days.length } as CSSProperties}>
@@ -300,38 +379,17 @@ export function Grid({ days, zone, events, selected, overlays, zoneLabel, colorO
                       );
                     }),
                 )}
-                {laid[i].placed.map((p) => {
-                  const e = p.event;
-                  const tall = p.height * PX - 2;
-                  // Only the part no later event lies over is written on; the open event is drawn over the rest and out to the day's edge, so all of it is.
-                  // One of three hours or more has the room for its title already, and drawn over the rest would hide the day.
-                  const picked = e.key === selected && p.height < 180;
-                  // It stops at an event beside it that began with it or before it, and at the "+N": those stay in reach.
-                  const beside = [...laid[i].placed.filter((o) => o.top < p.top + 30), ...laid[i].more].filter((o) => o !== p && o.left >= p.right - 0.001 && o.top < p.top + p.height && ("height" in o ? o.top + o.height > p.top : true));
-                  const right = picked ? Math.min(1, ...beside.map((o) => o.left)) : p.right;
-                  const wide = (right - p.left) * (dayWidth - 8) - 2;
-                  const face = Math.min(tall, Math.max(14, picked ? tall : p.clear * PX - 1));
-                  // A line is 15 pixels; a part cut short by a later event closes its lines up to 13, so half an hour still holds two.
-                  const tight = face < 34 && face >= 29;
-                  const line = tight ? 13 : 15;
-                  const room = Math.floor((face - (tight ? 3 : 5)) / line);
-                  const short = room < 2;
-                  const dragged = drag?.event?.key === e.key && drag.moved;
-                  // The title takes up to two lines, broken between words only, and the time the line it left: the title beats the time.
-                  // A word wider than the card ends the title there, cut to fit, so the words before it still show.
-                  const over = (w: string) => widthOf(w) * (wide < 72 ? 10.5 / 12 : wide < 96 ? 11 / 12 : 1) - (wide < 72 ? 0.21 * w.length : 0) > wide - (wide < 72 ? 6 : wide < 96 ? 9.5 : 16);
-                  const all = (e.title || "(No title)").split(/\s+/);
-                  const long = short ? -1 : all.findIndex(over);
-                  let cut = long < 0 ? "" : all[long];
-                  while (cut.length > 1 && over(`${cut}…`)) cut = cut.slice(0, -1);
-                  const title = long < 0 ? e.title || "(No title)" : [...all.slice(0, long), `${cut}…`].join(" ");
+                {cards(i).map(({ p, e, tall, picked, right, face, tight, line, room, short, dragged, wide, rows }) => {
+                  const title = rows.join(short ? " " : "\n");
                   const words = (
                     <>
-                      <b className={short ? "one" : ""} style={short ? undefined : { WebkitLineClamp: 2 }}>{title}</b>
-                      <span>
-                        <i>{clock(e.start, zone)}</i>
-                        <i>{e.pending || e.unsent ? " · not sent" : e.queued ? " · waiting" : ` – ${clock(e.end, zone)}`}</i>
-                      </span>
+                      <b className={short ? "one" : ""}>{title}</b>
+                      {(short || rows.length < room) && (
+                        <span>
+                          <i>{clock(e.start, zone)}</i>
+                          <i>{e.pending || e.unsent ? " · not sent" : e.queued ? " · waiting" : ` – ${clock(e.end, zone)}`}</i>
+                        </span>
+                      )}
                     </>
                   );
                   return (

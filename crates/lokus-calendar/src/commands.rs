@@ -73,6 +73,7 @@ pub const EMAILS: &[&str] = &[
 pub const COMMANDS: &[Spec] = &[
     Spec { name: "calendar.status", about: "The connected calendar accounts, their calendars, and what is waiting to be sent.", args: &[], writes: false },
     Spec { name: "calendar.account.add", about: "Connect a Google account: opens the sign-in in the browser. Microsoft 365 only in a build registered for it (calendar.status says which).", args: &[("provider", "string", "google (or microsoft, where the build has it)")], writes: true },
+    Spec { name: "calendar.account.cancel", about: "Stop waiting for a sign-in that was started and not finished in the browser.", args: &[], writes: true },
     Spec { name: "calendar.account.remove", about: "Disconnect a calendar account and forget its sign-in and local copy.", args: &[("account", "string", "The account, like google:ana@acme.test")], writes: true },
     Spec { name: "calendar.calendars.set", about: "Hide or show a calendar, change its colour, or make it where new events go.", args: &[("account", "string", "The account"), ("calendar", "string", "The calendar's id"), ("hidden", "boolean", "Hide it"), ("color", "string", "A colour like #4f7cff"), ("default", "boolean", "New events go here")], writes: true },
     Spec { name: "calendar.events", about: "The events between two times, from the local copy.", args: &[("from", "string", "Start, like 2026-12-01T00:00:00Z"), ("to", "string", "End")], writes: false },
@@ -744,6 +745,10 @@ async fn run_one(
     match name {
         "calendar.status" => status(dir),
         "calendar.account.add" => add_account(dir, args, show).await,
+        "calendar.account.cancel" => {
+            auth::cancel_sign_in();
+            Ok(json!({ "cancelled": true }))
+        }
         "calendar.account.remove" => {
             let id = need(args, "account")?;
             Store::open(dir)?.remove_account(id)?;
@@ -919,7 +924,11 @@ pub fn assistant(
                 let done = run(&dir, root.as_deref(), name, &input, &|url: &str| open(url)).await;
                 // Sent now, not at the next minute: the answer says what the provider did.
                 let done = match done {
-                    Ok(value) if COMMANDS.iter().any(|c| c.name == name && c.writes) => {
+                    // Ending a sign-in changes nothing at a provider, so there is nothing to send.
+                    Ok(value)
+                        if name != "calendar.account.cancel"
+                            && COMMANDS.iter().any(|c| c.name == name && c.writes) =>
+                    {
                         let synced = crate::sync::run(&dir).await.unwrap_or(Value::Null);
                         Ok(json!({ "result": value, "sync": synced }))
                     }

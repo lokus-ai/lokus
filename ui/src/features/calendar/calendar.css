@@ -200,7 +200,8 @@ div.cal-person { color: var(--fg); }
 .cal-busy { position: absolute; left: 1px; right: 8px; background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--c) 30%, transparent) 0 4px, color-mix(in srgb, var(--c) 10%, transparent) 4px 8px); border-radius: var(--radius-xs); pointer-events: none; }
 .cal-busy i { position: absolute; z-index: 15; top: 2px; right: 2px; min-width: 16px; height: 16px; padding: 0 3px; display: grid; place-items: center; border-radius: 8px; background: color-mix(in srgb, var(--c) 30%, var(--bg)); color: color-mix(in oklab, var(--c) 55%, var(--fg)); box-shadow: 0 0 0 1px var(--bg); font-style: normal; font-size: 9px; font-weight: 600; line-height: 1; opacity: 0; transition: opacity var(--dur-fast, 120ms); }
 .cal-column:hover .cal-busy i { opacity: 1; }
-.cal-now { position: absolute; left: -1px; right: 0; height: 1px; background: var(--danger); z-index: 19; pointer-events: none; }
+/* Beneath the events: the line shows between them and its dot at the day's edge, and never runs through a title. */
+.cal-now { position: absolute; left: -1px; right: 0; height: 1px; background: var(--danger); z-index: 0; pointer-events: none; }
 .cal-now::before { content: ""; position: absolute; left: -3px; top: -3px; width: 7px; height: 7px; border-radius: 50%; background: var(--danger); }
 
 /* ---- The panel on the right: the event, or today. A row per property: a 16 px icon, then what it is. ---- */
@@ -329,7 +330,8 @@ div.cal-person { color: var(--fg); }
 .cal-event.slim > span { font-size: 10px; }
 .cal-more { padding: 0 2px; }
 .cal-words { display: flex; flex-direction: column; flex: none; min-width: 0; overflow: hidden; }
-.cal-event.wraps b { display: -webkit-box; max-height: none; flex: none; overflow-wrap: normal; word-break: normal; hyphens: manual; -webkit-hyphens: manual; }
+/* The lines are the ones the grid worked out: each is whole words that fit, so nothing wraps or is cut here. */
+.cal-event.wraps b { display: block; max-height: none; flex: none; white-space: pre; }
 .cal-event.tight { padding-top: 2px; line-height: 13px; }
 .cal-event.tight span { height: 13px; }
 /* The event panel comes and goes over a moment; nothing else moves. */

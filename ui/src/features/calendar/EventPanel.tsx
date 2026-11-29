@@ -51,7 +51,10 @@ interface Props {
 }
 
 /** A text field that keeps what is typed until it is left, then hands it on once. `grow` wraps and is as tall as its text. */
-function Text({ value, placeholder, onCommit, className, focus, grow, label }: { value: string; placeholder: string; onCommit: (v: string) => void; className?: string; focus?: boolean; grow?: boolean; label?: string }) {
+/** The hours an event had before it was made all-day here (minutes into its day, minutes long): switching back returns them. */
+export const hours = new Map<string, [number, number]>();
+
+function Text({ value, placeholder, onCommit, className, focus, grow, label, tip }: { value: string; placeholder: string; onCommit: (v: string) => void; className?: string; focus?: boolean; grow?: boolean; label?: string; tip?: string }) {
   const [text, setText] = useState(value);
   const field = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
   useEffect(() => setText(value), [value]);
@@ -70,6 +73,9 @@ function Text({ value, placeholder, onCommit, className, focus, grow, label }: {
     value: text,
     placeholder,
     "aria-label": label ?? placeholder,
+    title: tip,
+    // Said again only when the field does not show all of it.
+    "data-cut": tip ? "" : undefined,
     onChange: (e: { target: { value: string } }) => setText(e.target.value),
     onBlur: () => text !== value && onCommit(text),
     onKeyDown: (e: React.KeyboardEvent) => {
@@ -147,12 +153,15 @@ export function EventPanel(p: Props) {
     if (at <= start) at = addDays(at, 1, p.zone);
     if (at !== end) p.onChange({ end: stamp(at) });
   };
-  /** To a whole day and back: the day it is on stays; back, it is half an hour at nine. */
+  /** To a whole day and back: the day it is on stays; back, it has the hours it had before, or half an hour at nine. */
   const allDay = () => {
     if (e.all_day) {
-      const at = addMinutes(dayStart(instant(start + DAY / 2, p.zone), p.zone), 9 * 60, p.zone);
-      return p.onChange({ all_day: false, start: stamp(at), end: stamp(at + 30 * 60_000) });
+      const [from, length] = hours.get(e.key) ?? [9 * 60, 30];
+      // The same clock time on its date, whatever the clocks do that day.
+      const at = instant(Date.parse(`${dateOf(instant(start + DAY / 2, p.zone), p.zone)}T00:00:00Z`) + from * 60_000, p.zone);
+      return p.onChange({ all_day: false, start: stamp(at), end: stamp(at + length * 60_000) });
     }
+    hours.set(e.key, [minuteOfDay(start, p.zone), Math.round((end - start) / 60_000)]);
     const first = Date.parse(`${dateOf(start, p.zone)}T00:00:00Z`);
     const last = Date.parse(`${dateOf(Math.max(start, end - 1), p.zone)}T00:00:00Z`);
     p.onChange({ all_day: true, start: stamp(first), end: stamp(last + DAY) });
@@ -183,7 +192,7 @@ export function EventPanel(p: Props) {
       </header>
 
       <div className="cal-panel-body">
-        {can ? <Text grow className="cal-title" value={e.title} placeholder="Title" focus={p.draft} onCommit={(title) => p.onChange({ title })} /> : <h2 className="cal-title">{e.title || "(No title)"}</h2>}
+        {can ? <Text grow className="cal-title" value={e.title} placeholder="Title" tip={e.title || undefined} focus={p.draft} onCommit={(title) => p.onChange({ title })} /> : <h2 className="cal-title" title={e.title || undefined} data-cut="">{e.title || "(No title)"}</h2>}
         {repeating && (
           <div className="segmented cal-scope" title="What a change, a reply or a delete applies to">
             <button className={p.scope === "this" ? "active" : ""} onClick={() => p.onScope("this")}>
