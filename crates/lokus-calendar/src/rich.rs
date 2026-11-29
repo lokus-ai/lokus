@@ -330,7 +330,8 @@ fn marked(r: &Run) -> String {
         t = format!("**{t}**");
     }
     match &r.href {
-        Some(h) if *h != r.text => format!("[{t}]({h})"),
+        // Read back, an address ends at a space: one inside it is written as the web does.
+        Some(h) if *h != r.text => format!("[{t}]({})", h.replace(char::is_whitespace, "%20")),
         _ => t,
     }
 }
@@ -856,7 +857,21 @@ fn inline(w: &mut Writer, line: &str) {
                 .map(|n| (1, n, 1, "italic"))
         } else if c == '[' {
             rest.find("](").and_then(|mid| {
-                let end = mid + 2 + rest[mid + 2..].find(')')?;
+                // The address ends at the ")" that closes it: one inside it has its own "(".
+                // An address has no space in it; one whose brackets do not pair ends at the
+                // first ")".
+                let tail = &rest[mid + 2..];
+                let mut depth = 0;
+                let paired = tail.find(|c: char| {
+                    depth += i32::from(c == '(') - i32::from(c == ')');
+                    depth < 0 || c.is_whitespace()
+                });
+                let end = mid
+                    + 2
+                    + paired.filter(|n| tail[*n..].starts_with(')')).or_else(|| {
+                        tail.find(')')
+                            .filter(|n| !tail[..*n].contains(char::is_whitespace))
+                    })?;
                 (mid > 1 && !rest[1..mid].contains('[')).then_some((
                     1,
                     mid - 1,
@@ -954,6 +969,12 @@ mod tests {
         );
         // Opened and left alone: not one byte differs, so nothing is sent.
         assert_eq!(kept(was, &shown), was);
+        // An address with a space in it is still a link once its paragraph is edited.
+        let spaced = "<p>See <a href=\"https://e.test/a b\">Doc</a> now</p>";
+        assert_eq!(
+            kept(spaced, &source(spaced).replace("now", "soon")),
+            "<p>See <a href=\"https://e.test/a%20b\">Doc</a> soon</p>"
+        );
         assert_eq!(
             kept(was, &format!("{shown}\n- 1 < 2")),
             "<p>Hi <b>team</b>,</p><ul><li>Agenda &amp; goals</li><li><a href=\"https://example.com/doc\">Doc</a></li><li>1 &lt; 2</li></ul>"
@@ -999,6 +1020,19 @@ mod tests {
         );
         assert!(b[1].runs[1].bold && b[1].runs[3].italic);
         assert_eq!(b[5].runs[1].href.as_deref(), Some("https://lokus.ai/x"));
+        // An address with brackets of its own is read whole.
+        let b = rich("see [Foo](https://e.test/Foo_(bar)) (here)");
+        assert_eq!(
+            b[0].runs[1].href.as_deref(),
+            Some("https://e.test/Foo_(bar)")
+        );
+        assert_eq!(said(&b), "paragraph:see Foo (here)");
+        let b = rich("[Unb](https://e.test/a(b) four (five)");
+        assert_eq!(b[0].runs[0].href.as_deref(), Some("https://e.test/a(b"));
+        assert_eq!(said(&b), "paragraph:Unb four (five)");
+        // One never closed does not take the next link's ")" for its own.
+        let b = rich("[a](https://e.test/x and [b](https://e.test/y)");
+        assert_eq!(said(&b), "paragraph:[a](https://e.test/x and b");
         assert_eq!(
             rich("a < b and c > d"),
             rich("a &lt; b and c > d".replace("&lt;", "<").as_str())
