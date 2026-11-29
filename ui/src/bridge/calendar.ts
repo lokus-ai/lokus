@@ -94,6 +94,8 @@ export interface CalStatus {
   waiting: { n: number; key: string; op: string; error: string | null }[];
   synced: string | null;
   available: { google: boolean; microsoft: boolean; stand_in: boolean };
+  /** The Mac's 12 or 24 hour choice, when it is set there (added by the desktop app). */
+  hours24?: boolean | null;
 }
 
 export interface CalMember {

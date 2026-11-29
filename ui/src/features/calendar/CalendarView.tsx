@@ -5,11 +5,12 @@ import { formatKeys } from "../../shell/commands";
 import { Icon } from "../../shell/Icon";
 import { EventPanel, hours, type Scope } from "./EventPanel";
 import { Grid, type Overlay } from "./Grid";
+import { showContextMenu } from "../../shell/contextMenu";
 import { pickMenu } from "./menu";
 import { MiniMonth } from "./MiniMonth";
 import { Pick } from "./Pick";
 import { ZonePick } from "./ZonePick";
-import { addDays, age, clock, dayStart, instant, localZone, offsetName, span, stamp, weekday, WEEK_STARTS } from "./time";
+import { addDays, age, clock, dayStart, instant, localZone, offsetName, setHours24, span, stamp, weekday, WEEK_STARTS } from "./time";
 import { ownTips } from "./tips";
 import "./calendar.css";
 
@@ -19,10 +20,8 @@ const DRAFT = "draft";
 const COLORS: [string, string][] = [["#4f7cff", "Blue"], ["#b266d9", "Purple"], ["#e2674a", "Red"], ["#d9a400", "Yellow"], ["#3aa675", "Green"], ["#2a9d9d", "Teal"], ["#8d8c87", "Grey"]];
 /** The narrowest a day is drawn. */
 /** What a sign-in button says while the sign-in is open in the browser: pressing it starts the sign-in again. */
-const WAITING = "Start sign-in again";
 const DAY_MIN = 136;
-/** Calendar widths at which the list on the left, and the event on the right, fit beside the week. */
-const SIDE_FITS = 1230;
+/** The calendar width at which the event on the right fits beside the week. */
 const PANEL_FITS = 1530;
 const SIDE_WIDE = 220;
 const PANEL_WIDE = 300;
@@ -32,6 +31,8 @@ const [SIDE_LEAST, SIDE_MOST, PANEL_LEAST, PANEL_MOST] = [180, 360, 280, 480];
 const PANEL_OVER = 320;
 /** The least the week keeps beside the event panel: its bar still shows the month, Today, the arrows and New. */
 const BAR_MIN = 600;
+/** The list on the left is beside the week or not there, never over it: it needs its least width beside the least the week keeps. */
+const SIDE_FITS = SIDE_LEAST + BAR_MIN;
 const kept = (name: string, fallback: string) => localStorage.getItem(`lokus.calendar.${name}`) ?? fallback;
 const keep = (name: string, value: string) => localStorage.setItem(`lokus.calendar.${name}`, value);
 
@@ -60,7 +61,7 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   }, [members, met]);
   const [zone, setZone] = useState(() => kept("zone", localZone));
   const [count, setCount] = useState(() => Number(kept("days", "7")));
-  const [anchor, setAnchor] = useState(() => Date.now());
+  const [anchor, setAnchorNow] = useState(() => Date.now());
   const [selected, setSelected] = useState<string | null>(() => (unsaved ? DRAFT : null));
   const [draft, setDraft] = useState<CalEvent | null>(unsaved);
   useEffect(() => void (unsaved = draft), [draft]);
@@ -90,7 +91,7 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
     watch.observe(mainEl);
     return () => watch.disconnect();
   }, [rootEl, mainEl]);
-  /** The calendar list sits beside the week; below this it is opened over it from the bar. */
+  /** The calendar list sits beside the week, which shows fewer days for it; narrower than this there is no list. */
   const sideFits = width >= SIDE_FITS;
   /** The event and today's summary sit beside the week; below this the event opens over it. */
   const wide = width >= PANEL_FITS;
@@ -109,7 +110,7 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
       // Neither is dragged past what fits: the week keeps its least width, and an event beside it stays beside it.
       const [from, set, least, most] =
         which === "side"
-          ? ([sideWide, setSideWide, SIDE_LEAST, Math.max(SIDE_LEAST, Math.min(SIDE_MOST, width - BAR_MIN - (beside && panel ? PANEL_LEAST : 0)))] as const)
+          ? ([sideNow, setSideWide, SIDE_LEAST, Math.max(SIDE_LEAST, Math.min(SIDE_MOST, width - BAR_MIN - (beside && panel ? PANEL_LEAST : 0)))] as const)
           : ([panelNow, setPanelWide, PANEL_LEAST, Math.min(PANEL_MOST, spare)] as const);
       let last = from;
       handle.setPointerCapture(down.pointerId);
@@ -127,11 +128,12 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
     onDoubleClick: () => (which === "side" ? (setSideWide(SIDE_WIDE), keep("side-width", String(SIDE_WIDE))) : (setPanelWide(PANEL_WIDE), keep("panel-width", String(PANEL_WIDE)))),
   });
   const [side, setSide] = useState(() => kept("side", "1") === "1");
-  const [sideOpen, setSideOpen] = useState(false);
+  /** The list's width now: the one it was dragged to, or less when the week would be left under its least. */
+  const sideNow = Math.min(sideWide, Math.max(SIDE_LEAST, width - BAR_MIN));
   /** Today's summary, opened over the week when it has no room beside it. */
   const [dayOpen, setDayOpen] = useState(false);
   /** An open event takes its own column while a readable day still fits beside it, so its own day is never covered; narrower, it lies over the week. */
-  const spare = width - (sideFits && side ? sideWide : 0) - BAR_MIN;
+  const spare = width - (sideFits && side ? sideNow : 0) - BAR_MIN;
   const beside = spare >= PANEL_LEAST;
   /** The event's width now: the one it was dragged to, or less when the window has no room for that. */
   const panelNow = Math.min(panelWide, Math.max(PANEL_LEAST, spare));
@@ -146,19 +148,15 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   const panelOpen = panelDrawn.current;
   if (!panelOpen) roomFree.current = roomNow;
   const room = panelOpen && beside ? Math.max(roomNow, Math.min(roomFree.current, Math.floor((weekWidth + panelNow - 56) / DAY_MIN))) : roomNow;
-  const fit = count <= room ? count : count === 7 ? ([5, 3, 2, 1].find((n) => n <= room) ?? 1) : room;
-
-  // A week that shows only its working days still turns a whole week at a time, from its first day.
-  const week = count === 7 && fit >= 5;
-  const turn = week ? 7 : fit;
+  // The view chosen is never changed by the window: when not all its days fit, as many as do are drawn, from the day in view.
+  const fit = Math.min(count, room);
+  const week = fit === 7;
+  const turn = fit;
 
   const days = useMemo(() => {
     const day = dayStart(anchor, zone);
-    // A whole week starts on the first weekday where the person lives; the working week it shrinks to on Monday; fewer days on the day in view.
-    const starts = fit === 7 ? WEEK_STARTS : 1;
-    const monday = week ? addDays(day, -((weekday(day + 3_600_000 * 12, zone) - starts + 7) % 7), zone) : day;
-    // A working week ends on the day in view when that day is at the weekend.
-    let first = day >= addDays(monday, fit, zone) ? addDays(day, 1 - fit, zone) : monday;
+    // A whole week starts on the first weekday where the person lives; fewer days start on the day in view.
+    let first = week ? addDays(day, -((weekday(day + 3_600_000 * 12, zone) - WEEK_STARTS + 7) % 7), zone) : day;
     // A panel lying over the week covers its last days: the open event's day is kept among the ones still seen.
     if (pin !== null) {
       const clear = Math.max(1, Math.floor((weekWidth - PANEL_OVER - 56) / ((weekWidth - 56) / fit)));
@@ -175,6 +173,26 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   const range = useRef({ from, to, zone, reach: 2 * turn });
   range.current = { from, to, zone, reach: 2 * turn };
   const asked = useRef(0);
+  /** The stretch of days whose events are kept, and the latest far turn asked for. */
+  const have = useRef([0, 0]);
+  const going = useRef(0);
+  /** Turns to a moment. Days whose events are kept are drawn at once; days further off are read first, so the week never draws empty and then fills. */
+  const setAnchor = useCallback((at: number) => {
+    const mine = ++going.current;
+    const { zone } = range.current;
+    if (addDays(at, -7, zone) >= have.current[0] && addDays(at, 8, zone) <= have.current[1]) return setAnchorNow(at);
+    const [from, to] = [addDays(at, -21, zone), addDays(at, 22, zone)];
+    void runCalendar<{ events: CalEvent[] }>("calendar.events", { from: stamp(from), to: stamp(to) }).then(
+      (e) => {
+        if (mine !== going.current) return;
+        // The open event is kept through the turn, as it is on a near one.
+        setEvents((old) => [...e.events, ...old.filter((x) => x.key === openKey.current && !e.events.some((y) => y.key === x.key))]);
+        have.current = [from, to];
+        setAnchorNow(at);
+      },
+      () => mine === going.current && setAnchorNow(at),
+    );
+  }, []);
   const openKey = useRef(selected);
   openKey.current = selected;
 
@@ -182,17 +200,23 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
     const { from, to, zone, reach } = range.current;
     const mine = ++asked.current;
     try {
-      const [s, e] = await Promise.all([runCalendar<CalStatus>("calendar.status"), runCalendar<{ events: CalEvent[] }>("calendar.events", { from: stamp(addDays(from, -reach, zone)), to: stamp(addDays(to, reach, zone)) })]);
+      // The events are drawn as soon as they are read: the accounts' state, which takes longer, is not waited for.
+      const state = runCalendar<CalStatus>("calendar.status");
+      const e = await runCalendar<{ events: CalEvent[] }>("calendar.events", { from: stamp(addDays(from, -reach, zone)), to: stamp(addDays(to, reach, zone)) });
       // The open event stays open however far the days are turned from it: it is read by itself once it is outside the stretch kept.
       const key = openKey.current;
       const far = key && key !== DRAFT && !e.events.some((x) => x.key === key) ? (await runCalendar<{ event: CalEvent | null }>("calendar.event.get", { key })).event : null;
       if (far) e.events.push(far);
       // An answer for days since turned away from is dropped: the newer one is on its way.
-      if (mine !== asked.current) return;
-      setStatus(s);
+      if (mine !== asked.current) return void state.catch(() => undefined);
       // Hours kept for a whole-day event are no use once it has hours again, wherever that was done.
       for (const event of e.events) if (!event.all_day) hours.delete(event.key);
       setEvents(e.events);
+      have.current = [addDays(from, -reach, zone), addDays(to, reach, zone)];
+      const s = await state;
+      if (mine !== asked.current) return;
+      setHours24(s.hours24);
+      setStatus(s);
       setBriefing(await runCalendar<{ text: string; events: CalEvent[] }>("calendar.briefing", { zone }));
       // The open folder may not be a team's, or there may be none: then nobody is listed.
       setMembers(await runCalendar<{ members: CalMember[] }>("calendar.team").then((t) => t.members, () => []));
@@ -283,7 +307,7 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   }, [fit]);
   /** Turn the days shown: a week at a time for a week, otherwise as many days as are shown. They are drawn at once, with nothing moving. */
   const turnBy = (by: number) => setAnchor(addDays(from, by * turn, zone));
-  // A sideways swipe of two fingers, or the wheel with Shift held, turns the days: once per swipe, so its coasting does not run through the months.
+  // A sideways swipe of two fingers, or the wheel with Shift held, turns the days: once per swipe, so neither its coasting nor a wheel's quick notches run through the months. A swipe is over when the wheel has been still for a third of a second.
   const turnRef = useRef(turnBy);
   turnRef.current = turnBy;
   useEffect(() => {
@@ -296,7 +320,7 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
       if (e.ctrlKey || Math.abs(across) <= Math.abs(e.shiftKey ? 0 : e.deltaY) || !(e.target as HTMLElement).closest(".cal-grid")) return;
       e.preventDefault();
       window.clearTimeout(rest);
-      rest = window.setTimeout(() => ((sum = 0), (turned = false)), 120);
+      rest = window.setTimeout(() => ((sum = 0), (turned = false)), 300);
       if (turned) return;
       sum += across;
       if (Math.abs(sum) < 40) return;
@@ -440,6 +464,23 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
     if (undo) return setHidden(null);
     void act("calendar.event.delete", was.args).then(() => gone.current || setHidden(null));
   };
+  /** The latest drag on the week, for a few seconds: Undo puts the event back where it was, as one change. */
+  const [moved, setMoved] = useState<{ key: string; title: string; start: string; end: string } | null>(null);
+  const movedTimer = useRef(0);
+  const move = async (e: CalEvent, shift: { zone: string; start?: number; end?: number }) => {
+    window.clearTimeout(movedTimer.current);
+    setMoved(null);
+    const done = await act("calendar.event.update", { key: e.key, scope: "this", shift });
+    if (!done || (done.start === e.start && done.end === e.end)) return;
+    setMoved({ key: done.key, title: e.title || "(No title)", start: e.start, end: e.end });
+    movedTimer.current = window.setTimeout(() => setMoved(null), 5000);
+  };
+  const unmove = () => {
+    if (!moved) return;
+    window.clearTimeout(movedTimer.current);
+    setMoved(null);
+    void act("calendar.event.update", { key: moved.key, scope: "this", start: moved.start, end: moved.end });
+  };
   const settleRef = useRef(settle);
   settleRef.current = settle;
   useEffect(() => () => settleRef.current(), []);
@@ -448,6 +489,8 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   const goneAt = useRef(0);
   const picked = useRef(selected);
   picked.current = selected;
+  /** An event whose Delete was chosen from its menu: deleted as from its panel, once it is the open one. */
+  const toDelete = useRef<string | null>(null);
   const remove = async (notify?: boolean) => {
     if (!current || selected === DRAFT) return select(null);
     // A second click on Delete or on its answer, while the first is at work or waiting for Undo, is the same delete.
@@ -479,6 +522,11 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
     goneAt.current = Date.now();
     select(null);
   };
+  useEffect(() => {
+    if (!toDelete.current || current?.key !== toDelete.current) return;
+    toDelete.current = null;
+    void remove();
+  });
   const note = async (shared = false) => {
     if (!current) return;
     try {
@@ -502,11 +550,19 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
     setConnecting(provider);
     try {
       await runCalendar("calendar.account.add", { provider });
+      // Signed in: the waiting ends now, not once the new account's calendars have been read.
+      if (mine === attempt.current) setConnecting(null);
       await refresh();
     } catch (e) {
-      if (mine === attempt.current) fail(e);
+      if (mine === attempt.current) fail(e), setConnecting(null);
     }
-    if (mine === attempt.current) setConnecting(null);
+  };
+  /** Gives up a sign-in left in the browser, and closes the address it was to come back to. */
+  const cancelConnect = () => {
+    attempt.current++;
+    began.current = 0;
+    setConnecting(null);
+    void runCalendar("calendar.account.cancel", {}).catch(() => {});
   };
   const findTime = async (minutes: number) => {
     const emails = [...people, ...members.filter((m) => shownMembers.includes(m.member)).map((m) => m.member)];
@@ -559,11 +615,11 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
     if (e.key === "Escape" && (e.defaultPrevented || outside)) return;
     // Escape in a field leaves the field and nothing more (the event's own fields give up what was typed themselves); pressed again, it closes the event.
     if (e.key === "Escape" && typing) return (document.activeElement as HTMLElement | null)?.blur();
-    if (e.key === "Escape" && sideOpen && !sideFits) return setSideOpen(false);
     if (e.key === "Escape" && dayOpen && !selected) return setDayOpen(false);
     if (e.key === "Escape" && (deleting || noteAsk)) return (setDeleting(false), setNoteAsk(null));
     if (e.key === "Escape" && selected) return select(null);
     if (!typing && (e.metaKey || e.ctrlKey) && e.key === "z" && gone.current) return (e.preventDefault(), settle(true));
+    if (!typing && (e.metaKey || e.ctrlKey) && e.key === "z" && moved) return (e.preventDefault(), unmove());
     if (typing || e.metaKey || e.ctrlKey || e.altKey || document.querySelector(".palette, [role=dialog]")) return;
     const step = turnBy;
     if (/^[1-9]$/.test(e.key)) (setCount(Number(e.key)), keep("days", e.key));
@@ -576,7 +632,20 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
     } else if (e.key === "f") void findTime(30);
     else if (current && selected !== DRAFT && e.key === "o") void note();
     else if (current && selected !== DRAFT && current.mine && e.key === "Backspace") deleting || void remove();
-    else if (current && !current.mine && "ynm".includes(e.key)) void reply(({ y: "yes", n: "no", m: "maybe" } as const)[e.key as "y" | "n" | "m"]);
+    else if (e.key === "?") {
+      // The shortcuts are listed beside the week, where an open event would be.
+      if (selected === DRAFT) return;
+      select(null);
+      setDayOpen(true);
+      // Under a long day of events: brought into view once the side is drawn.
+      window.setTimeout(() => rootEl?.querySelector(".cal-keys")?.scrollIntoView({ block: "end" }), 200);
+    } else if (e.key === "n" && !(current && !current.mine && selected !== DRAFT)) {
+      // The next event from now, among those on this device; on an invitation N stays the answer "No".
+      const next = shown.filter((x) => !x.all_day && Date.parse(x.start) > Date.now()).sort((a, b) => Date.parse(a.start) - Date.parse(b.start))[0];
+      if (!next) return;
+      goTo(dayStart(Date.parse(next.start), zone));
+      select(next.key);
+    } else if (current && !current.mine && "ynm".includes(e.key)) void reply(({ y: "yes", n: "no", m: "maybe" } as const)[e.key as "y" | "n" | "m"]);
     else return;
     e.preventDefault();
   };
@@ -595,10 +664,16 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   const available = status.available;
   // Only the services this build can sign in to are offered; one that cannot is not shown at all.
   const offered = ([["google", "Google Calendar"], ["microsoft", "Microsoft 365"]] as ["google" | "microsoft", string][]).filter(([id]) => available[id]);
-  const connectors = offered.length ? (
+  const signing = (
+    <div className="cal-signing" role="status">
+      <span>Waiting for sign-in…</span>
+      <button className="cal-pick" title="Stop waiting for this sign-in" onClick={cancelConnect}>Cancel</button>
+    </div>
+  );
+  const connectors = connecting ? signing : offered.length ? (
     offered.map(([id, name]) => (
-      <button key={id} className="cal-button" disabled={!!connecting && connecting !== id} onClick={() => void connect(id)}>
-        <Icon name="plus" size={14} /> {connecting === id ? WAITING : name}
+      <button key={id} className="cal-button" onClick={() => void connect(id)}>
+        <Icon name="plus" size={14} /> {name}
       </button>
     ))
   ) : null;
@@ -629,11 +704,26 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   const syncShort = waiting > 0 ? `${offline ? "Offline · " : ""}${waiting} waiting` : offline ? "Offline" : status.synced ? `Synced ${clock(status.synced, zone)}` : "Not synced";
   const dayNames = (n: number) => (n === 7 ? "Week" : n === 1 ? "Day" : `${n} days`);
   /** What is shown, said truthfully: "Week" only for a whole week that was asked for. */
-  const shownName = fit === 1 ? "Day" : fit === 7 && count === 7 ? "Week" : `${fit} days`;
+  const shownName = dayNames(count);
   const goTo = (day: number) => setAnchor(day + 12 * 3_600_000);
-  const sideShown = sideFits ? side : sideOpen;
-  const toggleSide = () => (sideFits ? (setSide(!side), keep("side", side ? "0" : "1")) : setSideOpen(!sideOpen));
+  const sideShown = sideFits && side;
+  const toggleSide = () => (setSide(!side), keep("side", side ? "0" : "1"));
   const today = dayStart(Date.now(), zone);
+  /** An event's own menu, on a right-click. Delete asks what the panel's Delete asks. */
+  const eventMenu = (key: string, at: { x: number; y: number }) => {
+    const e = events.find((x) => x.key === key);
+    if (!e) return;
+    showContextMenu(at, e.title || "(No title)", [{ id: "open", label: "Open" }, ...(e.link ? [{ id: "copy", label: "Copy link" }] : []), ...(e.mine ? [null, { id: "delete", label: "Delete", danger: true }] : [])], {
+      valid: () => Boolean(rootEl?.isConnected),
+      subscribe: () => () => undefined,
+      restoreFocus: () => undefined,
+      run: (id) => {
+        if (id === "copy") return void navigator.clipboard.writeText(e.link).then(() => onNotice("Link copied."), fail);
+        if (id === "delete") toDelete.current = key;
+        select(key);
+      },
+    });
+  };
   const calendarMenu = (el: HTMLElement, c: CalStatus["calendars"][number]) =>
     pickMenu(el, c.name, [...(c.default ? [] : [["default", "Make default"] as [string, string], null]), [c.hidden ? "show" : "hide", c.hidden ? "Show" : "Hide"], null, ...COLORS.map(([hex, name]): [string, string] => [hex, name])], c.color, (id) =>
       void act("calendar.calendars.set", { account: c.account, calendar: c.id, ...(id === "default" ? { default: true } : id === "hide" || id === "show" ? { hidden: id === "hide" } : { color: id }) }, false),
@@ -673,10 +763,12 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
               ["New event", "C"],
               ["Find a time", "F"],
               ["Go to today", "T"],
-              ["Earlier, later", "K  J"],
+              ["Earlier, later", "K  J  ←  →"],
+              ["Next event", "N"],
               ["Days shown", "1 – 9"],
               ["Send invite or update", formatKeys("Mod-Enter")],
               ["Meeting note", "O"],
+              ["These shortcuts", "?"],
             ] as const
           ).map(([name, key]) => (
             <div key={name}>
@@ -690,11 +782,10 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   );
 
   return (
-    <div className="calendar" ref={setRootEl} style={{ "--cal-side-wide": `${sideWide}px`, "--cal-panel-wide": `${panelNow}px` } as React.CSSProperties}>
-      {!sideFits && sideOpen && <div className="cal-scrim" onMouseDown={() => setSideOpen(false)} />}
-      <aside className={`cal-side${sideShown ? "" : " away"}${sideFits ? "" : " over"}`} aria-hidden={!sideShown} aria-label="Calendars">
+    <div className="calendar" ref={setRootEl} style={{ "--cal-side-wide": `${sideNow}px`, "--cal-panel-wide": `${panelNow}px` } as React.CSSProperties}>
+      <aside className={`cal-side${sideShown ? "" : " away"}`} aria-hidden={!sideShown} aria-label="Calendars">
         <MiniMonth zone={zone} shown={days} onPick={goTo} />
-        {sideFits && <div className="cal-edge" role="separator" aria-orientation="vertical" aria-label="Resize the calendar list" title="Drag to resize. Double-click to put back." {...resize("side")} />}
+        <div className="cal-edge" role="separator" aria-orientation="vertical" aria-label="Resize the calendar list" title="Drag to resize. Double-click to put back." {...resize("side")} />
         <div className="cal-side-scroll">
           {status.accounts.map((a) => (
             <section key={a.id} className="cal-account">
@@ -705,14 +796,14 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
                 </button>
               </div>
               {!a.signed_in && (
-                <button className="cal-button cal-signin" disabled={!!connecting && connecting !== a.provider} title={`Signed out of ${a.email}. Sign in again in your browser.`} onClick={() => void connect(a.provider)}>
-                  {connecting === a.provider ? WAITING : "Sign in again"}
+                <button className="cal-button cal-signin" disabled={!!connecting} title={`Signed out of ${a.email}. Sign in again in your browser.`} onClick={() => void connect(a.provider)}>
+                  Sign in again
                 </button>
               )}
               {status.calendars
                 .filter((c) => c.account === a.id)
                 .map((c) => (
-                  <div key={c.id} className={`cal-calendar${c.hidden ? " off" : ""}`}>
+                  <div key={c.id} className={`cal-calendar${c.hidden ? " off" : ""}`} onContextMenu={(ev) => (ev.preventDefault(), calendarMenu(ev.currentTarget, c))}>
                     <button className="cal-check" role="checkbox" aria-checked={!c.hidden} aria-label={`Show ${c.name}`} style={{ "--c": c.color } as React.CSSProperties} title={c.hidden ? "Show" : "Hide"} onClick={() => void act("calendar.calendars.set", { account: a.id, calendar: c.id, hidden: !c.hidden }, false)}>
                       {!c.hidden && <Icon name="check" size={10} />}
                     </button>
@@ -726,17 +817,19 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
                 ))}
             </section>
           ))}
-          {offered.length === 1 ? (
-            <button className="cal-pick" title={connecting ? "The sign-in is open in your browser. Click to start it again." : `Add a ${offered[0][1]} account`} onClick={() => void connect(offered[0][0])}>
+          {connecting ? (
+            signing
+          ) : offered.length === 1 ? (
+            <button className="cal-pick" title={`Add a ${offered[0][1]} account`} onClick={() => void connect(offered[0][0])}>
               <Icon name="plus" size={14} />
-              <span>{connecting ? WAITING : "Add calendar account"}</span>
+              <span>Add calendar account</span>
             </button>
           ) : offered.length ? (
             <Pick
               actions
               icon="plus"
               value=""
-              label={connecting ? WAITING : "Add calendar account"}
+              label="Add calendar account"
               title="Add calendar account"
               options={offered}
               onChange={(provider) => void connect(provider as "google" | "microsoft")}
@@ -843,11 +936,11 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
             </small>
           )}
           {!wide && !current && (
-            <button className="cal-icon" title="Today's events and shortcuts" aria-expanded={dayOpen} onClick={() => setDayOpen(!dayOpen)}>
+            <button className="cal-icon" title={dayOpen ? "Hide today's events and shortcuts" : "Show today's events and shortcuts"} aria-pressed={dayOpen} onClick={() => setDayOpen(!dayOpen)}>
               <Icon name="overview" size={16} />
             </button>
           )}
-          <button className="cal-icon" title={sideShown ? "Hide the month and the calendar list" : "Show the month and the calendar list"} aria-expanded={sideShown} onClick={toggleSide}>
+          <button className="cal-icon" title={!sideFits ? "The month and the calendar list need a wider window" : sideShown ? "Hide the month and the calendar list" : "Show the month and the calendar list"} aria-pressed={sideShown} disabled={!sideFits} onClick={toggleSide}>
             <Icon name="calendar" size={16} />
           </button>
           <Pick
@@ -885,7 +978,15 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
             </button>
           </div>
         )}
-        <Grid days={days} zone={zone} zoneLabel={offsetName(zone, days[0])} events={shown} selected={selected} fresh={fresh} overlays={overlays} colorOf={colorOf} onSelect={select} onNew={(...at) => Date.now() - goneAt.current > 500 && startDraft(...at)} onBlank={() => void (typed || select(null))} onMove={(e, shift) => void act("calendar.event.update", { key: e.key, scope: "this", shift })} />
+        {moved && !hidden && (
+          <div className="cal-undo" role="status">
+            <span>Moved “{moved.title}”</span>
+            <button className="link" onClick={unmove}>
+              Undo <kbd>{formatKeys("Mod-Z")}</kbd>
+            </button>
+          </div>
+        )}
+        <Grid days={days} zone={zone} zoneLabel={offsetName(zone, days[0])} events={shown} selected={selected} fresh={fresh} overlays={overlays} colorOf={colorOf} onSelect={select} onMenu={eventMenu} onNew={(...at) => Date.now() - goneAt.current > 500 && startDraft(...at)} onBlank={() => void (typed || select(null))} onMove={(e, shift) => void move(e, shift)} />
       </section>
 
       {(panel ? beside : wide) && <div className="cal-edge panel" role="separator" aria-orientation="vertical" aria-label="Resize the event" title="Drag to resize. Double-click to put back." {...resize("panel")} />}

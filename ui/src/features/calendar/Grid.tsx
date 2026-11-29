@@ -1,7 +1,7 @@
 /** @part-of ui.calendar */
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { runCalendar, type CalEvent } from "../../bridge/calendar";
-import { addDays, addMinutes, clock, DAY, dateOf, dayLabel, dayStart, MINUTE, minutesInto, place, stamp, wall, weekday } from "./time";
+import { addDays, addMinutes, clock, DAY, dateOf, dayLabel, dayStart, hourName, MINUTE, minutesInto, place, stamp, wall, weekday } from "./time";
 
 const HOUR = 60;
 const PX = HOUR / 60;
@@ -26,6 +26,8 @@ interface Props {
   zoneLabel: string;
   colorOf: (event: CalEvent) => string;
   onSelect: (key: string) => void;
+  /** A right-click on an event: its menu, at the pointer. */
+  onMenu: (key: string, at: { x: number; y: number }) => void;
   /** An empty stretch was dragged out, or something was dropped on it: start a new event there. */
   onNew: (start: string, end: string, guest?: string, allDay?: boolean) => void;
   /** A click on an empty time: it makes nothing. */
@@ -69,7 +71,7 @@ const initials = (label: string) =>
     .map((w) => w[0].toUpperCase())
     .join("");
 
-export function Grid({ days, zone, events, selected, fresh, overlays, zoneLabel, colorOf, onSelect, onNew, onBlank, onMove }: Props) {
+export function Grid({ days, zone, events, selected, fresh, overlays, zoneLabel, colorOf, onSelect, onMenu, onNew, onBlank, onMove }: Props) {
   const scroll = useRef<HTMLDivElement>(null);
   const hours = useRef<HTMLDivElement>(null);
   /** A day's width in pixels: how many events fit side by side depends on it. */
@@ -287,7 +289,6 @@ export function Grid({ days, zone, events, selected, fresh, overlays, zoneLabel,
   const first = (e: CalEvent) => (e.key === selected ? 0 : Date.parse(e.start) <= now && Date.parse(e.end) > now ? 2 - Math.min(999, e.title.length) / 1000 : `${e.calendar} ${Date.parse(e.start)} ${e.title}` === fresh ? 2 : 3);
   const laid = days.map((day, i) => place(shown, day, days[i + 1] ?? addDays(day, 1, zone), dayWidth, firstWord, first, (at) => minutesInto(at, day, zone)));
   const weekend = (day: number) => [0, 6].includes(weekday(day + DAY / 2, zone));
-  const hourName = (h: number) => new Date(Date.UTC(2026, 0, 5, h)).toLocaleTimeString([], { timeZone: "UTC", hour: "numeric" });
 
   /** A day's cards with their words: whole words on the lines each card has, then "…"; the time has a line only when one is left over. */
   const cards = (i: number) => {
@@ -410,6 +411,7 @@ export function Grid({ days, zone, events, selected, fresh, overlays, zoneLabel,
                 aria-pressed={e.key === selected}
                 onPointerDown={(ev) => ev.stopPropagation()}
                 onClick={() => onSelect(e.key)}
+                onContextMenu={(ev) => (ev.preventDefault(), onMenu(e.key, { x: ev.clientX, y: ev.clientY }))}
               >
                 {e.title || "(No title)"}
               </button>
@@ -473,7 +475,8 @@ export function Grid({ days, zone, events, selected, fresh, overlays, zoneLabel,
                       aria-label={spoken(e)}
                       aria-pressed={e.key === selected}
                       onKeyDown={(ev) => walk(ev, e.key)}
-                      onPointerDown={(ev) => (e.mine ? begin("move", ev, e) : (ev.stopPropagation(), onSelect(e.key)))}
+                      onPointerDown={(ev) => (e.mine ? begin("move", ev, e) : (ev.stopPropagation(), ev.button === 0 && onSelect(e.key)))}
+                      onContextMenu={(ev) => (ev.preventDefault(), onMenu(e.key, { x: ev.clientX, y: ev.clientY }))}
                       onPointerMove={move}
                       onPointerUp={finish}
                     >

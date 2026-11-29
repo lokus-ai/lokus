@@ -35,8 +35,13 @@ export function pickMenu(under: HTMLElement, label: string, items: ([value: stri
       button.prepend(dot);
     }
   }
-  // Taller now than when it was placed: kept inside the window.
-  if (menu) menu.style.top = `${Math.max(4, Math.min(menu.offsetTop, innerHeight - menu.offsetHeight - 4))}px`;
+  // Taller now than when it was placed: kept inside the window, and above its button when there is no room under it, so it never lies over the button or what is below.
+  if (menu) {
+    const under4 = box.bottom + 4;
+    const fits = under4 + menu.offsetHeight + 4 <= innerHeight;
+    const above = box.top - 4 - menu.offsetHeight;
+    menu.style.top = `${fits ? under4 : above >= 4 ? above : Math.max(4, innerHeight - menu.offsetHeight - 4)}px`;
+  }
   // The chosen one is brought into view in a long list (the time zones).
   document.querySelector<HTMLElement>(`.menu [data-command="${CSS.escape(chosen ?? "")}"]`)?.focus();
 }

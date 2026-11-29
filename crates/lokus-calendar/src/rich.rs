@@ -51,7 +51,9 @@ fn is_zero_32(n: &u32) -> bool {
 /// The description as blocks: HTML when it has tags, otherwise markdown (plain text is
 /// markdown with nothing marked).
 pub fn rich(description: &str) -> Vec<Block> {
-    let mut blocks = if looks_like_html(description) {
+    let mut blocks = if typed_with_tags(description) {
+        markdown(&tags_as_marks(description))
+    } else if looks_like_html(description) {
         html(description)
     } else {
         markdown(description)
@@ -66,7 +68,7 @@ pub fn rich(description: &str) -> Vec<Block> {
 /// What the description field shows for editing: Google's HTML as the markdown that reads the
 /// same, so nobody edits tags; anything else as it is.
 pub fn source(description: &str) -> String {
-    if !looks_like_html(description) {
+    if !looks_like_html(description) || typed_with_tags(description) {
         return description.to_string();
     }
     let parts: Vec<String> = pieces(description).into_iter().map(|p| p.1).collect();
@@ -78,7 +80,7 @@ pub fn source(description: &str) -> String {
 /// top-level pieces (a paragraph, a whole list, a table) whose text was changed are written
 /// anew: every other piece keeps the HTML it had, whatever this module can or cannot say.
 pub fn kept(was: &str, typed: &str) -> String {
-    if !looks_like_html(was) {
+    if !looks_like_html(was) || typed_with_tags(was) {
         return typed.to_string();
     }
     let parts = leaves(was);
@@ -630,6 +632,92 @@ fn looks_like_html(text: &str) -> bool {
         .iter()
         .any(|open| lower.contains(open.as_str()))
     })
+}
+
+/// Tags that begin a line of their own: HTML a provider's editor wrote has these where its lines end.
+const BREAKS: [&str; 17] = [
+    "br",
+    "p",
+    "div",
+    "ul",
+    "ol",
+    "li",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "blockquote",
+    "pre",
+    "table",
+    "html-blob",
+    "span",
+];
+
+/// Text somebody typed with a tag or two in it (`<b>bold</b>`): it has line ends and no tag
+/// that makes one, which a provider's HTML never has. Its lines are kept and it is read as
+/// markdown, the tags as the marks they mean.
+fn typed_with_tags(text: &str) -> bool {
+    if !text.trim().contains('\n') || !looks_like_html(text) {
+        return false;
+    }
+    let lower = text.to_ascii_lowercase();
+    !BREAKS.iter().any(|t| {
+        [format!("<{t}>"), format!("<{t} "), format!("<{t}/")]
+            .iter()
+            .any(|open| lower.contains(open.as_str()))
+    })
+}
+
+/// Typed text with its tags written as markdown's marks; a tag with no mark is left out.
+fn tags_as_marks(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    let mut href: Option<String> = None;
+    while let Some(at) = rest.find('<') {
+        let Some(end) = rest[at..].find('>').filter(|_| {
+            rest[at + 1..]
+                .chars()
+                .next()
+                .is_some_and(|c| c == '/' || c.is_ascii_alphabetic())
+        }) else {
+            out.push_str(&rest[..=at]);
+            rest = &rest[at + 1..];
+            continue;
+        };
+        out.push_str(&rest[..at]);
+        let tag = &rest[at + 1..at + end];
+        let closing = tag.starts_with('/');
+        let name: String = tag
+            .trim_start_matches('/')
+            .chars()
+            .take_while(char::is_ascii_alphanumeric)
+            .collect::<String>()
+            .to_ascii_lowercase();
+        match name.as_str() {
+            "b" | "strong" => out.push_str("**"),
+            "i" | "em" => out.push('_'),
+            "u" => out.push_str("++"),
+            "s" | "strike" | "del" => out.push_str("~~"),
+            "code" => out.push('`'),
+            "a" if !closing => {
+                href = attribute(tag, "href");
+                if href.is_some() {
+                    out.push('[');
+                }
+            }
+            "a" => {
+                if let Some(h) = href.take() {
+                    out.push_str(&format!("]({h})"));
+                }
+            }
+            _ => {}
+        }
+        rest = &rest[at + end + 1..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// A link a click may open: nothing that can run in the window.
@@ -1197,6 +1285,22 @@ mod tests {
             })
             .collect::<Vec<_>>()
             .join("|")
+    }
+
+    #[test]
+    fn typed_lines_with_a_tag_keep_their_lines_and_marks() {
+        let typed = "First **markdown** line\nSecond <b>bold</b> line\n- item one";
+        let blocks = rich(typed);
+        // The two lines are one paragraph with its line end kept; the list item is its own block.
+        assert_eq!(blocks.len(), 2);
+        assert!(blocks[0].runs.iter().any(|r| r.text.contains('\n')));
+        for word in ["markdown", "bold"] {
+            assert!(blocks[0].runs.iter().any(|r| r.bold && r.text == word));
+        }
+        assert_eq!(source(typed), typed);
+        assert_eq!(kept(typed, "changed"), "changed");
+        // A provider's HTML is still HTML, however its source is wrapped.
+        assert_eq!(rich("<p>one\ntwo</p>").len(), 1);
     }
 
     #[test]

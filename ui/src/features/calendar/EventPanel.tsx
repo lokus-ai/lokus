@@ -441,7 +441,7 @@ function Fields(p: Props) {
             const under = [organizer && "Organizer", g.optional && "Optional", g.name && g.email].filter(Boolean).join(" · ");
             return (
               <Fragment key={g.email}>
-                <div className="cal-guest" tabIndex={0} data-side="" title={[g.name, g.email, REPLY[g.reply ?? "needsAction"]].filter(Boolean).join(" · ")}>
+                <div className="cal-guest" tabIndex={0} data-side="in" title={[g.name, g.email, REPLY[g.reply ?? "needsAction"]].filter(Boolean).join(" · ")}>
                   <span className="cal-avatar" style={{ "--c": hue(g.email) } as React.CSSProperties}>
                     {initial(g)}
                     {g.reply && g.reply !== "needsAction" && (

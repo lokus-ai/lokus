@@ -69,9 +69,16 @@ export function weekday(at: number, zone: string): number {
 
 export const stamp = (at: number) => new Date(at).toISOString().replace(/\.\d+Z$/, "Z");
 
+/** 12 or 24 hours as the Mac is set (the status says which); the language's own habit when it is not set there. */
+let cycle: { hourCycle?: "h23" | "h12" } = {};
+export const setHours24 = (on: boolean | null | undefined) => void (cycle = on == null ? {} : { hourCycle: on ? "h23" : "h12" });
+
 export function clock(at: number | string, zone: string): string {
-  return new Date(at).toLocaleTimeString([], { timeZone: zone, hour: "numeric", minute: "2-digit" });
+  return new Date(at).toLocaleTimeString([], { timeZone: zone, hour: "numeric", minute: "2-digit", ...cycle });
 }
+
+/** An hour of the day as the grid's left column names it: "1 PM", or "13" on a 24-hour Mac. */
+export const hourName = (h: number) => new Date(Date.UTC(2026, 0, 5, h)).toLocaleTimeString([], { timeZone: "UTC", hour: "numeric", ...cycle });
 
 export function dayLabel(at: number, zone: string): { name: string; number: string } {
   const d = new Date(at);
