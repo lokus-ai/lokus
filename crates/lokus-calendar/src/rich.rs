@@ -867,9 +867,10 @@ fn inline(w: &mut Writer, line: &str) {
                 });
                 let end = mid
                     + 2
-                    + paired
-                        .filter(|n| tail[*n..].starts_with(')'))
-                        .or_else(|| tail.find(')'))?;
+                    + paired.filter(|n| tail[*n..].starts_with(')')).or_else(|| {
+                        tail.find(')')
+                            .filter(|n| !tail[..*n].contains(char::is_whitespace))
+                    })?;
                 (mid > 1 && !rest[1..mid].contains('[')).then_some((
                     1,
                     mid - 1,
@@ -1022,6 +1023,9 @@ mod tests {
         let b = rich("[Unb](https://e.test/a(b) four (five)");
         assert_eq!(b[0].runs[0].href.as_deref(), Some("https://e.test/a(b"));
         assert_eq!(said(&b), "paragraph:Unb four (five)");
+        // One never closed does not take the next link's ")" for its own.
+        let b = rich("[a](https://e.test/x and [b](https://e.test/y)");
+        assert_eq!(said(&b), "paragraph:[a](https://e.test/x and b");
         assert_eq!(
             rich("a < b and c > d"),
             rich("a &lt; b and c > d".replace("&lt;", "<").as_str())
