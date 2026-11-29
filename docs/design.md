@@ -173,7 +173,9 @@ Small things that make it a daily driver, all plain commands over plain files:
   the shortcut on, and Return only opens what is chosen; nothing typed reaches a note. Go to
   note matches folder names too. A query matching nothing says so and chooses nothing. Search
   shows how many notes it found, scrolls, and names a note as the sidebar does. The command
-  list has Theme: light, dark and match the system (the Appearance setting, no new one).
+  list has Theme: light, dark and match the system (the Appearance setting, no new one). "New
+  note from a template" with no template yet offers to create one: a note in `Templates`,
+  named by what was typed.
 - **Pictures in a note:** `![words](path)` is looked for beside the note, then from the top of
   the workspace; `../` is followed, and a path that would leave the workspace is never loaded.
   A note moved to another folder keeps its text, so its `../assets/x.png` may no longer lead

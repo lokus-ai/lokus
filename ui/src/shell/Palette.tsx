@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { formatKeys, listCommands, runCommand } from "./commands";
-import { allFolders, allNotes, app, moveEntry, createFromTemplate, createNote, getEditor, openNote, type NoteVersion, restoreFromTrash, restoreVersion, templates, type TrashedFile, trashed, versions } from "./workspace";
+import { allFolders, allNotes, app, moveEntry, createFromTemplate, createNote, getEditor, openNote, type NoteVersion, restoreFromTrash, restoreVersion, TEMPLATE_FOLDER, templates, type TrashedFile, trashed, versions } from "./workspace";
 
 interface Item {
   key: string;
@@ -130,6 +130,11 @@ export function Palette({ mode }: { mode: Mode }) {
     const name = query.trim();
     if (mode === "notes" && name && !ranked.some((i) => i.label.toLowerCase() === name.toLowerCase())) {
       ranked.push({ key: "+new", label: `Create “${name}”`, run: () => void createNote(name) });
+    }
+    // No templates yet: the one thing to do here is to make the first.
+    if (mode === "templates" && source.length === 0) {
+      const to = `${TEMPLATE_FOLDER}/${name || "Untitled"}`;
+      ranked.push({ key: "+template", label: name ? `Create template “${name}”` : "Create a template", hint: `A note in ${TEMPLATE_FOLDER}`, run: () => void createNote(to) });
     }
     return ranked;
   }, [mode, query, trash, history, moving]);
