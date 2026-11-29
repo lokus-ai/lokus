@@ -135,7 +135,8 @@ export function Grid({ days, zone, events, selected, fresh, overlays, zoneLabel,
     const start = Date.parse(d.event!.start);
     const end = Date.parse(d.event!.end);
     if (d.kind === "resize") return [start, Math.max(start + SNAP * MINUTE, when(d.to.day, d.to.minute))];
-    const shifted = addDays(start, d.to.day - d.from.day, zone) + (d.to.minute - d.from.minute) * MINUTE;
+    // By the wall clock, as the grid is drawn: an hour down the grid is an hour later on the clock, on a clock-change day too.
+    const shifted = addMinutes(addDays(start, d.to.day - d.from.day, zone), d.to.minute - d.from.minute, zone);
     return [shifted, shifted + (end - start)];
   };
   const finish = () => {
