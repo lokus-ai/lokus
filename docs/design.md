@@ -175,7 +175,8 @@ Small things that make it a daily driver, all plain commands over plain files:
   shows how many notes it found, scrolls, and names a note as the sidebar does. The command
   list has Theme: light, dark and match the system (the Appearance setting, no new one). "New
   note from a template" with no template yet offers to create one: a note in `Templates`,
-  named by what was typed.
+  named by what was typed (leading dots left off). A folder the user spelled `templates` is that
+  same folder: it is used as it is, never renamed, and no second one is made.
 - **Pictures in a note:** `![words](path)` is looked for beside the note, then from the top of
   the workspace; `../` is followed, and a path that would leave the workspace is never loaded.
   A note moved to another folder keeps its text, so its `../assets/x.png` may no longer lead

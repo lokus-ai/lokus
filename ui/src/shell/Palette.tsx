@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { formatKeys, listCommands, runCommand } from "./commands";
-import { allFolders, allNotes, app, moveEntry, createFromTemplate, createNote, getEditor, openNote, type NoteVersion, restoreFromTrash, restoreVersion, TEMPLATE_FOLDER, templates, type TrashedFile, trashed, versions } from "./workspace";
+import { allFolders, allNotes, app, moveEntry, createFromTemplate, createNote, getEditor, openNote, type NoteVersion, restoreFromTrash, restoreVersion, templateFolder, templates, type TrashedFile, trashed, versions } from "./workspace";
 
 interface Item {
   key: string;
@@ -133,8 +133,10 @@ export function Palette({ mode }: { mode: Mode }) {
     }
     // No templates yet: the one thing to do here is to make the first.
     if (mode === "templates" && source.length === 0) {
-      const to = `${TEMPLATE_FOLDER}/${name || "Untitled"}`;
-      ranked.push({ key: "+template", label: name ? `Create template “${name}”` : "Create a template", hint: `A note in ${TEMPLATE_FOLDER}`, run: () => void createNote(to) });
+      // A name that starts with a dot would be a hidden file no list shows; the dots are left off.
+      const title = name.replace(/^\.+/, "");
+      const folder = templateFolder();
+      ranked.push({ key: "+template", label: title ? `Create template “${title}”` : "Create a template", hint: `A note in ${folder}`, run: () => void createNote(`${folder}/${title || "Untitled"}`) });
     }
     return ranked;
   }, [mode, query, trash, history, moving]);

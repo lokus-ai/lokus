@@ -1526,6 +1526,9 @@ const today = () => {
 /** Where daily notes and templates live. */
 export const DAILY_FOLDER = "Daily";
 export const TEMPLATE_FOLDER = "Templates";
+/** The templates folder as the user spelled it (`templates` is the same folder on a Mac), else the usual name. */
+export const templateFolder = () => allFolders().find((f) => f.toLowerCase() === TEMPLATE_FOLDER.toLowerCase()) ?? TEMPLATE_FOLDER;
+const inTemplates = (path: string) => path.toLowerCase().startsWith(`${TEMPLATE_FOLDER.toLowerCase()}/`);
 
 /** Fill in the few placeholders a template may use. */
 function fillTemplate(text: string, title: string): string {
@@ -1557,12 +1560,12 @@ export async function openDailyNote(): Promise<void> {
   }
 }
 
-export const templates = () => allNotes().filter((p) => p.startsWith(`${TEMPLATE_FOLDER}/`));
+export const templates = () => allNotes().filter(inTemplates);
 
 /** Start a new note with a template's text, beside the note that is open. */
 export async function createFromTemplate(template: string): Promise<void> {
   const active = app.get().active;
-  const folder = active?.includes("/") && !active.startsWith(`${TEMPLATE_FOLDER}/`) ? active.slice(0, active.lastIndexOf("/")) : "";
+  const folder = active?.includes("/") && !inTemplates(active) ? active.slice(0, active.lastIndexOf("/")) : "";
   const path = uniquePath(folder, "Untitled");
   const root = app.get().vault?.root;
   try {
