@@ -32,6 +32,8 @@ function findBar(view: EditorView): Panel {
   input.autocapitalize = "off";
   input.autocomplete = "off";
   input.setAttribute("autocorrect", "off");
+  // Next and previous, not the app's Cmd+G, while the keyboard is in this box.
+  input.dataset.keys = "Mod-g Mod-Shift-g";
   input.value = getSearchQuery(view.state).search;
   const tally = document.createElement("span");
   tally.className = "find-count";

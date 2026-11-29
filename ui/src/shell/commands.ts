@@ -74,6 +74,9 @@ export function installShortcuts(): () => void {
   const onKey = (e: KeyboardEvent) => {
     if (!(e.metaKey || e.ctrlKey)) return;
     const pressed = chord(e);
+    // A box that names a chord as its own (the find bar's Cmd+G) keeps it while the keyboard is in it.
+    const kept = e.target instanceof Element ? e.target.closest("[data-keys]")?.getAttribute("data-keys") : null;
+    if (kept?.split(" ").includes(pressed)) return;
     for (const c of registry.values()) {
       if (c.keys === pressed && nativeShortcuts.has(c.id)) {
         // WKWebView forwards unhandled keys to the menu. Cancelling default also cancels
