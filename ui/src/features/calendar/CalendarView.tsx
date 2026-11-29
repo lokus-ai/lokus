@@ -466,6 +466,8 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
     void act("calendar.event.delete", was.args).then(() => gone.current || setHidden(null));
   };
   /** The latest drag on the week, for a few seconds: Undo puts the event back where it was, as one change. */
+  /** N found no event still to come: said for a moment. */
+  const [nothingNext, setNothingNext] = useState(false);
   const [moved, setMoved] = useState<{ key: string; title: string; start: string; end: string } | null>(null);
   const movedTimer = useRef(0);
   const move = async (e: CalEvent, shift: { zone: string; start?: number; end?: number }) => {
@@ -644,10 +646,15 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
       // As a stray click: nothing while a new event with something typed in it is open.
       if (selected === DRAFT && typed) return;
       // The next event from now, among those on this device; on an invitation N stays the answer "No".
-      const next = shown.filter((x) => !x.all_day && Date.parse(x.start) > Date.now()).sort((a, b) => Date.parse(a.start) - Date.parse(b.start))[0];
-      if (!next) return;
-      goTo(dayStart(Date.parse(next.start), zone));
-      select(next.key);
+      // The next event with hours, wherever it is in the copy kept on this device (a year ahead is read), not only in the days shown.
+      const now = Date.now();
+      void runCalendar<{ events: CalEvent[] }>("calendar.events", { from: stamp(now), to: stamp(now + 366 * 86_400_000) }).then((r) => {
+        const next = r.events.filter((x) => !x.all_day && Date.parse(x.start) > now).sort((a, b) => Date.parse(a.start) - Date.parse(b.start))[0];
+        if (!next) return setNothingNext(true), void window.setTimeout(() => setNothingNext(false), 3000);
+        setEvents((old) => (old.some((x) => x.key === next.key) ? old : [...old, next]));
+        goTo(dayStart(Date.parse(next.start), zone));
+        select(next.key);
+      });
     } else if (current && !current.mine && "ynm".includes(e.key)) void reply(({ y: "yes", n: "no", m: "maybe" } as const)[e.key as "y" | "n" | "m"]);
     else return;
     e.preventDefault();
@@ -979,6 +986,11 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
             <button className="link" onClick={() => settle(true)}>
               Undo <kbd>{formatKeys("Mod-Z")}</kbd>
             </button>
+          </div>
+        )}
+        {nothingNext && !hidden && !moved && (
+          <div className="cal-undo" role="status">
+            <span>No event coming up</span>
           </div>
         )}
         {moved && !hidden && (
