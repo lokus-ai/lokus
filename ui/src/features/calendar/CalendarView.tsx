@@ -706,9 +706,10 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   }
 
   const waiting = status.waiting.length;
-  const middle = days[Math.floor(days.length / 2)] + 12 * 3_600_000;
-  const month = new Date(middle).toLocaleDateString([], { timeZone: zone, month: tight ? "short" : "long" });
-  const year = new Date(middle).toLocaleDateString([], { timeZone: zone, year: "numeric" });
+  // The month named is the first day's, however many days fit: a week from Sunday Nov 29 is November at every width.
+  const first = days[0] + 12 * 3_600_000;
+  const month = new Date(first).toLocaleDateString([], { timeZone: zone, month: tight ? "short" : "long" });
+  const year = new Date(first).toLocaleDateString([], { timeZone: zone, year: "numeric" });
   const syncNote = `${offline ? "Offline" : status.synced ? `Synced ${clock(status.synced, zone)}` : "Not synced yet"}${waiting > 0 ? ` · ${waiting} waiting to be sent` : ""}`;
   /** The same in few words, for the bar: the whole of it is in the tooltip. */
   const syncShort = waiting > 0 ? `${offline ? "Offline · " : ""}${waiting} waiting` : offline ? "Offline" : status.synced ? `Synced ${clock(status.synced, zone)}` : "Not synced";

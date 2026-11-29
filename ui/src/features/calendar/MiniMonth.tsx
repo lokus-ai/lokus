@@ -18,7 +18,8 @@ const NAMES = [...SUNDAY_FIRST.slice(WEEK_STARTS), ...SUNDAY_FIRST.slice(0, WEEK
 
 /** A small month, starting on the day the week does: today filled, the days in view marked, a click goes to that day. */
 export function MiniMonth({ zone, shown, onPick, picked }: Props) {
-  const lead = picked ?? shown[Math.floor(shown.length / 2)];
+  // The month of the first day shown, as the title over the week: the same days never read as two months.
+  const lead = picked ?? shown[0];
   const [month, setMonth] = useState(() => monthStart(lead, zone));
   useEffect(() => setMonth(monthStart(lead, zone)), [lead, zone]);
   const today = dayStart(Date.now(), zone);
