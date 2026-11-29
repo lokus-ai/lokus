@@ -1,0 +1,610 @@
+//! @part-of calendar
+//! An event's notes as formatted text. Google hands a description as a small subset of HTML;
+//! people also type markdown or plain text. All three become one tree of blocks and runs of
+//! text that the UI draws as elements it makes itself: no HTML reaches the window, so a script,
+//! a style or an image in a description is only dropped words, and a link is kept only when
+//! it is http, https or mailto. The description itself is never changed by this.
+
+use serde::Serialize;
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Run {
+    pub text: String,
+    #[serde(skip_serializing_if = "is_false")]
+    pub bold: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    pub italic: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    pub underline: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    pub strike: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    pub code: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub href: Option<String>,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+/// A paragraph, a heading, a quote, a list item (`bullet` or `number`, with its depth) or
+/// preformatted text. A line break inside one is a "\n" in a run's text.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Block {
+    pub kind: &'static str,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub depth: u8,
+    /// The number of a numbered item.
+    #[serde(skip_serializing_if = "is_zero_32")]
+    pub number: u32,
+    pub runs: Vec<Run>,
+}
+
+fn is_zero(n: &u8) -> bool {
+    *n == 0
+}
+fn is_zero_32(n: &u32) -> bool {
+    *n == 0
+}
+
+/// The description as blocks: HTML when it has tags, otherwise markdown (plain text is
+/// markdown with nothing marked).
+pub fn rich(description: &str) -> Vec<Block> {
+    let mut blocks = if looks_like_html(description) {
+        html(description)
+    } else {
+        markdown(description)
+    };
+    for b in &mut blocks {
+        trim(&mut b.runs);
+    }
+    blocks.retain(|b| !b.runs.is_empty());
+    blocks
+}
+
+const KNOWN: [&str; 30] = [
+    "p",
+    "br",
+    "b",
+    "strong",
+    "i",
+    "em",
+    "u",
+    "a",
+    "ul",
+    "ol",
+    "li",
+    "span",
+    "div",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "blockquote",
+    "pre",
+    "code",
+    "s",
+    "strike",
+    "del",
+    "html-blob",
+    "font",
+    "script",
+    "style",
+    "img",
+];
+
+fn looks_like_html(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    KNOWN.iter().any(|t| {
+        [
+            format!("<{t}>"),
+            format!("<{t} "),
+            format!("<{t}/"),
+            format!("</{t}>"),
+        ]
+        .iter()
+        .any(|open| lower.contains(open.as_str()))
+    })
+}
+
+/// A link a click may open: nothing that can run in the window.
+fn safe(href: &str) -> Option<String> {
+    let href = href.trim();
+    let lower = href.to_ascii_lowercase();
+    (["http://", "https://", "mailto:"]
+        .iter()
+        .any(|s| lower.starts_with(s))
+        && !href.chars().any(char::is_control))
+    .then(|| href.to_string())
+}
+
+fn trim(runs: &mut Vec<Run>) {
+    while let Some(first) = runs.first_mut() {
+        first.text = first.text.trim_start().to_string();
+        if !first.text.is_empty() {
+            break;
+        }
+        runs.remove(0);
+    }
+    while let Some(last) = runs.last_mut() {
+        last.text = last.text.trim_end().to_string();
+        if !last.text.is_empty() {
+            break;
+        }
+        runs.pop();
+    }
+}
+
+fn entity(name: &str) -> Option<char> {
+    Some(match name {
+        "amp" => '&',
+        "lt" => '<',
+        "gt" => '>',
+        "quot" => '"',
+        "apos" => '\'',
+        "nbsp" => ' ',
+        _ => {
+            let code = name.strip_prefix('#')?;
+            let n = match code.strip_prefix(['x', 'X']) {
+                Some(hex) => u32::from_str_radix(hex, 16).ok()?,
+                None => code.parse().ok()?,
+            };
+            char::from_u32(n).filter(|c| !c.is_control() || *c == '\n')?
+        }
+    })
+}
+
+fn decode(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let end = rest[1..].find(';').filter(|n| *n <= 10);
+        match end.and_then(|n| entity(&rest[1..=n]).map(|c| (c, n))) {
+            Some((c, n)) => {
+                out.push(c);
+                rest = &rest[n + 2..];
+            }
+            None => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// What is being written while the text is walked: the blocks so far, and the marks in force.
+#[derive(Default)]
+struct Writer {
+    blocks: Vec<Block>,
+    open: bool,
+    mark: Run,
+}
+
+impl Writer {
+    fn start(&mut self, kind: &'static str, depth: u8, number: u32) {
+        self.blocks.push(Block {
+            kind,
+            depth,
+            number,
+            runs: Vec::new(),
+        });
+        self.open = true;
+    }
+    fn end(&mut self) {
+        self.open = false;
+    }
+    fn text(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        if !self.open {
+            if text.trim().is_empty() {
+                return;
+            }
+            self.start("paragraph", 0, 0);
+        }
+        let runs = &mut self.blocks.last_mut().expect("a block is open").runs;
+        let run = Run {
+            text: text.to_string(),
+            ..self.mark.clone()
+        };
+        match runs.last_mut() {
+            Some(last)
+                if Run {
+                    text: String::new(),
+                    ..last.clone()
+                } == Run {
+                    text: String::new(),
+                    ..run.clone()
+                } =>
+            {
+                last.text.push_str(text)
+            }
+            _ => runs.push(run),
+        }
+    }
+    /// Words with their bare web addresses made into links.
+    fn words(&mut self, text: &str) {
+        if self.mark.href.is_some() || self.mark.code {
+            return self.text(text);
+        }
+        let mut rest = text;
+        while let Some(at) = ["https://", "http://"]
+            .iter()
+            .filter_map(|s| rest.find(s))
+            .min()
+        {
+            self.text(&rest[..at]);
+            let tail = &rest[at..];
+            let mut end = tail
+                .find(|c: char| c.is_whitespace() || "<>\"".contains(c))
+                .unwrap_or(tail.len());
+            while end > 0 && ".,;:!?)]'".contains(tail[..end].chars().next_back().unwrap_or(' ')) {
+                end -= 1;
+            }
+            self.mark.href = safe(&tail[..end]);
+            self.text(&tail[..end]);
+            self.mark.href = None;
+            rest = &tail[end..];
+        }
+        self.text(rest);
+    }
+}
+
+/// Tags whose words are not the description's: dropped whole.
+const SKIPPED: [&str; 10] = [
+    "script", "style", "head", "title", "iframe", "object", "noscript", "template", "svg",
+    "textarea",
+];
+
+fn html(source: &str) -> Vec<Block> {
+    let mut w = Writer::default();
+    // Open lists: the next number of a numbered one, 0 for bullets.
+    let mut lists: Vec<u32> = Vec::new();
+    let mut pre = 0;
+    let mut rest = source;
+    while !rest.is_empty() {
+        let Some(at) = rest.find('<') else {
+            flow(&mut w, rest, pre > 0);
+            break;
+        };
+        flow(&mut w, &rest[..at], pre > 0);
+        rest = &rest[at..];
+        if let Some(after) = rest.strip_prefix("<!--") {
+            rest = after.find("-->").map_or("", |n| &after[n + 3..]);
+            continue;
+        }
+        let Some(end) = rest.find('>') else {
+            // A "<" that opens nothing is a word.
+            flow(&mut w, rest, pre > 0);
+            break;
+        };
+        let tag = &rest[1..end];
+        let closing = tag.starts_with('/');
+        let body = tag.trim_start_matches('/');
+        let name = body
+            .split(|c: char| c.is_whitespace() || c == '/')
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+            flow(&mut w, "<", pre > 0);
+            rest = &rest[1..];
+            continue;
+        }
+        rest = &rest[end + 1..];
+        if SKIPPED.contains(&name.as_str()) {
+            if !closing {
+                let lower = rest.to_ascii_lowercase();
+                rest = lower.find(&format!("</{name}")).map_or("", |n| {
+                    let tail = &rest[n..];
+                    tail.find('>').map_or("", |m| &tail[m + 1..])
+                });
+            }
+            continue;
+        }
+        match name.as_str() {
+            "br" => w.text("\n"),
+            "b" | "strong" => w.mark.bold = !closing,
+            "i" | "em" => w.mark.italic = !closing,
+            "u" => w.mark.underline = !closing,
+            "s" | "strike" | "del" => w.mark.strike = !closing,
+            "code" => w.mark.code = !closing,
+            "a" => {
+                w.mark.href = if closing {
+                    None
+                } else {
+                    attribute(body, "href").and_then(|h| safe(&h))
+                }
+            }
+            "ul" | "ol" => {
+                w.end();
+                if closing {
+                    lists.pop();
+                } else {
+                    lists.push(u32::from(name == "ol"));
+                }
+            }
+            "li" => {
+                w.end();
+                if !closing {
+                    let depth = lists.len().saturating_sub(1).min(5) as u8;
+                    match lists.last_mut() {
+                        Some(n) if *n > 0 => {
+                            w.start("number", depth, *n);
+                            *n += 1;
+                        }
+                        _ => w.start("bullet", depth, 0),
+                    }
+                }
+            }
+            "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+                w.end();
+                if !closing {
+                    w.start("heading", 0, 0);
+                }
+            }
+            "blockquote" => {
+                w.end();
+                if !closing {
+                    w.start("quote", 0, 0);
+                }
+            }
+            "pre" => {
+                w.end();
+                pre = if closing { 0 } else { 1 };
+                if !closing {
+                    w.start("pre", 0, 0);
+                }
+            }
+            "p" | "div" | "tr" | "table" | "hr" | "section" | "article" => w.end(),
+            // Anything else (span, font, img, …) adds nothing of its own; its words stay.
+            _ => {}
+        }
+    }
+    w.blocks
+}
+
+/// The words between tags: runs of spaces and line ends are one space, as HTML reads them.
+fn flow(w: &mut Writer, text: &str, pre: bool) {
+    let text = decode(text);
+    if pre {
+        return w.text(&text);
+    }
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        let space = c.is_whitespace() && c != '\u{a0}';
+        if !(space && out.ends_with(' ')) {
+            out.push(if space { ' ' } else { c });
+        }
+    }
+    w.words(&out);
+}
+
+fn attribute(tag: &str, name: &str) -> Option<String> {
+    let lower = tag.to_ascii_lowercase();
+    let mut from = 0;
+    loop {
+        let at = from + lower[from..].find(name)?;
+        from = at + name.len();
+        if !lower[..at].ends_with(|c: char| c.is_whitespace()) {
+            continue;
+        }
+        let value = tag[from..].trim_start().strip_prefix('=')?.trim_start();
+        let value = match value.chars().next()? {
+            q @ ('"' | '\'') => value[1..].split(q).next()?,
+            _ => value
+                .split(|c: char| c.is_whitespace() || c == '>')
+                .next()?,
+        };
+        return Some(decode(value));
+    }
+}
+
+fn markdown(source: &str) -> Vec<Block> {
+    let mut w = Writer::default();
+    let mut fenced = false;
+    for line in source.lines() {
+        let bare = line.trim_start();
+        if bare.starts_with("```") {
+            fenced = !fenced;
+            w.end();
+            if fenced {
+                w.start("pre", 0, 0);
+            }
+            continue;
+        }
+        if fenced {
+            w.text(line);
+            w.text("\n");
+            continue;
+        }
+        if bare.is_empty() {
+            w.end();
+            continue;
+        }
+        let depth = ((line.len() - bare.len()) / 2).min(5) as u8;
+        let hashes = bare.chars().take_while(|c| *c == '#').count();
+        let numbered = bare.split_once(['.', ')']).filter(|(n, rest)| {
+            !n.is_empty()
+                && n.len() <= 4
+                && n.chars().all(|c| c.is_ascii_digit())
+                && rest.starts_with(' ')
+        });
+        if (1..=6).contains(&hashes) && bare[hashes..].starts_with(' ') {
+            w.start("heading", 0, 0);
+            inline(&mut w, bare[hashes..].trim());
+            w.end();
+        } else if let Some(item) = ["- ", "* ", "+ ", "• "]
+            .iter()
+            .find_map(|m| bare.strip_prefix(m))
+        {
+            w.start("bullet", depth, 0);
+            inline(&mut w, item);
+            w.end();
+        } else if let Some((n, item)) = numbered {
+            w.start("number", depth, n.parse().unwrap_or(1).max(1));
+            inline(&mut w, item.trim_start());
+            w.end();
+        } else if let Some(quote) = bare.strip_prefix('>') {
+            let again = w.open && w.blocks.last().is_some_and(|b| b.kind == "quote");
+            if again {
+                w.text("\n");
+            } else {
+                w.start("quote", 0, 0);
+            }
+            inline(&mut w, quote.trim_start());
+        } else {
+            // A line end inside a paragraph is kept: plain-text notes are written in lines.
+            let again = w.open && w.blocks.last().is_some_and(|b| b.kind == "paragraph");
+            if again {
+                w.text("\n");
+            } else {
+                w.start("paragraph", 0, 0);
+            }
+            inline(&mut w, bare);
+        }
+    }
+    w.blocks
+}
+
+/// One line's marks: `**bold**`, `*italic*`, `_italic_`, `~~struck~~`, `` `code` ``, `[words](address)`.
+/// A mark with no partner on the line is a plain character.
+fn inline(w: &mut Writer, line: &str) {
+    let mut rest = line;
+    let mut plain = String::new();
+    while let Some(c) = rest.chars().next() {
+        let before = plain.chars().next_back();
+        let hit = if c == '`' {
+            rest[1..].find('`').map(|n| (1, n, 1, "code"))
+        } else if rest.starts_with("**") {
+            rest[2..]
+                .find("**")
+                .filter(|n| *n > 0)
+                .map(|n| (2, n, 2, "bold"))
+        } else if rest.starts_with("~~") {
+            rest[2..]
+                .find("~~")
+                .filter(|n| *n > 0)
+                .map(|n| (2, n, 2, "strike"))
+        } else if (c == '*' || c == '_') && !before.is_some_and(char::is_alphanumeric) {
+            rest[1..]
+                .find(c)
+                .filter(|n| {
+                    *n > 0
+                        && !rest[1..].starts_with(' ')
+                        && !rest[1 + n + 1..].starts_with(char::is_alphanumeric)
+                })
+                .map(|n| (1, n, 1, "italic"))
+        } else if c == '[' {
+            rest.find("](").and_then(|mid| {
+                let end = mid + 2 + rest[mid + 2..].find(')')?;
+                (mid > 1 && !rest[1..mid].contains('[')).then_some((
+                    1,
+                    mid - 1,
+                    end + 1 - mid,
+                    "link",
+                ))
+            })
+        } else {
+            None
+        };
+        let Some((open, len, close, kind)) = hit else {
+            plain.push(c);
+            rest = &rest[c.len_utf8()..];
+            continue;
+        };
+        w.words(&std::mem::take(&mut plain));
+        let inner = &rest[open..open + len];
+        let was = w.mark.clone();
+        match kind {
+            "code" => w.mark.code = true,
+            "bold" => w.mark.bold = true,
+            "strike" => w.mark.strike = true,
+            "italic" => w.mark.italic = true,
+            _ => w.mark.href = safe(&rest[open + len + 2..open + len + close - 1]),
+        }
+        if kind == "code" || kind == "link" {
+            w.text(inner);
+        } else {
+            inline(w, inner);
+        }
+        w.mark = was;
+        rest = &rest[open + len + close..];
+    }
+    w.words(&plain);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn said(blocks: &[Block]) -> String {
+        blocks
+            .iter()
+            .map(|b| {
+                format!(
+                    "{}:{}",
+                    b.kind,
+                    b.runs.iter().map(|r| r.text.as_str()).collect::<String>()
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("|")
+    }
+
+    #[test]
+    fn google_html_becomes_blocks() {
+        let b = rich("<p>Hi <b>team</b>,</p><ul><li>Agenda &amp; goals</li><li><a href=\"https://example.com/doc\">Doc</a></li></ul>See<br>you");
+        assert_eq!(
+            said(&b),
+            "paragraph:Hi team,|bullet:Agenda & goals|bullet:Doc|paragraph:See\nyou"
+        );
+        assert!(b[0].runs[1].bold);
+        assert_eq!(
+            b[2].runs[0].href.as_deref(),
+            Some("https://example.com/doc")
+        );
+    }
+
+    #[test]
+    fn nothing_that_runs_survives() {
+        let b = rich("<p onclick=\"x()\">Safe</p><script>alert(1)</script><style>p{}</style><img src=\"https://evil.test/a.png\" onerror=\"alert(2)\"><a href=\"javascript:alert(3)\">click</a><iframe src=\"https://evil.test\"></iframe><a href=\" JaVaScRiPt:alert(4)\">two</a><a href=\"data:text/html,x\">three</a>");
+        let json = serde_json::to_string(&b).unwrap();
+        assert_eq!(said(&b), "paragraph:Safe|paragraph:clicktwothree");
+        for bad in [
+            "alert",
+            "evil",
+            "javascript",
+            "onerror",
+            "onclick",
+            "data:",
+            "href",
+        ] {
+            assert!(!json.to_lowercase().contains(bad), "{bad} in {json}");
+        }
+    }
+
+    #[test]
+    fn markdown_and_plain_text() {
+        let b = rich("# Plan\nBring **slides** and _notes_\nsecond line\n\n- one\n- [two](https://example.com)\n1. first\nsnake_case_name and 2 * 3 * 4 stay, see https://lokus.ai/x.");
+        assert_eq!(
+            said(&b),
+            "heading:Plan|paragraph:Bring slides and notes\nsecond line|bullet:one|bullet:two|number:first|paragraph:snake_case_name and 2 * 3 * 4 stay, see https://lokus.ai/x."
+        );
+        assert!(b[1].runs[1].bold && b[1].runs[3].italic);
+        assert_eq!(b[5].runs[1].href.as_deref(), Some("https://lokus.ai/x"));
+        assert_eq!(
+            rich("a < b and c > d"),
+            rich("a &lt; b and c > d".replace("&lt;", "<").as_str())
+        );
+        assert_eq!(said(&rich("a < b and c > d")), "paragraph:a < b and c > d");
+    }
+}

@@ -192,6 +192,7 @@ def g_out(e, me):
         o["attendees"] = [{"email": a["email"], "displayName": a["name"], "optional": a["optional"], "responseStatus": a["response"], **({"self": True} if a["email"] == me else {}), **({"organizer": True} if a["email"] == e["owner"] else {})} for a in e["attendees"]]
     if e["meet"]:
         o["hangoutLink"] = e["meet"]; o["conferenceData"] = {"conferenceSolution": {"name": "Google Meet"}, "entryPoints": [{"entryPointType": "video", "uri": e["meet"]}]}
+    if e.get("guestsCanInviteOthers") is False: o["guestsCanInviteOthers"] = False
     if e["rrule"]: o["recurrence"] = [e["rrule"]]
     if e["master"]:
         o["recurringEventId"] = e["master"]; o["originalStartTime"] = {"dateTime": e["original"], "timeZone": e["zone"]}
@@ -214,6 +215,7 @@ def g_in(e, body, me):
                            "response": a.get("responseStatus") or "needsAction"} for a in body["attendees"] or []]  # the list replaces the old one, answers and all
         if e["attendees"] and not any(a["email"] == e["owner"] for a in e["attendees"]):
             e["attendees"].insert(0, {"email": e["owner"], "name": PEOPLE[e["owner"]][0], "optional": False, "response": "accepted"})
+    if "guestsCanInviteOthers" in body: e["guestsCanInviteOthers"] = bool(body["guestsCanInviteOthers"])
     if "recurrence" in body: e["rrule"] = (body["recurrence"] or [None])[0]
     if "conferenceData" in body:
         e["meet"] = f"https://meet.google.com/{uuid.uuid4().hex[:3]}-{uuid.uuid4().hex[:4]}-{uuid.uuid4().hex[:3]}" if (body["conferenceData"] or {}).get("createRequest") else (e["meet"] if body["conferenceData"] else None)
@@ -459,8 +461,13 @@ class H(BaseHTTPRequestHandler):
                 before = json.loads(json.dumps(e))
                 if e["owner"] != me:
                     # A guest may only change their own reply.
+                    # and, where the organiser allows it, invite more people: the new ones get the email.
+                    was = {a["email"] for a in e["attendees"]}
+                    more = [a["email"] for a in body.get("attendees") or [] if a["email"] not in was]
+                    if more and e.get("guestsCanInviteOthers") is False:
+                        return self.out(403, {"error": {"code": 403, "message": "Forbidden"}})
                     if "attendees" in body: g_in(e, {"attendees": body["attendees"]}, me)
-                    bump(e); self.entry["mail"] = [e["owner"]] if notify else []
+                    bump(e); self.entry["mail"] = (more if more else [e["owner"]]) if notify else []
                     return self.out(200, g_out(e, me))
                 g_in(e, body, me); retime(e, before); bump(e)
                 self.entry["mail"] = mailed(e, me) if notify else []

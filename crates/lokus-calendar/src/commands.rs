@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use crate::model::{bad, differ, key, split, stamp, time, Account, CalError, Event, Guest, Result};
 use crate::store::{Held, Store};
-use crate::{auth, notes, provider, sync, team};
+use crate::{auth, notes, provider, rich, sync, team};
 
 pub struct Spec {
     pub name: &'static str,
@@ -89,6 +89,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec { name: "calendar.busy", about: "When people are busy, asked of their calendar provider. Times only.", args: &[("emails", "array", "Email addresses"), ("from", "string", "Start"), ("to", "string", "End")], writes: false },
     Spec { name: "calendar.team.publish", about: "Write this person's busy times, without titles, into the open team folder.", args: &[], writes: true },
     Spec { name: "calendar.team", about: "The team's busy times as last synced into the open folder, each with its age.", args: &[], writes: false },
+    Spec { name: "calendar.people", about: "People met in the events kept on this device, most often met first: suggestions when adding a guest.", args: &[], writes: false },
     Spec { name: "calendar.find_time", about: "Times when several people are all free.", args: &[("emails", "array", "Email addresses"), ("minutes", "number", "How long (default 30)"), ("from", "string", "Earliest (default now)"), ("to", "string", "Latest (default a week on)"), ("zone", "string", "Time zone for working hours"), ("first_hour", "number", "Working day starts (default 9)"), ("last_hour", "number", "Working day ends (default 18)")], writes: false },
     Spec { name: "calendar.block", about: "Block a time on another calendar: a plain 'Busy' event with no details.", args: &[("account", "string", "The account to block it on"), ("calendar", "string", "The calendar (default: that account's main one)"), ("key", "string", "The event whose time to block; or give start and end"), ("start", "string", "Start"), ("end", "string", "End"), ("title", "string", "What to call it (default Busy)")], writes: true },
     Spec { name: "calendar.note", about: "The meeting note of an event: a Markdown note in the open folder with the time and guests filled in.", args: &[("key", "string", "The event's key"), ("zone", "string", "Time zone to write the time in"), ("shared", "boolean", "Write it even though this folder syncs to a team (asked for once)")], writes: true },
@@ -348,14 +349,37 @@ fn update(dir: &Path, args: &Value) -> Result<Value> {
     let shown = store
         .event(k)?
         .ok_or_else(|| bad("That event is no longer there."))?;
-    if !shown.mine {
-        return Err(CalError::new(
-            "not_yours",
-            "Only the organiser can change this event.",
-        ));
-    }
     let mut event = shown.clone();
     apply(&mut event, args)?;
+    if !shown.mine {
+        // A guest may do one thing to someone else's event: invite more people, when the organiser allows it.
+        let had = |email: &str| {
+            shown
+                .guests
+                .iter()
+                .any(|g| g.email.eq_ignore_ascii_case(email))
+        };
+        let only_adds = differ(&shown, &event) == ["guests"]
+            && shown.guests.iter().all(|g| {
+                event
+                    .guests
+                    .iter()
+                    .any(|n| n.email.eq_ignore_ascii_case(&g.email) && n.optional == g.optional)
+            })
+            && event.guests.iter().any(|g| !had(&g.email));
+        if !only_adds {
+            return Err(CalError::new(
+                "not_yours",
+                "Only the organiser can change this event.",
+            ));
+        }
+        if !shown.guests_can_invite {
+            return Err(CalError::new(
+                "not_yours",
+                "The organiser has not allowed guests to invite others.",
+            ));
+        }
+    }
     let notify = args["notify"].as_bool().unwrap_or(true);
     let new = held.as_ref().is_some_and(|h| h.event.unsent);
     let had_guests = base.as_ref().is_some_and(|b| !b.guests.is_empty());
@@ -817,8 +841,14 @@ async fn run_one(
                 Some(e) if e.series.is_some() && e.pending => store.held(&e.key)?.map(|h| h.scope),
                 _ => None,
             };
+            // Its notes as formatted text the window can draw without running anything in them.
+            let rich = event
+                .as_ref()
+                .map(|e| rich::rich(&e.description))
+                .unwrap_or_default();
             Ok(json!({
                 "event": event,
+                "rich": rich,
                 "series_reply": series_reply,
                 "series_guests": series_guests,
                 "held_scope": held_scope
@@ -880,6 +910,13 @@ async fn run_one(
         }
         "calendar.team.publish" => team::publish(dir, team::need_folder(root)?),
         "calendar.team" => Ok(json!({ "members": team::read(team::need_folder(root)?)? })),
+        "calendar.people" => Ok(json!({
+            "people": Store::open(dir)?
+                .people()?
+                .into_iter()
+                .map(|(email, name, met)| json!({ "email": email, "name": name, "met": met }))
+                .collect::<Vec<_>>()
+        })),
         "calendar.find_time" => find_time(dir, root, args).await,
         "calendar.block" => block(dir, args),
         "calendar.note" => notes::meeting_note(

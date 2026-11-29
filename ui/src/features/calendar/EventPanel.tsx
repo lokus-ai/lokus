@@ -1,6 +1,6 @@
 /** @part-of ui.calendar */
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { CalAccount, CalCalendar, CalEvent, CalGuest } from "../../bridge/calendar";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { CalAccount, CalBlock, CalCalendar, CalEvent, CalGuest } from "../../bridge/calendar";
 import { openWeb } from "../../bridge/updates";
 import { formatKeys } from "../../shell/commands";
 import { Icon, type IconName } from "../../shell/Icon";
@@ -41,6 +41,10 @@ interface Props {
   /** A reply is on its way: the buttons wait for it. */
   /** My answer to the series as a whole; a date answered on its own keeps its own. */
   seriesReply: string | null;
+  /** The notes as formatted text, read out of the provider's HTML or markdown in Rust. */
+  rich: CalBlock[];
+  /** People to offer while a guest is typed: those met in the events kept here, and the team. */
+  people: { email: string; name: string }[];
   onNote: (shared?: boolean) => void;
   onBlock: (account: string) => void;
   onClose: () => void;
@@ -70,7 +74,7 @@ export const hours = {
   delete: (key: string) => localStorage.setItem(HOURS, JSON.stringify(remembered().filter((h) => h[0] !== key))),
 };
 
-function Text({ value, placeholder, onCommit, className, focus, grow, label, tip }: { value: string; placeholder: string; onCommit: (v: string) => void; className?: string; focus?: boolean; grow?: boolean; label?: string; tip?: string }) {
+function Text({ value, placeholder, onCommit, onRest, className, focus, grow, label, tip }: { onRest?: () => void; value: string; placeholder: string; onCommit: (v: string) => void; className?: string; focus?: boolean; grow?: boolean; label?: string; tip?: string }) {
   const [text, setText] = useState(value);
   const field = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
   useEffect(() => setText(value), [value]);
@@ -93,7 +97,8 @@ function Text({ value, placeholder, onCommit, className, focus, grow, label, tip
     // Said again only when the field does not show all of it.
     "data-cut": tip ? "" : undefined,
     onChange: (e: { target: { value: string } }) => setText(e.target.value),
-    onBlur: () => text !== value && onCommit(text),
+    // Left as it was, nothing is handed on: an untouched field writes nothing.
+    onBlur: () => (text !== value ? onCommit(text) : onRest?.()),
     onKeyDown: (e: React.KeyboardEvent) => {
       if (e.key === "Enter" && !e.shiftKey) (e.preventDefault(), (e.target as HTMLElement).blur());
     },
@@ -111,8 +116,59 @@ function Row({ icon, children, top }: { icon?: IconName; children: React.ReactNo
   );
 }
 
-const REPLY: Record<string, string> = { accepted: "Going", declined: "Not going", tentative: "Maybe", needsAction: "No answer yet" };
-const LABEL: Record<string, string> = { title: "title", time: "time", location: "place", description: "notes", guests: "guests", meeting: "meeting link", repeat: "repeat" };
+/** An event's notes, drawn from the blocks Rust made of them: only these elements exist, so nothing in a description can run or load. */
+function Rich({ blocks, onEdit }: { blocks: CalBlock[]; onEdit?: () => void }) {
+  return (
+    <div
+      className={`cal-rich${onEdit ? " editable" : ""}`}
+      title={onEdit ? "Click to edit the notes" : undefined}
+      tabIndex={onEdit ? 0 : undefined}
+      onClick={(ev) => onEdit && !(ev.target as HTMLElement).closest("a") && !window.getSelection()?.toString() && onEdit()}
+      onKeyDown={(ev) => onEdit && ev.key === "Enter" && ev.target === ev.currentTarget && (ev.preventDefault(), onEdit())}
+    >
+      {blocks.map((b, i) => {
+        const runs = b.runs.map((r, j) => {
+          let out: React.ReactNode = r.text;
+          if (r.code) out = <code>{out}</code>;
+          if (r.bold) out = <b>{out}</b>;
+          if (r.italic) out = <i>{out}</i>;
+          if (r.underline) out = <u>{out}</u>;
+          if (r.strike) out = <s>{out}</s>;
+          return r.href ? (
+            <a key={j} href={r.href} title={r.href} onClick={(ev) => (ev.preventDefault(), openWeb(r.href!))}>
+              {out}
+            </a>
+          ) : (
+            <span key={j}>{out}</span>
+          );
+        });
+        const list = b.kind === "bullet" || b.kind === "number";
+        return (
+          <div key={i} className={`cal-rich-${b.kind}`} style={list ? { marginLeft: (b.depth ?? 0) * 16 } : undefined}>
+            {list && <span className="cal-rich-mark">{b.kind === "bullet" ? "•" : `${b.number}.`}</span>}
+            <span>{runs}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+const REPLY: Record<string, string> = {
+  accepted: "Going",
+  declined: "Not going",
+  tentative: "Maybe",
+  needsAction: "No answer yet",
+};
+const LABEL: Record<string, string> = {
+  title: "title",
+  time: "time",
+  location: "place",
+  description: "notes",
+  guests: "guests",
+  meeting: "meeting link",
+  repeat: "repeat",
+};
 const HUES = ["#4f7cff", "#b266d9", "#e2674a", "#3aa675", "#d9a400", "#2a9d9d"];
 const hue = (text: string) => HUES[[...text].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % HUES.length];
 const initial = (g: { name: string; email: string }) => (g.name || g.email).trim().charAt(0).toUpperCase();
@@ -128,11 +184,50 @@ export function EventPanel(p: Props) {
   const others = p.accounts.filter((a) => a.id !== e.account);
   const [guest, setGuest] = useState("");
   const [dating, setDating] = useState(false);
+  /** The notes are shown formatted until they are clicked; then their own text is edited, and left untouched it is not sent anywhere. */
+  const [writing, setWriting] = useState(false);
+  useEffect(() => setWriting(false), [e.key]);
+  /** A guest may invite more people when the organiser's event allows it. */
+  const invites = can || e.guests_can_invite;
   const told = e.guests.filter((g) => g.email !== account?.email).length;
-  const guests = (next: CalGuest[]) => p.onChange({ guests: next.map((g) => ({ email: g.email, name: g.name, optional: g.optional })) });
-  const addGuest = () => {
-    const email = guest.trim().toLowerCase();
+  const guests = (next: CalGuest[]) =>
+    p.onChange({
+      guests: next.map((g) => ({
+        email: g.email,
+        name: g.name,
+        optional: g.optional,
+      })),
+    });
+  /** While a guest is typed: who it could be, at most five, the one the arrows are on. */
+  const [offer, setOffer] = useState(0);
+  const typed = guest.trim().toLowerCase();
+  const offers = typed ? p.people.filter((x) => !e.guests.some((g) => g.email.toLowerCase() === x.email) && `${x.name} ${x.email}`.toLowerCase().includes(typed)).slice(0, 5) : [];
+  const [copied, setCopied] = useState("");
+  const copy = (email: string) =>
+    void navigator.clipboard.writeText(email).then(
+      () => (setCopied(email), window.setTimeout(() => setCopied(""), 1200)),
+      () => undefined,
+    );
+  /** The organiser of someone else's event heads the list even when the provider leaves them off it. */
+  const listed: CalGuest[] = can || !e.organizer || e.guests.some((g) => g.email.toLowerCase() === e.organizer.toLowerCase()) ? e.guests : [{ email: e.organizer, name: "", optional: false, reply: "" }, ...e.guests];
+  const me = account?.email.toLowerCase();
+  const mineAt = listed.findIndex((g) => g.email.toLowerCase() === me);
+  const answers = !can && (
+    <div className="cal-reply" role="group" aria-label="Going?">
+      {(["yes", "no", "maybe"] as const).map((answer) => {
+        const on = (p.scope === "all" && p.seriesReply ? p.seriesReply : e.reply) === { yes: "accepted", no: "declined", maybe: "tentative" }[answer];
+        return (
+          <button key={answer} className={`${answer}${on ? " active" : ""}`} aria-pressed={on} title={`${{ yes: "Going", no: "Not going", maybe: "Maybe" }[answer]} (${answer[0].toUpperCase()})`} onClick={() => p.onReply(answer)}>
+            {answer[0].toUpperCase() + answer.slice(1)}
+          </button>
+        );
+      })}
+    </div>
+  );
+  const addGuest = (picked?: string) => {
+    const email = (picked ?? guest).trim().toLowerCase();
     setGuest("");
+    setOffer(0);
     if (!email.includes("@") || e.guests.some((g) => g.email === email)) return;
     guests([...e.guests, { email, name: "", optional: false, reply: "needsAction" }]);
   };
@@ -175,7 +270,11 @@ export function EventPanel(p: Props) {
       const [from, length] = hours.get(e.key) ?? [9 * 60, 30];
       // The same clock time on its date, whatever the clocks do that day.
       const at = instant(Date.parse(`${dateOf(instant(start + DAY / 2, p.zone), p.zone)}T00:00:00Z`) + from * 60_000, p.zone);
-      return p.onChange({ all_day: false, start: stamp(at), end: stamp(at + length * 60_000) });
+      return p.onChange({
+        all_day: false,
+        start: stamp(at),
+        end: stamp(at + length * 60_000),
+      });
     }
     hours.set(e.key, [minuteOfDay(start, p.zone), Math.round((end - start) / 60_000)]);
     const first = Date.parse(`${dateOf(start, p.zone)}T00:00:00Z`);
@@ -188,14 +287,23 @@ export function EventPanel(p: Props) {
     const at = e.all_day ? Date.parse(`${dateOf(day + DAY / 2, p.zone)}T00:00:00Z`) : addMinutes(day, minuteOfDay(start, p.zone), p.zone);
     if (at !== start) p.onChange({ start: stamp(at), end: stamp(at + end - start) });
   };
-  const dayName = (at: number) => new Date(at).toLocaleDateString([], { timeZone: e.all_day ? "UTC" : p.zone, weekday: "short", month: "short", day: "numeric", year: new Date(at).getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
+  const dayName = (at: number) =>
+    new Date(at).toLocaleDateString([], {
+      timeZone: e.all_day ? "UTC" : p.zone,
+      weekday: "short",
+      month: "short",
+      day: "numeric",
+      year: new Date(at).getFullYear() === new Date().getFullYear() ? undefined : "numeric",
+    });
   // A whole-day event over several days names its first and last day.
-  const dateName =
-    e.all_day && end - start > DAY ? `${dayName(start)} → ${dayName(end - DAY)}` : !e.all_day && dateOf(start, p.zone) !== dateOf(end - 1, p.zone) ? `${dayName(start)} → ${dayName(end - 1)}` : dayName(start);
+  const dateName = e.all_day && end - start > DAY ? `${dayName(start)} → ${dayName(end - DAY)}` : !e.all_day && dateOf(start, p.zone) !== dateOf(end - 1, p.zone) ? `${dayName(start)} → ${dayName(end - 1)}` : dayName(start);
   // An event with no zone of its own (or plain UTC, as providers hand them over) is in the zone the week is shown in.
   const own = e.zone && e.zone !== "UTC" && offsetName(e.zone, Date.parse(e.start)) !== offsetName(p.zone, Date.parse(e.start));
   const zoneOf = own ? e.zone : p.zone;
   const zoneName = (z: string, at: number) => `${offsetName(z, at)} ${z.split("/").pop()!.replace(/_/g, " ")}`;
+  /** A calendar with its account; a calendar named after its account (Google's main one) is said once. */
+  const named = (name?: string, of?: CalAccount) => (!name || name === of?.email || name === of?.name ? (of?.email ?? "") : `${name} · ${of?.email ?? ""}`);
+  const calendarName = named(calendar?.name, account);
   const repeatName = e.series && !e.repeat ? "Part of a repeating event" : (repeatChoices(e.repeat).find(([rule]) => rule === (e.repeat ?? ""))?.[1] ?? "");
 
   return (
@@ -208,7 +316,13 @@ export function EventPanel(p: Props) {
       </header>
 
       <div className="cal-panel-body">
-        {can ? <Text grow className="cal-title" value={e.title} placeholder="Title" tip={e.title || undefined} focus={p.draft} onCommit={(title) => p.onChange({ title })} /> : <h2 className="cal-title" title={e.title || undefined} data-cut="">{e.title || "(No title)"}</h2>}
+        {can ? (
+          <Text grow className="cal-title" value={e.title} placeholder="Title" tip={e.title || undefined} focus={p.draft} onCommit={(title) => p.onChange({ title })} />
+        ) : (
+          <h2 className="cal-title" title={e.title || undefined} data-cut="">
+            {e.title || "(No title)"}
+          </h2>
+        )}
         {repeating && (
           <div className="segmented cal-scope" title="What a change, a reply or a delete applies to">
             <button className={p.scope === "this" ? "active" : ""} onClick={() => p.onScope("this")}>
@@ -262,71 +376,108 @@ export function EventPanel(p: Props) {
               <MiniMonth zone={p.zone} shown={[]} picked={dayStart(e.all_day ? instant(start + DAY / 2, p.zone) : start, p.zone)} onPick={date} />
             </div>
           )}
-          {can && !e.all_day && (
+          {!e.all_day && (
             <Row icon="globe">
-              <ZonePick value={zoneOf} label={zoneName(zoneOf, start)} at={start} title={own ? `Made in ${e.zone.replace(/_/g, " ")}; the times above are in ${p.zone.replace(/_/g, " ")}` : "The event's time zone"} onChange={(zone) => p.onChange({ zone })} />
-            </Row>
-          )}
-          {(can || repeating) && (
-            <Row icon="repeat">
               {can ? (
-                <Pick value={e.repeat ?? ""} disabled={!!e.series && p.scope === "this"} label={repeatName} title="How it repeats" options={repeatChoices(e.repeat).map(([rule, name]) => [rule, name])} onChange={(repeat) => p.onChange({ repeat })} />
+                <ZonePick value={zoneOf} label={zoneName(zoneOf, start)} at={start} title={own ? `Made in ${e.zone.replace(/_/g, " ")}; the times above are in ${p.zone.replace(/_/g, " ")}` : "The event's time zone"} onChange={(zone) => p.onChange({ zone })} />
               ) : (
-                <span className="cal-value">{repeatName}</span>
+                <span className="cal-value" title="The event's time zone">
+                  {zoneName(zoneOf, start)}
+                </span>
               )}
             </Row>
           )}
-          {!can && (
-            <Row icon="account">
-              <span className="cal-value" title={e.organizer}>
-                Organised by {e.organizer}
-              </span>
-            </Row>
-          )}
+          <Row icon="repeat">
+            {can ? (
+              <Pick value={e.repeat ?? ""} disabled={!!e.series && p.scope === "this"} label={repeatName} title="How it repeats" options={repeatChoices(e.repeat).map(([rule, name]) => [rule, name])} onChange={(repeat) => p.onChange({ repeat })} />
+            ) : (
+              <span className={`cal-value${repeating ? "" : " muted"}`}>{repeatName}</span>
+            )}
+          </Row>
         </section>
 
-        {!can && (
-          <div className="cal-reply" role="group" aria-label="Going?">
-            {(["yes", "no", "maybe"] as const).map((answer) => {
-              const on = (p.scope === "all" && p.seriesReply ? p.seriesReply : e.reply) === { yes: "accepted", no: "declined", maybe: "tentative" }[answer];
-              return (
-                <button key={answer} className={on ? "active" : ""} aria-pressed={on} onClick={() => p.onReply(answer)}>
-                  {answer[0].toUpperCase() + answer.slice(1)} <kbd>{answer[0].toUpperCase()}</kbd>
-                </button>
-              );
-            })}
-          </div>
-        )}
-
         <section className="cal-group">
-          {e.guests.map((g) => (
-            <div key={g.email} className="cal-guest" tabIndex={can ? 0 : undefined} title={[g.name, g.email, REPLY[g.reply ?? "needsAction"]].filter(Boolean).join(" · ")}>
-              <span className="cal-avatar" style={{ "--c": hue(g.email) } as React.CSSProperties}>
-                {initial(g)}
-              </span>
-              <i className={`cal-answer ${g.reply}`} role="img" aria-label={REPLY[g.reply] ?? g.reply}>
-                {g.reply === "accepted" ? <Icon name="check" size={8} /> : g.reply === "declined" ? <Icon name="close" size={8} /> : g.reply === "tentative" ? "?" : null}
-              </i>
-              <span className="cal-guest-name">
-                <span>{g.name || g.email}</span>
-                {g.optional && <small>Optional</small>}
-              </span>
-              {g.reply && g.reply !== "needsAction" && <small className="cal-guest-reply">{REPLY[g.reply] ?? g.reply}</small>}
-              {can && (
-                <>
-                  <button className="link" onClick={() => guests(e.guests.map((x) => (x.email === g.email ? { ...x, optional: !x.optional } : x)))}>
-                    {g.optional ? "Required" : "Optional"}
+          {mineAt < 0 && answers}
+          {listed.map((g, at) => {
+            const organizer = !!e.organizer && g.email.toLowerCase() === e.organizer.toLowerCase();
+            const under = [organizer && "Organizer", g.optional && "Optional", g.name && g.email].filter(Boolean).join(" · ");
+            return (
+              <Fragment key={g.email}>
+                <div className="cal-guest" tabIndex={0} title={[g.name, g.email, REPLY[g.reply ?? "needsAction"]].filter(Boolean).join(" · ")}>
+                  <span className="cal-avatar" style={{ "--c": hue(g.email) } as React.CSSProperties}>
+                    {initial(g)}
+                    {g.reply && g.reply !== "needsAction" && (
+                      <i className={`cal-answer ${g.reply}`} role="img" aria-label={REPLY[g.reply] ?? g.reply}>
+                        {g.reply === "accepted" ? <Icon name="check" size={8} /> : g.reply === "declined" ? <Icon name="close" size={8} /> : g.reply === "tentative" ? "?" : null}
+                      </i>
+                    )}
+                  </span>
+                  <span className="cal-guest-name">
+                    <span>{g.name || g.email}</span>
+                    {under && <small>{under}</small>}
+                  </span>
+                  {g.reply && g.reply !== "needsAction" && <small className="cal-guest-reply">{REPLY[g.reply] ?? g.reply}</small>}
+                  {can && !organizer && (
+                    <button className="link" onClick={() => guests(e.guests.map((x) => (x.email === g.email ? { ...x, optional: !x.optional } : x)))}>
+                      {g.optional ? "Required" : "Optional"}
+                    </button>
+                  )}
+                  <button className="cal-icon" title={copied === g.email ? "Copied" : `Copy ${g.email}`} aria-label={`Copy ${g.email}`} onClick={() => copy(g.email)}>
+                    <Icon name={copied === g.email ? "check" : "copy"} size={12} />
                   </button>
-                  <button className="cal-icon" title="Remove guest" onClick={() => guests(e.guests.filter((x) => x.email !== g.email))}>
-                    <Icon name="close" size={12} />
-                  </button>
-                </>
+                  {can && (
+                    <button className="cal-icon" title="Remove guest" onClick={() => guests(e.guests.filter((x) => x.email !== g.email))}>
+                      <Icon name="close" size={12} />
+                    </button>
+                  )}
+                </div>
+                {at === mineAt && answers}
+              </Fragment>
+            );
+          })}
+          {invites ? (
+            <div className="cal-row cal-adding">
+              <span className="cal-row-icon">
+                <Icon name="person" size={16} />
+              </span>
+              <input
+                className="cal-add"
+                value={guest}
+                placeholder={e.guests.length ? "Add guest" : "Guests"}
+                aria-label="Add guest by name or email"
+                role="combobox"
+                aria-expanded={offers.length > 0}
+                aria-autocomplete="list"
+                onChange={(ev) => (setGuest(ev.target.value), setOffer(0))}
+                onKeyDown={(ev) => {
+                  if (ev.key === "Enter") addGuest(offers[offer]?.email);
+                  else if (offers.length && (ev.key === "ArrowDown" || ev.key === "ArrowUp")) (ev.preventDefault(), setOffer((offer + (ev.key === "ArrowDown" ? 1 : offers.length - 1)) % offers.length));
+                  else if (ev.key === "Escape" && guest) (ev.stopPropagation(), setGuest(""));
+                }}
+                onBlur={() => addGuest()}
+              />
+              {offers.length > 0 && (
+                <div className="cal-offers" role="listbox">
+                  {offers.map((x, i) => (
+                    // Taken on the press, before the field's blur reads what was typed.
+                    <button key={x.email} role="option" aria-selected={i === offer} className={i === offer ? "on" : ""} onPointerDown={(ev) => (ev.preventDefault(), addGuest(x.email))} onPointerEnter={() => setOffer(i)}>
+                      <span className="cal-avatar" style={{ "--c": hue(x.email) } as React.CSSProperties}>
+                        {initial(x)}
+                      </span>
+                      <span className="cal-guest-name">
+                        <span>{x.name || x.email}</span>
+                        {x.name && <small>{x.email}</small>}
+                      </span>
+                    </button>
+                  ))}
+                </div>
               )}
             </div>
-          ))}
-          {can && (
+          ) : (
             <Row icon="person">
-              <input className="cal-add" value={guest} placeholder="Add guest by email" aria-label="Add guest by email" onChange={(ev) => setGuest(ev.target.value)} onKeyDown={(ev) => ev.key === "Enter" && addGuest()} onBlur={addGuest} />
+              <span className="cal-value muted" title="The organiser has not allowed guests to invite others">
+                Only the organiser can add guests
+              </span>
             </Row>
           )}
           {(pend || justSent) && (
@@ -376,23 +527,28 @@ export function EventPanel(p: Props) {
                 </button>
               </>
             ) : can ? (
-              <button className="cal-pick muted" onClick={() => p.onChange({ meeting: true })}>
-                <span>Add {meetingName}</span>
+              <button className="cal-pick muted" title={`Add a ${meetingName} link`} onClick={() => p.onChange({ meeting: true })}>
+                <span>{meetingName}</span>
               </button>
             ) : (
               <span className="cal-value muted">No meeting link</span>
             )}
           </Row>
-          {(can || e.location) && (
-            <Row icon="place" top>
-              {can ? <Text grow value={e.location} placeholder="Add a place" onCommit={(location) => p.onChange({ location })} /> : <span className="cal-value wrap">{e.location}</span>}
-            </Row>
-          )}
-          {(can || e.description) && (
+          <Row icon="place" top>
+            {can ? <Text grow value={e.location} placeholder="Location" onCommit={(location) => p.onChange({ location })} /> : e.location ? <span className="cal-value wrap">{e.location}</span> : <span className="cal-value muted">No location</span>}
+          </Row>
+          {
             <Row icon="text" top>
-              {can ? <Text grow value={e.description} placeholder="Add notes for the guests" onCommit={(description) => p.onChange({ description })} /> : <span className="cal-value wrap">{e.description}</span>}
+              {can && (writing || !e.description) ? (
+                <Text key={writing ? "w" : "e"} grow focus={writing} onRest={() => setWriting(false)} value={e.description} placeholder="Description" onCommit={(description) => (setWriting(false), p.onChange({ description }))} />
+              ) : p.rich.length ? (
+                <Rich blocks={p.rich} onEdit={can ? () => setWriting(true) : undefined} />
+              ) : (
+                // Until Rust has read them (or when nothing in them is words), the notes as they are.
+                <span className={`cal-value ${e.description ? "wrap" : "muted"}`}>{e.description || "No description"}</span>
+              )}
             </Row>
-          )}
+          }
         </section>
 
         <section className="cal-group">
@@ -403,15 +559,21 @@ export function EventPanel(p: Props) {
             {p.draft ? (
               <Pick
                 value={`${e.account}|${e.calendar}`}
-                label={`${calendar?.name ?? ""} · ${account?.email ?? ""}`}
+                outlined
+                label={calendarName}
                 title="The calendar it is made on"
                 swatches={Object.fromEntries(p.calendars.map((c) => [`${c.account}|${c.id}`, c.color]))}
-                options={p.calendars.map((c) => [`${c.account}|${c.id}`, `${c.name} · ${p.accounts.find((a) => a.id === c.account)?.email}`])}
-                onChange={(v) => p.onChange({ account: v.split("|")[0], calendar: v.split("|")[1] })}
+                options={p.calendars.map((c) => [`${c.account}|${c.id}`, named(c.name, p.accounts.find((a) => a.id === c.account))])}
+                onChange={(v) =>
+                  p.onChange({
+                    account: v.split("|")[0],
+                    calendar: v.split("|")[1],
+                  })
+                }
               />
             ) : (
-              <span className="cal-value" title={`${calendar?.name ?? ""} · ${account?.email ?? ""}`}>
-                {account?.email}
+              <span className="cal-value" title={`On the calendar ${calendarName}`}>
+                {calendarName}
               </span>
             )}
           </div>
@@ -442,7 +604,7 @@ export function EventPanel(p: Props) {
         {(e.error || e.queued) && (
           // What is waiting or was refused sits at the foot, so nothing above it moves when it comes and goes.
           <div className="cal-foot">
-        {e.error && (
+            {e.error && (
               <div className="cal-refused" role="alert">
                 <small>{/[.!?]$/.test(e.error) && e.error.length < 90 && !/[{}<>]/.test(e.error) ? e.error : "The provider did not accept this change."}</small>
                 <div>
@@ -470,13 +632,13 @@ export function EventPanel(p: Props) {
           </button>
         </footer>
       ) : (
-        can &&
-        (
+        can && (
           <>
             {p.deleting && (
               <div className="cal-ask danger" role="alertdialog" aria-label="Delete this event">
                 <b>
-                  Delete and tell {told > 0 ? `${told} ` : "the "}{told === 1 ? "guest" : "guests"}?
+                  Delete and tell {told > 0 ? `${told} ` : "the "}
+                  {told === 1 ? "guest" : "guests"}?
                 </b>
                 <small>{p.scope === "all" && repeating ? "Every event of the series is cancelled, and the guests are emailed." : "The guests are emailed that it is cancelled."}</small>
                 <Settle>

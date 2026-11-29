@@ -200,6 +200,8 @@ export function Grid({ days, zone, events, selected, fresh, overlays, zoneLabel,
   const ghost = drag && (drag.kind === "new" || drag.moved) ? outcome(drag) : null;
   const shown = ghost && drag?.event ? events.map((e) => (e.key === drag.event!.key ? { ...e, start: stamp(ghost[0]), end: stamp(ghost[1]) } : e)) : events;
   const today = dayStart(now, zone);
+  /** Where the time now is drawn down the day, while today is among the days shown. */
+  const nowTop = days.includes(today) ? Math.round(minutesInto(now, today, zone) * PX) : null;
   // Whole-day events: one bar each across the days it covers, in as few rows as they fit in.
   const dates = days.map((day) => dateOf(day + DAY / 2, zone));
   const rows: number[] = [];
@@ -360,11 +362,18 @@ export function Grid({ days, zone, events, selected, fresh, overlays, zoneLabel,
         <div className="cal-hours" ref={hours} style={{ height: 24 * HOUR }}>
           <div className="cal-gutter">
             {Array.from({ length: 23 }, (_, h) => (
-              <span key={h} style={{ top: (h + 1) * HOUR }}>
+              // An hour's label gives way to the time now when the two would touch.
+              <span key={h} style={{ top: (h + 1) * HOUR, visibility: nowTop !== null && Math.abs(nowTop - (h + 1) * HOUR) < 12 ? "hidden" : undefined }}>
                 {hourName(h + 1)}
               </span>
             ))}
+            {nowTop !== null && (
+              <b className="cal-now-at" style={{ top: nowTop }}>
+                {clock(now, zone)}
+              </b>
+            )}
           </div>
+          {nowTop !== null && <div className="cal-now-week" style={{ top: nowTop }} />}
           {days.map((day, i) => {
             const next = days[i + 1] ?? addDays(day, 1, zone);
             return (
@@ -449,7 +458,7 @@ export function Grid({ days, zone, events, selected, fresh, overlays, zoneLabel,
                     {clock(ghost[0], zone)} – {clock(ghost[1], zone)}
                   </div>
                 )}
-                {day === today && <div className="cal-now" style={{ top: Math.round(minutesInto(now, day, zone) * PX) }} />}
+                {day === today && nowTop !== null && <div className="cal-now" style={{ top: nowTop }} />}
               </div>
             );
           })}

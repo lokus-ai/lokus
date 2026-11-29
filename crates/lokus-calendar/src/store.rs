@@ -411,6 +411,49 @@ impl Store {
         }
     }
 
+    /// Everyone met in the events kept here (guests and organisers), most often met first; each address once, with the name it came with. Nothing is kept for this: it is read out of the events.
+    pub fn people(&self) -> Result<Vec<(String, String, u32)>> {
+        let mine: Vec<String> = self
+            .accounts()?
+            .into_iter()
+            .map(|a| a.email.to_lowercase())
+            .collect();
+        let mut seen: std::collections::HashMap<String, (String, u32)> = Default::default();
+        let mut q = self.db.prepare("SELECT json FROM events")?;
+        for json in q.query_map([], |r| r.get::<_, String>(0))? {
+            let Ok(event) = serde_json::from_str::<Event>(&json?) else {
+                continue;
+            };
+            let organizer = (event.organizer.clone(), String::new());
+            let guests = event
+                .guests
+                .iter()
+                .map(|g| (g.email.clone(), g.name.clone()));
+            for (email, name) in guests.chain([organizer]) {
+                let email = email.trim().to_lowercase();
+                // A calendar's own address (a room, a shared calendar) is not a person to invite.
+                if !email.contains('@')
+                    || email.ends_with("calendar.google.com")
+                    || mine.contains(&email)
+                {
+                    continue;
+                }
+                let entry = seen.entry(email).or_default();
+                entry.1 += 1;
+                if entry.0.is_empty() {
+                    entry.0 = name;
+                }
+            }
+        }
+        let mut out: Vec<(String, String, u32)> = seen
+            .into_iter()
+            .map(|(email, (name, met))| (email, name, met))
+            .collect();
+        out.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
+        out.truncate(500);
+        Ok(out)
+    }
+
     /// Events that touch [from, to), from every calendar that is not hidden.
     pub fn events(&self, from: &str, to: &str, with_hidden: bool) -> Result<Vec<Event>> {
         let hidden: Vec<(String, String)> = self

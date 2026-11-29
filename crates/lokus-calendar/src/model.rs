@@ -162,6 +162,9 @@ pub struct Event {
     /// The signed-in account organises it, so it may change it.
     #[serde(default = "yes")]
     pub mine: bool,
+    /// As a guest, this account may invite more people (Google's `guestsCanInviteOthers`).
+    #[serde(default)]
+    pub guests_can_invite: bool,
     /// This account's own reply, when it is a guest.
     #[serde(default)]
     pub reply: String,
