@@ -463,7 +463,7 @@ function Fields(p: Props) {
                   <button className="cal-icon" title={copied === g.email ? "Copied" : `Copy ${g.email}`} aria-label={`Copy ${g.email}`} onClick={() => copy(g.email)}>
                     <Icon name={copied === g.email ? "check" : "copy"} size={12} />
                   </button>
-                  {(can || (p.scope !== "all" && e.added.includes(g.email))) && (
+                  {(can || e.added.includes(g.email)) && (
                     <button className="cal-icon" title="Remove guest" onClick={() => Date.now() - removedAt.current > 500 && ((removedAt.current = Date.now()), guests(e.guests.filter((x) => x.email !== g.email)))}>
                       <Icon name="close" size={12} />
                     </button>
