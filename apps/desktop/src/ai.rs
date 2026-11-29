@@ -238,14 +238,14 @@ pub async fn ai_secret_set(
                     format!("{called} refused this key, so it was not saved. Check it and paste it again."),
                 ))
             }
-            Err(AiError::Network(_) | AiError::Busy) => {
+            // Only a key the service has confirmed is kept: any other answer leaves the saved key as it was.
+            Err(_) => {
                 return Err(fail(
                     "network",
                     format!("Lokus could not reach {called} to check this key, so it was not saved. Check your connection and try again."),
                 ))
             }
-            // Any other answer came from a service that does not list its models: the key stands.
-            Ok(_) | Err(_) => {}
+            Ok(_) => {}
         }
         let kept = Config::keep_key(&dir, provider, &key_for, || {
             set_secret(&key_account(provider), key)

@@ -1151,7 +1151,8 @@ confirms that everything it must not be able to do is refused.
   is the provider's own: tried at the provider's own address, and once kept, an address typed
   earlier and its model stop being used. Typed in Settings it belongs to the address shown
   beside it: tried there, and kept only while that provider and address are still the saved
-  ones. A key that is refused, cannot be tried, or that the keychain will not keep changes
+  ones. A key is kept only once the service has answered with its list of models. A key that is
+  refused, cannot be tried, gets any other answer (a 500, a 404), or that the keychain will not keep changes
   nothing: the address, model, provider and earlier key stay as they were.
 - **Three wire formats:** Anthropic's Messages API for Claude (default model Claude Opus 5.5), the
   OpenAI Responses API for OpenAI itself (a key or a ChatGPT plan), and the OpenAI
