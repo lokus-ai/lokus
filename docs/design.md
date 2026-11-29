@@ -441,7 +441,7 @@ stand-in (`checks/flows/mock-calendar.py`).
 to the person, not to a folder) holds accounts, calendars, events, changes waiting to be sent and
 which note belongs to which event. It is derived: delete it and the events are read again. The
 calendar draws from it, so it opens at once and works offline. While the app is open it asks each
-provider what changed two seconds after the start, whichever screen is open, and then about once a minute, or every five seconds while a change is held back by a missing network, so it goes within seconds of the network returning (Google's sync tokens, Graph's delta links; when a
+provider what changed two seconds after the start, whichever screen is open, and then about once a minute, or every five seconds while a change is held back by a missing network or a request that got no answer, so it goes within seconds of the network returning (Google's sync tokens, Graph's delta links; when a
 provider says the position is too old the calendar is read afresh). Nothing runs, and the file is
 not made, until an account is connected.
 
@@ -499,7 +499,11 @@ first change holds the event as "Pending changes" (the panel lists what changed)
 further changes join it; then one "Send update" sends one request to the provider, which emails the
 guests, or "Update without email" sends the same request telling the provider not to, or "Discard"
 puts the event back. A new event with guests is the same with "Send invite". An event without
-guests is sent as it is changed.
+guests is sent as it is changed. The send block sits under the panel's rows, above Delete, so no
+row moves when it comes and goes; just sent, it stays a moment with its buttons off and no words,
+or says "Goes out when you are back online." while the change waits offline. What waits offline
+or was refused is said in a strip of its own under the rows, so it covers none of them.
+The guest, start and end fields have the system's correction, capitals and spelling off.
 
 **The screen.** A small month, then accounts, calendars (colour, hide, default), team and
 colleagues on the left; a grid of 1 to 9 days in the middle (keys 1 to 9; T today, J and K to move,
@@ -509,23 +513,24 @@ and leaving it puts them back. The screen is laid out by the room it has: the we
 day narrower than 136 pixels (a week becomes 5, 3, 2 days, then one; another count becomes the
 most that fit, and the menu names what is shown: "8 days", not "Week"; a week starts on the
 locale's first weekday); an open event takes its own column while one such day still fits beside
-it (the open event's day is always among those shown), and only below that lies over the week, as
+it, and then the days in view stay the same ones, drawn narrower, so opening or closing an event
+moves nothing (the open event's day is always among those shown), and only below that lies over the week, as
 the list on the left does when it has no room, and then the assistant folds away while the event
 is open and comes back when it closes, or as soon as the window is widened until week, event and
 assistant all fit (from a 1260-pixel window with the assistant at its usual 360; not while a field is being typed in); the bar gives up key hints,
 then words for icons, then "Today" (which stays in the days menu), and never the time zone, "New"
-or the sync status. Overlapping events share the width as columns, as many as stay readable: a card is never narrower than 48 pixels (the colour strip, the gap and one short word such as "Hiring" or "Design" at the small size) and a third or later card is set beside the first two only while every card shown keeps the first word of its title whole (up to 64 pixels); the rest are behind "+N". A day is never narrower than 136 pixels, so it always shows at least two: two cards and "+1" hide less than one card and "+2". Of events with the same start and length, the one with the shorter first word is shown first. Which events a crowded time shows: the open event always (picked from the "+N", its card is drawn), then one in progress now (of several, the longer title, which says more), then the one just made here, then the order above. Where a group laid over a column has room for one card only (days under about 150 pixels), the open event has it and one in progress there is behind the "+N". A card's title takes the lines its height gives, broken between words only: the time has a line only when one is left over after the title, so it is dropped before any word of the title is cut, and a title ends in an ellipsis only when its card has no line left. A title is never cut inside a word that would fit whole; a word wider than its card goes on over the next line and is cut only on the last. Two cards side by side that would read the same though their titles differ end on the word that tells them apart ("…finance", "…legal"). An event is never set in a column that a later event is still laid over, where only a sliver of it would show; and one
+or the sync status. Overlapping events share the width as columns, as many as stay readable: a card is never narrower than 48 pixels (the colour strip, the gap and one short word such as "Hiring" or "Design" at the small size) and a third or later card is set beside the first two only while every card shown keeps the first word of its title whole (up to 64 pixels); the rest are behind "+N". A day is never narrower than 136 pixels, so it always shows at least two: two cards and "+1" hide less than one card and "+2". Of events with the same start and length, the one with the shorter first word is shown first. Which events a crowded time shows: the open event always (picked from the "+N", its card is drawn), then one in progress now (of several, the longer title, which says more), then the one just made here, then the order above. Where a group laid over a column has room for one card only (days under about 150 pixels), the open event has it and one in progress there is behind the "+N": a second card there would be under 48 pixels. A card's title takes the lines its height gives, broken between words only: the time has a line only when one is left over after the title, so it is dropped before any word of the title is cut, and a title is cut only when its card has no line left. A cut title always ends in an ellipsis: the last line gives up words for it, then letters. A title is never cut inside a word that would fit whole; a word wider than its card goes on over the next line with a hyphen ("Infrastruc-", "ture") and is cut only on the last. A hyphen the word already has is where it breaks and stays at the end of its line ("Team-", "Planung"); writing without spaces between words (Chinese, Japanese, Korean) breaks anywhere and takes no hyphen. Two cards side by side that would read the same though their titles differ end on the word that tells them apart ("…finance", "…legal"). An event is never set in a column that a later event is still laid over, where only a sliver of it would show; and one
 widens into the columns to its right that are free while it lasts. An event that starts half an
 hour or more after everything still going is laid over them, set in by one step and outlined in
 the surface colour; when a group has no room for one more column, the event is laid over a single
 column whose event began half an hour before it, one laid over a column widens into the columns to its right that hold nothing
 while it lasts. Only what still has no room is behind a "+N" that
-opens the list for that time. The line marking the time now is drawn beneath the events, so it never runs through a title. The open event is drawn over the later ones, out to the day's
+opens the list for that time. An event, a busy block and the line for the time now are set by the wall clock of the zone shown, so on a day the clocks change an event labelled 15:15 is at the 15:15 line. A drag moves an event by the same clock: an hour down the grid is an hour later on its label. The line marking the time now is drawn beneath the events, so it never runs through a title. The open event is drawn over the later ones, out to the day's
 edge or to an event beside it that began with it, which stays in reach (one of three hours or
 more stays where it is). The event panel
 comes and goes over 140 milliseconds and a change in how many days are shown fades in over the
 same; neither moves when the system asks for reduced motion. An all-day event is one bar across the days it covers; a click in
-the all-day row, or a drag across days, starts one, and the panel has an "All day" switch: switched off again, the event has the hours it had before it was switched on (half an hour at nine if it never had any). The
+the all-day row, or a drag across days, starts one, and the panel has an "All day" switch: switched off again, the event has the hours it had before it was switched on (half an hour at nine if it never had any); they are kept with the window's own choices (the days shown, the zone), the last fifty events, so they are there after a restart on this computer. They belong to the date the event was on and are dropped as soon as the event is seen with hours again, so an event made all-day somewhere else gets half an hour at nine, not old hours. The
 time zone is picked from a list to type in, with the chosen zone, this computer's and the last
 four used on top. A colleague's or teammate's busy time is a hatched block across the day behind
 the events, with their initials while the pointer is on that day. The grid opens on the 08:00
@@ -540,26 +545,59 @@ second line. Opening an event keeps its day where it was: when the number of day
 grid slides from that day's old place over the same 140 milliseconds. O opens the
 meeting note. The panel shows times in the zone the week is shown in and names the event's own
 zone only when it differs. An account that is signed out has a "Sign in again" button. Escape
-closes the open event, also when typed in the assistant beside it. Every window redraws what is
+closes the open event when pressed in the calendar with no field open; in one of the event's fields it gives up what was typed there and leaves the field, and only a second press closes the event; typed in the assistant, or anywhere else outside the calendar, it is not the calendar's key. Every window redraws what is
 waiting when any of them changes the calendar. An event is a button: Tab and the arrow keys move
 between events, Enter opens one. One invitation that reaches two connected accounts is shown once
 (by its iCalUID; the organiser's copy). Deleting an event with guests asks once: "Delete and tell
 N guests?", with "Delete without email" (not offered on Microsoft 365, which always emails a
-cancellation). The question opens above the Delete button, which stays where it was, switched
+cancellation). "All events" of a series is judged by the guests of the series, not of the date it
+is done from: a delete asks, a change waits for "Send update". The question opens above the Delete button, which stays where it was, switched
 off. Every group of choices that sends or deletes (this question, the send block, the meeting
 note question, the assistant's approval card) ignores a click for the first half second after it
 appears, and no longer however often it is clicked, so a double or triple click aimed at
-what stood there before does nothing (`ui/src/shell/Settle.tsx`). Deleting an event without
+what stood there before does nothing (`ui/src/shell/Settle.tsx`). A second click on Delete or on an answer while the first is at work is the same delete: one request, one email. Deleting an event without
 guests hides it at once and shows "Deleted “title” · Undo" for five seconds (also Cmd+Z); only then is
 the delete queued. One delete can be undone at a time: a second delete sends the first at once
 and the line then names the second. Leaving the calendar sends it at once too. Closing the app within those five seconds keeps the event. Drag on the grid to make an event, drag an event to move it,
-its lower edge to change its length. Replies are Yes, No, Maybe. "Add Google Meet" or "Add Teams
+its lower edge to change its length. Replies are Yes, No, Maybe: one joined control under the person's own row in the guest list, the chosen answer filled.
+
+**The event panel is a list of fields**, the same for an event and for a new one: time, date, "All day", time zone, repeat, guests, the meeting link, place, description, calendar. Every field is always there; an empty one shows its name in grey, each has a hover fill and is edited where it stands on a click. What cannot be changed (someone else's event) has no hover fill and no pointer. A guest is two lines (name, then the address or "Organizer"), with the answer as a badge on the initials; an address too long for its row ends in "…" and is whole in the tooltip; the pointer or the keyboard's focus on a row shows "copy address" on its right. "Add guest" under the list suggests people while typing: those met in the events kept on this computer, most often met first (`calendar.people`, read from the local copy; no table of its own), and teammates. Enter on a whole typed address invites that address; a suggestion is taken with Enter only for a partial entry or after an arrow key chose it. A guest change under "All events" is made to the series' own guest list: who was added on the opened date joins it, who was taken off there leaves it, the series' other guests stay, and a guest of that one date alone stays on that date and is not invited to the rest. A date that keeps a guest list of its own (it was changed by itself before), the opened one or any other read so far, does not get the series' change from Google, so the same change is made on each such date as a change of its own that emails nobody. Those are put in the same queue of waiting changes before the series is sent, each marked as following it: they go only once the series' change has gone, are tried again after a failure, a missing network or the app closing like any other change, are dropped with it if it is refused and discarded, and each goes with the answers the provider holds for that date at that moment. While "All events" is chosen the panel shows the series' own guests and description (those most of its dates read so far carry, with what is held for the series), not the opened date's; "This event" shows the date's. A change made under "All events" is kept as what it does to the series (who is added, who is removed, who becomes optional or required, whether the notes change), not as this date's list: so a series guest who is not on the opened date can be removed from the series, a guest of this date alone can be added to the series, and a date's own roles are not copied to the series or back. Each date's own list gets that same change, made to the list the provider holds when it is sent, so two such changes waiting in a row both stay. On an invitation the field is offered only when the organiser lets guests invite others (Google's `guestsCanInviteOthers`); otherwise the panel says "Only the organiser can add guests" and the command refuses. An event kept before this was read counts as allowed, as Google's default is; the provider refuses if it is not. A guest added this way waits for "Send update" like any other change. A change the calendar refuses (the mixed scopes above) puts the field back to what the event has. Reminders and visibility are not shown: neither is read or written yet.
+
+**Descriptions.** A description from Google is HTML and one typed here may be markdown. `crates/lokus-calendar/src/rich.rs` turns either into blocks (paragraph, heading, quote, list item, code) of runs (bold, italic, underline, struck, code, link), which `calendar.event.get` returns as `rich`; the window draws those and never puts provider HTML into the page. Only `http`, `https` and `mailto` links survive, and a click opens them (`https`, `http` and `mailto`, nothing else) in the browser or mail program through the bridge. Scripts, styles, frames, images, event handlers and every other tag are dropped with what they would load. A click on a description that is one's own to change opens it for editing as readable text, never as tags: Google's HTML is shown as the markdown that reads the same (`source` from `calendar.event.get`; underline is `++words++`; a heading keeps its level; words that would read as marks, a literal `*x*` or `[a](b)`, get a backslash; a table is a line to a row with " | " between its cells). In the field Enter is a new line; leaving the field or Mod-Enter keeps what was typed, and no calendar key acts while it is typed in. Left unchanged, the description is kept byte for byte and nothing is written. Changed, only the top-level pieces whose text was changed (a paragraph, a whole list, a table) are written anew as HTML (headings, paragraphs, nested bulleted and numbered lists, bold, italic, underline, struck, code, links); every other piece keeps the HTML it had, whatever it holds. Inside a piece that was changed, what the field cannot show (colours, pictures, a table's grid) is lost. What is typed is always read as markdown: a typed "<script>" is words and is sent as words. A description that was never HTML is kept exactly as typed. A tag ends at the first ">" outside a quoted value, so a broken link leaves no stray characters. The parser is this crate's own, about 800 lines: the workspace has no HTML or markdown parser a Rust crate can use (`html5ever` is there only underneath Tauri and needs a tree builder besides; the editor's markdown reader is in the window, where logic may not live), and a sanitising dependency would be heavier than what it replaces.
+
+A new event not yet made is kept while the calendar is left for another tab, with what was typed in it, and is open again on coming back (in the window's memory only: quitting the app drops it). Once it is being sent it is no longer kept: coming back while it is on its way, or after it was made, does not open it again, and one that could not be made comes back under the id it was tried with, so sending it again makes one event. Removing a guest twice within half a second removes one: the row below slides under the pointer. A guest's tooltip stands beside its row, not over the next one.
+
+**Sides and movement.** The list on the left (180 to 360 pixels) and the event panel (280 to 480) are resized by dragging their inner edge, neither past what fits: the week keeps 600 pixels, so an event beside the week stays beside it through the whole drag and its edge stays in reach, and a width kept from a wider window is shown narrower in a smaller one; a double click puts the usual width back, and the widths are kept with the window's other choices. A sideways swipe of two fingers, or the wheel with Shift, moves by the days shown, one step per swipe, sliding over 160 milliseconds; it never starts or moves an event. The small month starts its week on the same weekday as the grid. The time now is a red label in the hours column, a faint line across the days shown and a full line with a dot on today. Hover and pressed states change over 80 milliseconds; nothing moves when the system asks for reduced motion.
+
+A double click on Delete of an event without guests is one delete: the second click, which lands on the grid where the panel was, starts no new event. "Add Google Meet" or "Add Teams
 meeting" asks the provider for a link. Each event keeps its own time zone and the grid is shown in
 any zone. A repeating event is changed, answered or deleted as "This event" or "All events".
+Changes waiting for "Send update" have one scope: while a date has unsent changes for this event
+only, a change to all events is refused ("This event has unsent changes for this event only. Send
+or discard them before changing all events."), and the other way round, so a change to one date
+never reaches the series. An event opened with changes waiting for all events opens on "All
+events", so the panel names what "Send update" sends. Cmd+Enter sends the draft or the waiting change only when pressed in the
+calendar, or with nothing focused when the last click or focus was in the calendar: after anything outside it (the assistant's box, one of its buttons, a tab, the sidebar) it is not the calendar's key.
 "All events" answers the series: a date answered on its own keeps its own answer, every other
 date takes the series' answer, and the panel shows the series' answer while "All events" is
 chosen. An answer the series already has is not sent again. After "Send update" the block that
 held it stays where it was, with nothing left to press, until the pointer leaves it.
+
+A guest change under "All events" is kept as what it does to the series (who is added, taken
+off, made optional or required), not as the opened date's list, and is made on the series' own
+guests as the provider holds them when it is sent: one request to the series, which sends the
+email. A date that keeps guests of its own (the opened one or any other kept on this device)
+does not follow the series' list at Google, so the same change is made there too: one request
+per such date, each a row of its own in the existing queue behind the series' change, sent
+without email, with every guest's answer as the provider holds it then, and retried like any
+other change after a failure, a restart or time offline; the series' request and its email are
+never sent again for it, and a date on which the change makes nothing sends nothing. A guest who
+is only on one date stays on that date only. A series change that still waits can be taken
+back: that is a second change, sent after the first. A change tried once with no answer is taken
+as made only when making it again on the provider's list would change nothing. One who is
+invited, where the organiser lets guests invite, may add a guest to the series under "All
+events", also one who is already on the opened date alone; taking a guest off, changing who is
+optional, or any other field stays the organiser's, refused with nothing sent.
 
 **Other people.** A colleague's busy times come from the provider (Google `freeBusy`, Graph
 `getSchedule`): times only, and only for people whose calendars the account may see. Across
@@ -592,6 +630,7 @@ turned off in the assistant's settings.
 | `calendar.event.send`, `.discard`, `.retry` | send or drop an event's held changes; try a refused one again |
 | `calendar.sync` | send the queue, read what changed |
 | `calendar.busy` | people's busy times from the provider |
+| `calendar.people` | people met in the events kept here, for suggesting a guest (read when an event is opened, not on every refresh) |
 | `calendar.team.publish`, `calendar.team` | write own busy times to the team folder; read everyone's |
 | `calendar.find_time`, `calendar.block` | common free times; a "Busy" block on another account |
 | `calendar.note`, `calendar.briefing` | the meeting note; the day's briefing |

@@ -36,8 +36,10 @@ export function ownTips(root: HTMLElement): () => void {
       const mine = tip.getBoundingClientRect();
       // Above a cut title when there is room, so what is under it (an event's own time) stays in view.
       const below = !("cut" in el.dataset && box.top - 6 - mine.height >= 8) && box.bottom + 6 + mine.height <= window.innerHeight;
-      tip.style.left = `${Math.max(8, Math.min(window.innerWidth - mine.width - 8, box.left + box.width / 2 - mine.width / 2))}px`;
-      tip.style.top = `${Math.max(8, below ? box.bottom + 6 : box.top - 6 - mine.height)}px`;
+      // Beside a row of a list (`data-side`) when there is room, so the rows above and below it stay in view.
+      const beside = "side" in el.dataset && box.left - 8 - mine.width >= 8;
+      tip.style.left = `${beside ? box.left - 8 - mine.width : Math.max(8, Math.min(window.innerWidth - mine.width - 8, box.left + box.width / 2 - mine.width / 2))}px`;
+      tip.style.top = `${Math.max(8, beside ? box.top + box.height / 2 - mine.height / 2 : below ? box.bottom + 6 : box.top - 6 - mine.height)}px`;
     }, 500);
   };
   const stop = new AbortController();

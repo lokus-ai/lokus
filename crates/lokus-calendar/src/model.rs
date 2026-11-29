@@ -162,6 +162,10 @@ pub struct Event {
     /// The signed-in account organises it, so it may change it.
     #[serde(default = "yes")]
     pub mine: bool,
+    /// As a guest, this account may invite more people (Google's `guestsCanInviteOthers`).
+    /// Unknown (kept before this was read) counts as allowed, as Google does; the provider refuses if not.
+    #[serde(default = "yes")]
+    pub guests_can_invite: bool,
     /// This account's own reply, when it is a guest.
     #[serde(default)]
     pub reply: String,
@@ -273,4 +277,72 @@ pub fn differ(old: &Event, new: &Event) -> Vec<String> {
     );
     add("repeat", old.repeat != new.repeat);
     out
+}
+
+/// A change to a list of guests, as `{added: [guest], removed: [email], roles: [[email, optional]]}`,
+/// made to a list: the same change fits the series' list and the list of any one date.
+pub fn change_guests(guests: &mut Vec<Guest>, change: &serde_json::Value) {
+    let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
+    let named = |v: &serde_json::Value| v.as_str().unwrap_or_default().to_string();
+    let removed: Vec<String> = change["removed"]
+        .as_array()
+        .map(|r| r.iter().map(named).collect())
+        .unwrap_or_default();
+    guests.retain(|g| !removed.iter().any(|r| same(r, &g.email)));
+    let added: Vec<Guest> = serde_json::from_value(change["added"].clone()).unwrap_or_default();
+    for g in added {
+        if !guests.iter().any(|h| same(&h.email, &g.email)) {
+            guests.push(g);
+        }
+    }
+    for role in change["roles"].as_array().into_iter().flatten() {
+        let who = named(&role[0]);
+        for g in guests.iter_mut().filter(|g| same(&g.email, &who)) {
+            g.optional = role[1] == true;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// Two changes to a series waiting in a row are each made on a date's own list as it then
+    /// is: the second keeps what the first added, and a guest's role on that date stays unless
+    /// the change names it.
+    #[test]
+    fn a_change_of_guests_is_made_on_the_list_as_it_is() {
+        let guest = |email: &str, optional: bool| Guest {
+            email: email.into(),
+            name: String::new(),
+            optional,
+            reply: "accepted".into(),
+        };
+        let mut date = vec![
+            guest("cara@acme.test", true),
+            guest("dev@birch.test", false),
+        ];
+        change_guests(&mut date, &json!({ "added": [guest("p1@x.test", false)] }));
+        change_guests(
+            &mut date,
+            &json!({ "added": [guest("p1@x.test", false), guest("p2@x.test", false)],
+                "removed": ["Dev@birch.test"], "roles": [] }),
+        );
+        let now: Vec<(&str, bool)> = date
+            .iter()
+            .map(|g| (g.email.as_str(), g.optional))
+            .collect();
+        assert_eq!(
+            now,
+            [
+                ("cara@acme.test", true),
+                ("p1@x.test", false),
+                ("p2@x.test", false)
+            ]
+        );
+        assert_eq!(date[0].reply, "accepted");
+        change_guests(&mut date, &json!({ "roles": [["cara@acme.test", false]] }));
+        assert!(!date[0].optional);
+    }
 }

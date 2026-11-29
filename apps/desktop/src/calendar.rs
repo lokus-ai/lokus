@@ -4,6 +4,7 @@
 //! the browser for a sign-in, and tells the window when something changed.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde_json::{json, Value};
@@ -92,7 +93,7 @@ pub async fn calendar_run(
 
 /// One round: send what waits, read what changed, and write this person's busy times into the
 /// open folder when it is a team's. Tells the window only when something moved.
-/// One round. True when something is still waiting because the network was not there.
+/// One round. True when something is still waiting because the network was not there, or gave no answer.
 async fn round(app: &AppHandle, dir: &std::path::Path) -> bool {
     let Ok(done) = lokus_calendar::sync::run(dir).await else {
         return false;
@@ -106,8 +107,14 @@ async fn round(app: &AppHandle, dir: &std::path::Path) -> bool {
             .iter()
             .any(|k| done[k].as_u64().unwrap_or(0) > 0);
     let _ = app.emit("calendar:synced", json!({ "changed": moved, "sync": done }));
-    done["offline"] == true && done["waiting"].as_u64().unwrap_or(0) > 0
+    let held = (done["offline"] == true || done["unanswered"] == true)
+        && done["waiting"].as_u64().unwrap_or(0) > 0;
+    HELD.store(held, Ordering::Relaxed);
+    held
 }
+
+/// The last round, whoever asked for it, left a change held back by a missing network.
+static HELD: AtomicBool = AtomicBool::new(false);
 
 /// While the app is open, look at the start and then once a minute. With no account connected a round is one look
 /// for a file that is not there: nothing is opened and nothing is asked of anyone.
@@ -118,13 +125,18 @@ pub fn start(app: &AppHandle) {
         // off when the app was last closed is settled then, not a minute later.
         tokio::time::sleep(Duration::from_secs(2)).await;
         loop {
-            let held = match dir(&app).filter(|dir| lokus_calendar::Store::exists(dir)) {
-                Some(dir) => round(&app, &dir).await,
-                None => false,
-            };
+            if let Some(dir) = dir(&app).filter(|dir| lokus_calendar::Store::exists(dir)) {
+                round(&app, &dir).await;
+            }
             // With a change held back by a missing network the next look is five seconds on,
-            // so it goes within seconds of the network returning.
-            tokio::time::sleep(Duration::from_secs(if held { 5 } else { 60 })).await;
+            // so it goes within seconds of the network returning. The change may have been
+            // made, and found held, by the window's own round during this minute.
+            for _ in 0..12 {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                if HELD.load(Ordering::Relaxed) {
+                    break;
+                }
+            }
         }
     });
 }

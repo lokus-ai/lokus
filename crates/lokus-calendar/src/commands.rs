@@ -7,9 +7,11 @@ use std::path::Path;
 use chrono::{Datelike, Duration, TimeZone, Timelike, Utc};
 use serde_json::{json, Value};
 
-use crate::model::{bad, differ, key, split, stamp, time, Account, CalError, Event, Guest, Result};
+use crate::model::{
+    bad, change_guests, differ, key, split, stamp, time, Account, CalError, Event, Guest, Result,
+};
 use crate::store::{Held, Store};
-use crate::{auth, notes, provider, sync, team};
+use crate::{auth, notes, provider, rich, sync, team};
 
 pub struct Spec {
     pub name: &'static str,
@@ -89,6 +91,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec { name: "calendar.busy", about: "When people are busy, asked of their calendar provider. Times only.", args: &[("emails", "array", "Email addresses"), ("from", "string", "Start"), ("to", "string", "End")], writes: false },
     Spec { name: "calendar.team.publish", about: "Write this person's busy times, without titles, into the open team folder.", args: &[], writes: true },
     Spec { name: "calendar.team", about: "The team's busy times as last synced into the open folder, each with its age.", args: &[], writes: false },
+    Spec { name: "calendar.people", about: "People met in the events kept on this device, most often met first: suggestions when adding a guest.", args: &[], writes: false },
     Spec { name: "calendar.find_time", about: "Times when several people are all free.", args: &[("emails", "array", "Email addresses"), ("minutes", "number", "How long (default 30)"), ("from", "string", "Earliest (default now)"), ("to", "string", "Latest (default a week on)"), ("zone", "string", "Time zone for working hours"), ("first_hour", "number", "Working day starts (default 9)"), ("last_hour", "number", "Working day ends (default 18)")], writes: false },
     Spec { name: "calendar.block", about: "Block a time on another calendar: a plain 'Busy' event with no details.", args: &[("account", "string", "The account to block it on"), ("calendar", "string", "The calendar (default: that account's main one)"), ("key", "string", "The event whose time to block; or give start and end"), ("start", "string", "Start"), ("end", "string", "End"), ("title", "string", "What to call it (default Busy)")], writes: true },
     Spec { name: "calendar.note", about: "The meeting note of an event: a Markdown note in the open folder with the time and guests filled in.", args: &[("key", "string", "The event's key"), ("zone", "string", "Time zone to write the time in"), ("shared", "boolean", "Write it even though this folder syncs to a team (asked for once)")], writes: true },
@@ -177,7 +180,8 @@ fn apply(event: &mut Event, args: &Value) -> Result<()> {
         event.location = v.to_string();
     }
     if let Some(v) = args["description"].as_str() {
-        event.description = v.to_string();
+        // The field shows Google's HTML as markdown; it goes back as HTML, or untouched.
+        event.description = rich::kept(&event.description, v);
     }
     if !args["guests"].is_null() {
         event.guests = guests(&args["guests"], &event.guests);
@@ -334,9 +338,77 @@ fn create(dir: &Path, args: &Value) -> Result<Value> {
             event: event.clone(),
             changed: differ(&Event::default(), &event),
             scope: "this".into(),
+            series: Value::Null,
         })?;
     }
     Ok(json!({ "event": store.event(&event.key)? }))
+}
+
+/// What a held "All events" change does to the series. One held before that was kept with it
+/// is read from how the date it was made on changed.
+fn held_series(store: &Store, held: &Held) -> Result<Value> {
+    if held.scope != "all" || !held.series.is_null() {
+        return Ok(held.series.clone());
+    }
+    let Some(base) = store.stored(&held.event.key)? else {
+        return Ok(Value::Null);
+    };
+    let find = |l: &[Guest], who: &str| {
+        l.iter()
+            .find(|g| g.email.eq_ignore_ascii_case(who))
+            .map(|g| g.optional)
+    };
+    let has = |name: &str| held.changed.iter().any(|c| c == name);
+    if !has("guests") && !has("description") {
+        return Ok(Value::Null);
+    }
+    // Only when it changed the guests: its copy of them is otherwise just how they stood then,
+    // and who was invited since is not taken off by it.
+    let now = if has("guests") {
+        &held.event.guests
+    } else {
+        &base.guests
+    };
+    Ok(json!({
+        "added": now.iter().filter(|g| find(&base.guests, &g.email).is_none()).collect::<Vec<_>>(),
+        "removed": base.guests.iter()
+            .filter(|g| find(now, &g.email).is_none())
+            .map(|g| g.email.as_str())
+            .collect::<Vec<_>>(),
+        "roles": now.iter()
+            .filter(|g| find(&base.guests, &g.email).is_some_and(|o| o != g.optional))
+            .map(|g| (g.email.as_str(), g.optional))
+            .collect::<Vec<_>>(),
+        "notes": has("description"),
+    }))
+}
+
+/// What "All events" shows on a date of a series: the series' guests and notes, with what is
+/// held or still waiting here for the whole series. The date's own are not the series'.
+fn whole(store: &Store, shown: &Event, with_held: bool) -> Result<Option<(Vec<Guest>, String)>> {
+    if shown.series.is_none() {
+        return Ok(None);
+    }
+    let Some((mut guests, mut notes)) = store.series_whole(shown)? else {
+        return Ok(None);
+    };
+    let held = match store.held(&shown.key)?.filter(|_| with_held) {
+        Some(h) => held_series(store, &h)?,
+        None => Value::Null,
+    };
+    let waiting = store.waiting()?;
+    let changes = waiting
+        .iter()
+        .filter(|q| q.key == shown.key)
+        .flat_map(|q| [&q.body["series"], &q.body["delta"]])
+        .chain([&held]);
+    for change in changes.filter(|c| c.is_object()) {
+        change_guests(&mut guests, change);
+        if change["notes"] == true {
+            notes.clone_from(&shown.description);
+        }
+    }
+    Ok(Some((guests, notes)))
 }
 
 fn update(dir: &Path, args: &Value) -> Result<Value> {
@@ -348,21 +420,155 @@ fn update(dir: &Path, args: &Value) -> Result<Value> {
     let shown = store
         .event(k)?
         .ok_or_else(|| bad("That event is no longer there."))?;
-    if !shown.mine {
+    let mut event = shown.clone();
+    apply(&mut event, args)?;
+    // "All events" shows the series' own guests and notes, and what is given is those, changed.
+    // The change is kept as what it does to the series (who is added, removed, made optional),
+    // for the date it is made from may not show it: a guest of the series who is not on this
+    // date can still be taken off the series. This date's own list gets the same change.
+    let mut series = match held.as_ref().filter(|_| scope == "all") {
+        Some(h) => held_series(&store, h)?,
+        None => Value::Null,
+    };
+    // The series as it stands with what is already on its way to it: taking back a change
+    // that still waits is a change of its own, sent after it.
+    let own = if scope == "all" {
+        whole(&store, &shown, false)?
+    } else {
+        None
+    };
+    if let Some((list, notes)) = &own {
+        let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
+        if let Some(typed) = args["description"].as_str() {
+            let showed = whole(&store, &shown, true)?.map_or_else(|| notes.clone(), |w| w.1);
+            event.description = rich::kept(&showed, typed);
+            series["notes"] = json!(event.description != *notes);
+            if event.description == *notes {
+                // Back to the series' own notes: nothing to send, and this date keeps its own.
+                event.description = base
+                    .as_ref()
+                    .map_or_else(|| notes.clone(), |b| b.description.clone());
+            }
+        }
+        if !args["guests"].is_null() {
+            // What was given is read against the series' list, not the opened date's: a guest
+            // named without a role keeps the role they have in the series.
+            let given = guests(&args["guests"], list);
+            event.guests.clear();
+            let added: Vec<&Guest> = given
+                .iter()
+                .filter(|g| !list.iter().any(|l| same(&l.email, &g.email)))
+                .collect();
+            let removed: Vec<&str> = list
+                .iter()
+                .filter(|l| !given.iter().any(|g| same(&g.email, &l.email)))
+                .map(|l| l.email.as_str())
+                .collect();
+            let roles: Vec<(&str, bool)> = given
+                .iter()
+                .filter(|g| {
+                    list.iter()
+                        .any(|l| same(&l.email, &g.email) && l.optional != g.optional)
+                })
+                .map(|g| (g.email.as_str(), g.optional))
+                .collect();
+            series["added"] = json!(added);
+            series["removed"] = json!(removed);
+            series["roles"] = json!(roles);
+            event.guests = base
+                .as_ref()
+                .map_or_else(|| shown.guests.clone(), |b| b.guests.clone());
+            // Whether this date keeps a list of its own, apart from the series' as it stands
+            // with what is already on its way: then the change is made on the date as well.
+            let names = |l: &[Guest]| {
+                // The same people in other roles are a list of its own as well.
+                let mut who: Vec<(String, bool)> = l
+                    .iter()
+                    .map(|g| (g.email.to_lowercase(), g.optional))
+                    .collect();
+                who.sort();
+                who
+            };
+            series["own"] = json!(names(&event.guests) != names(list));
+            change_guests(&mut event.guests, &series);
+        }
+    }
+    let touches = |name: &str| series[name].as_array().is_some_and(|a| !a.is_empty());
+    let series_guests_change = touches("added") || touches("removed") || touches("roles");
+    let series_notes_change = series["notes"] == true;
+    let series_adds = touches("added");
+    if !shown.mine && (touches("removed") || touches("roles") || series_notes_change) {
         return Err(CalError::new(
             "not_yours",
             "Only the organiser can change this event.",
         ));
     }
-    let mut event = shown.clone();
-    apply(&mut event, args)?;
+    if !series_guests_change && !series_notes_change {
+        series = Value::Null;
+    }
+    if !shown.mine {
+        // A guest may do one thing to someone else's event: invite more people, when the organiser allows it.
+        let had = |email: &str| {
+            shown
+                .guests
+                .iter()
+                .any(|g| g.email.eq_ignore_ascii_case(email))
+        };
+        let only_adds = differ(&shown, &event) == ["guests"]
+            && shown.guests.iter().all(|g| {
+                event
+                    .guests
+                    .iter()
+                    .any(|n| n.email.eq_ignore_ascii_case(&g.email) && n.optional == g.optional)
+            })
+            && event.guests.iter().any(|g| !had(&g.email));
+        // Under "All events" the one invited may already be on this date alone: new to the series.
+        let adds_to_series = series_adds && differ(&shown, &event).iter().all(|c| c == "guests");
+        if !only_adds && !adds_to_series {
+            return Err(CalError::new(
+                "not_yours",
+                "Only the organiser can change this event.",
+            ));
+        }
+        if !shown.guests_can_invite {
+            return Err(CalError::new(
+                "not_yours",
+                "The organiser has not allowed guests to invite others.",
+            ));
+        }
+    }
     let notify = args["notify"].as_bool().unwrap_or(true);
     let new = held.as_ref().is_some_and(|h| h.event.unsent);
     let had_guests = base.as_ref().is_some_and(|b| !b.guests.is_empty());
-    let holds = (new || had_guests || !event.guests.is_empty()) && args["send"] != true;
+    let series_guests = scope == "all" && shown.series.is_some() && store.series_guests(&shown)?;
+    let holds =
+        (new || had_guests || series_guests || !event.guests.is_empty()) && args["send"] != true;
+    // One held change has one scope: a change to this date never rides along to the whole series.
+    if let Some(h) = held.as_ref().filter(|h| {
+        shown.series.is_some() && !h.event.unsent && !h.changed.is_empty() && h.scope != scope
+    }) {
+        let (has, wants) = if h.scope == "all" {
+            ("all events", "this event only")
+        } else {
+            ("this event only", "all events")
+        };
+        return Err(CalError::new(
+            "mixed_scope",
+            format!("This event has unsent changes for {has}. Send or discard them before changing {wants}."),
+        ));
+    }
     // Compared with what the provider has, so changing something back is no change at all.
     let against = base.clone().unwrap_or_default();
-    let changed = differ(&against, &event);
+    let mut changed = differ(&against, &event);
+    // What changes the series is a change, whether or not this date shows it.
+    for (name, is) in [
+        ("guests", series_guests_change),
+        ("description", series["notes"] == true),
+    ] {
+        if is && !changed.iter().any(|c| c == name) {
+            changed.push(name.to_string());
+        }
+    }
     for flag in [&mut event.pending, &mut event.queued] {
         *flag = false;
     }
@@ -376,6 +582,7 @@ fn update(dir: &Path, args: &Value) -> Result<Value> {
                 event: event.clone(),
                 changed,
                 scope: scope.into(),
+                series,
             })?;
         }
     } else if !changed.is_empty() {
@@ -397,7 +604,7 @@ fn update(dir: &Path, args: &Value) -> Result<Value> {
                 &event.account,
                 k,
                 "update",
-                &json!({ "event": event, "changed": changed, "scope": scope, "was": was }),
+                &json!({ "event": event, "changed": changed, "scope": scope, "was": was, "series": series }),
                 notify,
             )?;
         }
@@ -438,7 +645,7 @@ fn send(dir: &Path, args: &Value) -> Result<Value> {
             &event.account,
             k,
             "update",
-            &json!({ "event": event, "changed": held.changed, "scope": held.scope, "was": was }),
+            &json!({ "event": event, "changed": held.changed, "scope": held.scope, "was": was, "series": held.series }),
             notify,
         )?;
     }
@@ -791,7 +998,39 @@ async fn run_one(
                 Some(e) if e.series.is_some() && !e.mine => Some(store.series_reply(e)?),
                 _ => None,
             };
-            Ok(json!({ "event": event, "series_reply": series_reply }))
+            // Whether a change to all events of its series reaches guests.
+            let series_guests = match &event {
+                Some(e) if e.series.is_some() => store.series_guests(e)?,
+                _ => false,
+            };
+            // The scope of its changes waiting to be sent, if any: the panel opens on it.
+            let held_scope = match &event {
+                Some(e) if e.series.is_some() && e.pending => store.held(&e.key)?.map(|h| h.scope),
+                _ => None,
+            };
+            // Its notes as formatted text the window can draw without running anything in them.
+            let rich = event
+                .as_ref()
+                .map(|e| rich::rich(&e.description))
+                .unwrap_or_default();
+            let source = event.as_ref().map(|e| rich::source(&e.description));
+            // For a date of a series: what "All events" shows instead of the date's own.
+            let whole = match &event {
+                Some(e) => whole(&store, e, true)?.map(|(guests, notes)| {
+                    json!({ "guests": guests, "description": notes,
+                        "rich": rich::rich(&notes), "source": rich::source(&notes) })
+                }),
+                None => None,
+            };
+            Ok(json!({
+                "whole": whole,
+                "event": event,
+                "rich": rich,
+                "source": source,
+                "series_reply": series_reply,
+                "series_guests": series_guests,
+                "held_scope": held_scope
+            }))
         }
         "calendar.event.create" => create(dir, args),
         "calendar.event.update" => update(dir, args),
@@ -849,6 +1088,13 @@ async fn run_one(
         }
         "calendar.team.publish" => team::publish(dir, team::need_folder(root)?),
         "calendar.team" => Ok(json!({ "members": team::read(team::need_folder(root)?)? })),
+        "calendar.people" => Ok(json!({
+            "people": Store::open(dir)?
+                .people()?
+                .into_iter()
+                .map(|(email, name, met)| json!({ "email": email, "name": name, "met": met }))
+                .collect::<Vec<_>>()
+        })),
         "calendar.find_time" => find_time(dir, root, args).await,
         "calendar.block" => block(dir, args),
         "calendar.note" => notes::meeting_note(

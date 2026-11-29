@@ -1,7 +1,7 @@
 /** @part-of ui.calendar */
 import { useEffect, useState } from "react";
 import { Icon } from "../../shell/Icon";
-import { DAY, dateOf, dayStart, monthDays, monthStart } from "./time";
+import { DAY, dateOf, dayStart, monthDays, monthStart, WEEK_STARTS } from "./time";
 
 interface Props {
   zone: string;
@@ -13,9 +13,10 @@ interface Props {
   picked?: number;
 }
 
-const NAMES = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
+const SUNDAY_FIRST = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
+const NAMES = [...SUNDAY_FIRST.slice(WEEK_STARTS), ...SUNDAY_FIRST.slice(0, WEEK_STARTS)];
 
-/** A small month, Monday first: today filled, the days in view marked, a click goes to that day. */
+/** A small month, starting on the day the week does: today filled, the days in view marked, a click goes to that day. */
 export function MiniMonth({ zone, shown, onPick, picked }: Props) {
   const lead = picked ?? shown[Math.floor(shown.length / 2)];
   const [month, setMonth] = useState(() => monthStart(lead, zone));

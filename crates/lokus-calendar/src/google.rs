@@ -107,6 +107,8 @@ fn read(account: &str, calendar: &str, e: &Value) -> Option<Event> {
             .unwrap_or_default()
             .to_string(),
         mine,
+        // Google leaves the flag out when it is on.
+        guests_can_invite: !mine && e["guestsCanInviteOthers"].as_bool().unwrap_or(true),
         reply: if mine {
             String::new()
         } else {

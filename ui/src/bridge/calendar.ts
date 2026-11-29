@@ -29,6 +29,25 @@ export interface CalGuest {
   reply: string;
 }
 
+/** A stretch of an event's notes with its marks; `href` is a web or mail address that is safe to open. */
+export interface CalRun {
+  text: string;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  strike?: boolean;
+  code?: boolean;
+  href?: string;
+}
+
+/** One block of an event's notes, as Rust read them out of the provider's HTML or markdown. */
+export interface CalBlock {
+  kind: "paragraph" | "heading" | "quote" | "bullet" | "number" | "pre";
+  depth?: number;
+  number?: number;
+  runs: CalRun[];
+}
+
 export interface CalEvent {
   key: string;
   account: string;
@@ -48,6 +67,8 @@ export interface CalEvent {
   organizer: string;
   /** This person organises it, so may change it. */
   mine: boolean;
+  /** As a guest, this person may invite more people. */
+  guests_can_invite: boolean;
   reply: string;
   meeting: { kind: "meet" | "teams"; url: string } | null;
   want_meeting: boolean;

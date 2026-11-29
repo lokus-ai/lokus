@@ -1,7 +1,7 @@
 /** @part-of ui.calendar */
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type PointerEvent } from "react";
 import type { CalEvent } from "../../bridge/calendar";
-import { addDays, addMinutes, clock, DAY, dateOf, dayLabel, dayStart, MINUTE, place, stamp, weekday } from "./time";
+import { addDays, addMinutes, clock, DAY, dateOf, dayLabel, dayStart, MINUTE, minutesInto, place, stamp, weekday } from "./time";
 
 const HOUR = 60;
 const PX = HOUR / 60;
@@ -135,7 +135,8 @@ export function Grid({ days, zone, events, selected, fresh, overlays, zoneLabel,
     const start = Date.parse(d.event!.start);
     const end = Date.parse(d.event!.end);
     if (d.kind === "resize") return [start, Math.max(start + SNAP * MINUTE, when(d.to.day, d.to.minute))];
-    const shifted = addDays(start, d.to.day - d.from.day, zone) + (d.to.minute - d.from.minute) * MINUTE;
+    // By the wall clock, as the grid is drawn: an hour down the grid is an hour later on the clock, on a clock-change day too.
+    const shifted = addMinutes(addDays(start, d.to.day - d.from.day, zone), d.to.minute - d.from.minute, zone);
     return [shifted, shifted + (end - start)];
   };
   const finish = () => {
@@ -199,6 +200,8 @@ export function Grid({ days, zone, events, selected, fresh, overlays, zoneLabel,
   const ghost = drag && (drag.kind === "new" || drag.moved) ? outcome(drag) : null;
   const shown = ghost && drag?.event ? events.map((e) => (e.key === drag.event!.key ? { ...e, start: stamp(ghost[0]), end: stamp(ghost[1]) } : e)) : events;
   const today = dayStart(now, zone);
+  /** Where the time now is drawn down the day, while today is among the days shown. */
+  const nowTop = days.includes(today) ? Math.round(minutesInto(now, today, zone) * PX) : null;
   // Whole-day events: one bar each across the days it covers, in as few rows as they fit in.
   const dates = days.map((day) => dateOf(day + DAY / 2, zone));
   const rows: number[] = [];
@@ -231,7 +234,7 @@ export function Grid({ days, zone, events, selected, fresh, overlays, zoneLabel,
   };
   // Which events a crowded slot shows before the rest: the open one always, then those going on now (of them, the longer title: it says more of what is happening), then the one just made.
   const first = (e: CalEvent) => (e.key === selected ? 0 : Date.parse(e.start) <= now && Date.parse(e.end) > now ? 2 - Math.min(999, e.title.length) / 1000 : `${e.calendar} ${Date.parse(e.start)} ${e.title}` === fresh ? 2 : 3);
-  const laid = days.map((day, i) => place(shown, day, days[i + 1] ?? addDays(day, 1, zone), dayWidth, firstWord, first));
+  const laid = days.map((day, i) => place(shown, day, days[i + 1] ?? addDays(day, 1, zone), dayWidth, firstWord, first, (at) => minutesInto(at, day, zone)));
   const weekend = (day: number) => [0, 6].includes(weekday(day + DAY / 2, zone));
   const hourName = (h: number) => new Date(Date.UTC(2026, 0, 5, h)).toLocaleTimeString([], { timeZone: "UTC", hour: "numeric" });
 
@@ -266,15 +269,22 @@ export function Grid({ days, zone, events, selected, fresh, overlays, zoneLabel,
           for (let next = left[0]; left.length && !over(next); next = `${row} ${left[0]}`) (row = next), left.shift();
           if (row) rows.push(row);
           else {
-            // A word wider than the card goes on over the next line; on the last line it is cut to fit.
+            // A word wider than the card goes on over the next line with a hyphen; on the last line it is cut to fit.
             const ends = rows.length === lines - 1;
             let part = [...left[0]];
-            while (part.length > 1 && over(`${part.join("")}${ends ? "…" : ""}`)) part = part.slice(0, -1);
+            while (part.length > 1 && over(`${part.join("")}${ends ? "…" : "-"}`)) part = part.slice(0, -1);
             // Not one or two letters alone on the next line ("Roadma", "p"): the break moves back so three go on.
             const alone = left[0].length - part.length;
             if (!ends && alone > 0 && alone < 3 && part.length >= 6 - alone) part = part.slice(0, alone - 3);
-            rows.push(part.join(""));
-            left[0] = [...left[0]].slice(part.length).join("");
+            // A hyphen the word has is where it breaks, and it stays at the end of its line, never the start of the next ("Team-", "Planung").
+            const own = part.lastIndexOf("-");
+            if (!ends && own >= 2 && own < part.length - 1) part = part.slice(0, own + 1);
+            else if (!ends && [...left[0]][part.length] === "-") part.push("-");
+            const rest = [...left[0]].slice(part.length).join("");
+            // Scripts written without spaces break anywhere and take no hyphen.
+            const joins = (c: string) => /[\p{L}\p{N}]/u.test(c) && !/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(c);
+            rows.push(`${part.join("")}${!ends && rest && joins(part[part.length - 1]) && joins([...rest][0]) ? "-" : ""}`);
+            left[0] = rest;
             if (!left[0]) left.shift();
           }
         }
@@ -282,11 +292,13 @@ export function Grid({ days, zone, events, selected, fresh, overlays, zoneLabel,
       };
       const lines = short ? 1 : room;
       const { rows, cut } = write(all, lines);
-      // Words left over are said by "…", where the last line has room for it; a card too narrow for that keeps its whole word instead.
+      // Words left over are always said by "…": the last line gives up words for it, then letters.
       const last = rows.length - 1;
       if (cut) {
         while (over(`${rows[last]}…`) && rows[last].includes(" ")) rows[last] = rows[last].slice(0, rows[last].lastIndexOf(" "));
-        if (!over(`${rows[last]}…`)) rows[last] += "…";
+        let end = [...rows[last].replace(/-$/, "")];
+        while (end.length > 1 && over(`${end.join("")}…`)) end = end.slice(0, -1);
+        rows[last] = `${end.join("")}…`;
       }
       return { p, e, tall, picked, right, face, tight, line, room, short, dragged, wide, all, lines, rows, cut, reads: rows.join(" "), over, write };
     });
@@ -356,11 +368,18 @@ export function Grid({ days, zone, events, selected, fresh, overlays, zoneLabel,
         <div className="cal-hours" ref={hours} style={{ height: 24 * HOUR }}>
           <div className="cal-gutter">
             {Array.from({ length: 23 }, (_, h) => (
-              <span key={h} style={{ top: (h + 1) * HOUR }}>
+              // An hour's label gives way to the time now when the two would touch.
+              <span key={h} style={{ top: (h + 1) * HOUR, visibility: nowTop !== null && Math.abs(nowTop - (h + 1) * HOUR) < 12 ? "hidden" : undefined }}>
                 {hourName(h + 1)}
               </span>
             ))}
+            {nowTop !== null && (
+              <b className="cal-now-at" style={{ top: nowTop }}>
+                {clock(now, zone)}
+              </b>
+            )}
           </div>
+          {nowTop !== null && <div className="cal-now-week" style={{ top: nowTop }} />}
           {days.map((day, i) => {
             const next = days[i + 1] ?? addDays(day, 1, zone);
             return (
@@ -369,8 +388,8 @@ export function Grid({ days, zone, events, selected, fresh, overlays, zoneLabel,
                   o.times
                     .filter(([s, e]) => Date.parse(s) < next && Date.parse(e) > day)
                     .map(([s, e]) => {
-                      const top = Math.max(0, (Date.parse(s) - day) / MINUTE);
-                      const bottom = Math.min(24 * 60, (Date.parse(e) - day) / MINUTE);
+                      const top = Math.max(0, minutesInto(Date.parse(s), day, zone));
+                      const bottom = Math.min(24 * 60, minutesInto(Date.parse(e), day, zone));
                       return (
                         <div key={`${o.label}${s}`} className="cal-busy" role="img" aria-label={`${o.label} is busy ${clock(s, zone)} to ${clock(e, zone)}`} style={{ top: top * PX, height: (bottom - top) * PX - 2, "--c": o.color } as CSSProperties}>
                           {/* The initials sit in the corner only when no event's words are there. */}
@@ -439,13 +458,13 @@ export function Grid({ days, zone, events, selected, fresh, overlays, zoneLabel,
                     ))}
                   </div>
                 )}
-                {ghost && drag?.kind === "new" && drag.from.day === i && <div className="cal-event ghost" style={{ top: ((ghost[0] - day) / MINUTE) * PX, height: ((ghost[1] - ghost[0]) / MINUTE) * PX - 1, left: 1, width: "calc(100% - 8px)" }} />}
+                {ghost && drag?.kind === "new" && drag.from.day === i && <div className="cal-event ghost" style={{ top: minutesInto(ghost[0], day, zone) * PX, height: ((ghost[1] - ghost[0]) / MINUTE) * PX - 1, left: 1, width: "calc(100% - 8px)" }} />}
                 {ghost && ghost[0] >= day && ghost[0] < next && (
-                  <div className="cal-tip" style={{ top: Math.max(0, ((ghost[0] - day) / MINUTE) * PX - 24) }}>
+                  <div className="cal-tip" style={{ top: Math.max(0, minutesInto(ghost[0], day, zone) * PX - 24) }}>
                     {clock(ghost[0], zone)} – {clock(ghost[1], zone)}
                   </div>
                 )}
-                {day === today && <div className="cal-now" style={{ top: Math.round(((now - day) / MINUTE) * PX) }} />}
+                {day === today && nowTop !== null && <div className="cal-now" style={{ top: nowTop }} />}
               </div>
             );
           })}
