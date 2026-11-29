@@ -171,8 +171,10 @@ export default function TasksBoard({ version, onOpen }: Props) {
         .map((t) => {
           const placed = places.find((p) => p.task.path === t.path);
           if (!placed) return t;
-          // The next drop of this card expects the column this one is about to write.
-          return t.path === task.path ? { ...t, position: placed.position, status, expected: { ...t.expected, status } } : { ...t, position: placed.position };
+          if (t.path !== task.path || t.status === status) return { ...t, position: placed.position };
+          // A drop into another column writes that column's name, so the next drop of this card
+          // expects it. A reorder leaves the status as its note spells it ("In Progress").
+          return { ...t, position: placed.position, status, expected: { ...t.expected, status } };
         })
         .sort(inOrder);
     latest.current = next;
