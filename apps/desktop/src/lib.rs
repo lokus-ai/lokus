@@ -143,6 +143,33 @@ fn core_run(
     commands::run(&core, &name, args.unwrap_or(Value::Null)).map_err(|e| error_value(&e))
 }
 
+/// Show a file of the open vault in Finder (the file manager elsewhere), selected where the
+/// system can do that. A path outside the vault is refused by the vault itself.
+#[tauri::command(async)]
+fn file_reveal(shell: State<'_, Shell>, path: String, root: Option<String>) -> Result<(), Value> {
+    let core = shell.core().ok_or_else(no_vault)?;
+    if root.is_some_and(|root| core.vault.root() != std::path::Path::new(&root)) {
+        return Err(
+            json!({ "code": "vault_changed", "message": "The workspace changed. Try again in the original workspace." }),
+        );
+    }
+    let file = core.vault.resolve(&path).map_err(|e| error_value(&e))?;
+    #[cfg(target_os = "macos")]
+    let shown = std::process::Command::new("open")
+        .arg("-R")
+        .arg(&file)
+        .status()
+        .map(|_| ());
+    #[cfg(target_os = "windows")]
+    let shown = std::process::Command::new("explorer")
+        .arg(format!("/select,{}", file.display()))
+        .status()
+        .map(|_| ());
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let shown = open::that(file.parent().unwrap_or(&file));
+    shown.map_err(|e| json!({ "code": "no_file_manager", "message": format!("Could not show the file: {e}") }))
+}
+
 #[tauri::command(async)]
 fn vault_open(app: AppHandle, path: String, root: Option<String>) -> Result<Value, Value> {
     open_vault(&app, &path, root.as_deref())
@@ -249,6 +276,7 @@ macro_rules! commands {
     ($($extra:path),*) => {
         tauri::generate_handler![
             core_run,
+            file_reveal,
             calendar::calendar_run,
             calendar::calendar_sync,
             vault_open,
