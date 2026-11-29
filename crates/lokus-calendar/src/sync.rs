@@ -82,7 +82,24 @@ async fn applied(dir: &Path, q: &Queued) -> Result<bool> {
             // Guests: what this change did is there. The ones it added or made optional or
             // required are so, and the ones it removed are gone. What someone else did to the
             // other guests meanwhile does not make it unsent.
-            if let Ok(was) =
+            if let Some(change) = [&q.body["series"], &q.body["delta"]]
+                .into_iter()
+                .find(|c| c.is_object())
+            {
+                // Kept as what it does to the list: it is there when doing it again to the
+                // provider's list changes nothing. The date it was made from may not show it.
+                let listed = |l: &[crate::model::Guest]| -> Vec<(String, bool)> {
+                    l.iter()
+                        .map(|g| (g.email.to_lowercase(), g.optional))
+                        .collect()
+                };
+                let mut after = theirs.guests.clone();
+                change_guests(&mut after, change);
+                still.retain(|c| c != "guests");
+                if listed(&after) != listed(&theirs.guests) {
+                    still.push("guests".to_string());
+                }
+            } else if let Ok(was) =
                 serde_json::from_value::<Vec<(String, bool)>>(q.body["was"]["guests"].clone())
             {
                 let find = |e: &Event, who: &str| {
@@ -221,6 +238,16 @@ async fn send(dir: &Path, q: &Queued) -> Result<()> {
                     // the list the provider holds now, so two of them in a row both stay.
                     event.guests.clone_from(&now.guests);
                     change_guests(&mut event.guests, &q.body["delta"]);
+                    let listed = |e: &Event| -> Vec<(String, bool)> {
+                        e.guests
+                            .iter()
+                            .map(|g| (g.email.clone(), g.optional))
+                            .collect()
+                    };
+                    if listed(&event) == listed(&now) {
+                        // Nothing of it to make on this date: nothing is sent for it.
+                        return Ok(());
+                    }
                 }
                 for g in &mut event.guests {
                     if let Some(n) = now.guests.iter().find(|n| n.email == g.email) {
@@ -280,11 +307,11 @@ async fn send(dir: &Path, q: &Queued) -> Result<()> {
                         if date.key == q.key || !own(&date) {
                             continue;
                         }
+                        // Whether or not the list kept here shows it: the change is made on
+                        // the list the provider holds when this is sent.
                         let was = json!(listed(&date));
                         change_guests(&mut date.guests, &change);
-                        if json!(listed(&date)) != was {
-                            dates.push((date.key.clone(), json!(date), was));
-                        }
+                        dates.push((date.key.clone(), json!(date), was));
                     }
                     for (key, date, was) in dates {
                         store.queue(
