@@ -157,13 +157,8 @@ Small things that make it a daily driver, all plain commands over plain files:
   for the top of the workspace) and **Move to…** in its menu (a list of the folders, filtered as
   you type) are the same command, `note.move` `{path, to}`. It is a rename to the new place, so
   links to the note keep working exactly as they do after a rename; a name already taken there
-  is refused. Pictures the note points at by a path from itself (`![](../assets/x.png)`) are
-  pointed at again from where it now is, in the file, by the one place every rename goes
-  through (`Vault::rename` in `lokus-core`): only those paths change, a path that names no
-  file in the workspace is left as written, and none is ever made to leave the workspace. A
-  moved folder does the same for the notes in it. The box for choosing a folder closes when
-  another workspace opens. Not tried: a shared (synced) workspace, where the changed file is
-  taken into the shared note like any change made outside the app.
+  is refused. The box for choosing a folder closes when another workspace opens. A move never
+  writes into a note.
 - **Tabs:** a tab is never narrower than its name can be read in (136 px); more tabs than fit
   scroll sideways and the open one is kept in view. The full name is the tab's tooltip. A tab is
   dragged to a new place. The strip is one stop for the Tab key (arrow keys move inside it).
