@@ -333,6 +333,10 @@ async fn send(dir: &Path, q: &Queued) -> Result<()> {
                         )?;
                     }
                     let mut body = q.body.clone();
+                    if series.is_some() && changed.iter().any(|c| c == "time") {
+                        // Kept with where the series was moved to, worked out above.
+                        body["to"] = json!({ "start": event.start, "end": event.end });
+                    }
                     body["apart"] = json!(true);
                     store.set_body(q.n, &body)?;
                 }
