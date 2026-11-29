@@ -856,7 +856,14 @@ fn inline(w: &mut Writer, line: &str) {
                 .map(|n| (1, n, 1, "italic"))
         } else if c == '[' {
             rest.find("](").and_then(|mid| {
-                let end = mid + 2 + rest[mid + 2..].find(')')?;
+                // The address ends at the ")" that closes it: one inside it has its own "(".
+                let mut depth = 0;
+                let end = mid
+                    + 2
+                    + rest[mid + 2..].find(|c| {
+                        depth += i32::from(c == '(') - i32::from(c == ')');
+                        depth < 0
+                    })?;
                 (mid > 1 && !rest[1..mid].contains('[')).then_some((
                     1,
                     mid - 1,
@@ -999,6 +1006,13 @@ mod tests {
         );
         assert!(b[1].runs[1].bold && b[1].runs[3].italic);
         assert_eq!(b[5].runs[1].href.as_deref(), Some("https://lokus.ai/x"));
+        // An address with brackets of its own is read whole.
+        let b = rich("see [Foo](https://e.test/Foo_(bar)) (here)");
+        assert_eq!(
+            b[0].runs[1].href.as_deref(),
+            Some("https://e.test/Foo_(bar)")
+        );
+        assert_eq!(said(&b), "paragraph:see Foo (here)");
         assert_eq!(
             rich("a < b and c > d"),
             rich("a &lt; b and c > d".replace("&lt;", "<").as_str())
