@@ -562,7 +562,7 @@ only, a change to all events is refused ("This event has unsent changes for this
 or discard them before changing all events."), and the other way round, so a change to one date
 never reaches the series. An event opened with changes waiting for all events opens on "All
 events", so the panel names what "Send update" sends. Cmd+Enter sends the draft or the waiting change only when pressed in the
-calendar: typed in a field outside it (the assistant's box) it is that field's key.
+calendar, or with nothing focused when the last click or focus was in the calendar: after anything outside it (the assistant's box, one of its buttons, a tab, the sidebar) it is not the calendar's key.
 "All events" answers the series: a date answered on its own keeps its own answer, every other
 date takes the series' answer, and the panel shows the series' answer while "All events" is
 chosen. An answer the series already has is not sent again. After "Send update" the block that

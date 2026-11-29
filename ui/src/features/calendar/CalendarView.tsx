@@ -418,13 +418,17 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
     if (event?.pending || event?.unsent) void act("calendar.event.send", { key: event.key, notify: true });
   };
 
+  /** The last press or focus was outside the calendar (the assistant, a tab, the sidebar). */
+  const away = useRef(false);
   // Keys act on the calendar only while nothing is being typed.
   const keys = useRef<(e: KeyboardEvent) => void>(() => undefined);
   keys.current = (e) => {
     const typing = e.target instanceof HTMLElement && (e.target.closest("input, textarea, select, [contenteditable]") || !e.target.closest(".calendar, body"));
     if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-      // Typed in a field outside the calendar (the assistant's box), it is that field's key.
-      if (e.target instanceof HTMLElement && !e.target.closest(".calendar") && e.target.closest("input, textarea, select, [contenteditable]")) return;
+      // The calendar's only from inside it or with nothing focused: on a field, a button or a tab outside (the assistant), it is theirs.
+      // A button pressed out there keeps no focus on macOS, so the last press or focus says where the person is.
+      const bare = e.target === document.body || e.target === document.documentElement;
+      if (bare ? away.current : !(e.target instanceof Element && e.target.closest(".calendar"))) return;
       (document.activeElement as HTMLElement | null)?.blur();
       setTimeout(() => submit.current(), 0);
       return e.preventDefault();
@@ -458,8 +462,11 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   };
   useEffect(() => {
     const on = (e: KeyboardEvent) => keys.current(e);
+    const where = (e: Event) => (away.current = !(e.target instanceof Element && e.target.closest(".calendar")));
     window.addEventListener("keydown", on);
-    return () => window.removeEventListener("keydown", on);
+    window.addEventListener("pointerdown", where, true);
+    window.addEventListener("focusin", where, true);
+    return () => (window.removeEventListener("keydown", on), window.removeEventListener("pointerdown", where, true), window.removeEventListener("focusin", where, true));
   }, []);
 
   if (!status) return <div className="calendar" />;
