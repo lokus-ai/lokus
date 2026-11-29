@@ -328,6 +328,8 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   settleRef.current = settle;
   useEffect(() => () => settleRef.current(), []);
   const removing = useRef(false);
+  const picked = useRef(selected);
+  picked.current = selected;
   const remove = async (notify?: boolean) => {
     if (!current || selected === DRAFT) return select(null);
     // A second click on Delete or on its answer, while the first is at work or waiting for Undo, is the same delete.
@@ -338,6 +340,8 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
       removing.current = true;
       told = (await runCalendar<{ series_guests: boolean }>("calendar.event.get", { key: current.key }).catch(() => null))?.series_guests ?? false;
       removing.current = false;
+      // Another event was opened meanwhile: the question would be about that one.
+      if (picked.current !== selected) return;
     }
     if (notify === undefined && !current.unsent && (told || current.guests.length > 0 || current.changes.includes("guests"))) return setDeleting(true);
     if (notify === undefined) {
