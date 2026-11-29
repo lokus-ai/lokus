@@ -72,6 +72,8 @@ export function Palette({ mode }: { mode: Mode }) {
     if (mode === "history") void versions().then(setHistory, () => setHistory([]));
   }, [mode]);
   const moving = app.get().moving;
+  // The folder that was open when the box opened; a move chosen here is for a note of that one only.
+  const [root] = useState(() => app.get().vault?.root);
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
   const list = useRef<HTMLDivElement>(null);
@@ -92,7 +94,7 @@ export function Palette({ mode }: { mode: Mode }) {
         : mode === "move"
           ? ["", ...allFolders()]
               .filter((folder) => moving !== null && folder !== (folderOf(moving) ?? "") && folder !== moving && !folder.startsWith(`${moving}/`))
-              .map((folder) => ({ key: folder || "/", label: folder || "Top of the vault", run: () => void (moving && moveEntry(moving, folder)) }))
+              .map((folder) => ({ key: folder || "/", label: folder || "Top of the vault", run: () => void (moving && moveEntry(moving, folder, root)) }))
         : mode === "headings"
           ? (getEditor()?.headings() ?? []).map((h, i) => ({
               key: `${i}`,

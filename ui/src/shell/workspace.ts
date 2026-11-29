@@ -709,7 +709,7 @@ function putAway(root: string): void {
   if (app.get().vault?.root !== root) return;
   for (const session of sessions.values()) if (session.shared) closeShared(session.shared);
   sessions.clear();
-  app.set({ vault: null, tree: [], tabs: [], view: "note", active: null, dirty: {}, saves: {}, properties: {}, conflict: null, peers: [], settings: null, sync: { status: "off" } });
+  app.set({ vault: null, palette: null, moving: null, tree: [], tabs: [], view: "note", active: null, dirty: {}, saves: {}, properties: {}, conflict: null, peers: [], settings: null, sync: { status: "off" } });
 }
 
 /** Leave or delete the open team workspace: `ask` tells the relay, and when it agrees the workspace goes from this device. */
@@ -897,7 +897,8 @@ async function enterVault(vault: VaultInfo): Promise<boolean> {
   }
   for (const session of sessions.values()) if (session.shared) closeShared(session.shared);
   sessions.clear();
-  app.set({ vault, tabs: [], view: "note", active: null, dirty: {}, saves: {}, properties: {}, conflict: null, sync: { status: "off" }, peers: [] });
+  // A box opened for the folder that was on screen (a move, a version, a template) is not left to act on this one.
+  app.set({ vault, palette: null, moving: null, tabs: [], view: "note", active: null, dirty: {}, saves: {}, properties: {}, conflict: null, sync: { status: "off" }, peers: [] });
   await refreshTree();
   await resumeSync();
   return true;
