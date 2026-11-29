@@ -290,7 +290,8 @@ export default function TasksBoard({ version, onOpen }: Props) {
     return { over: column.dataset.status ?? null, at: cards.filter((el) => { const box = el.getBoundingClientRect(); return box.top + box.height / 2 < y; }).length };
   };
   const start = (e: PointerEvent, task: Task) => {
-    if (e.button !== 0 || readOnly || busy.current.has(task.path) || writesRef.current[task.path]?.intent || (e.target as HTMLElement).closest("button, input, .task-chip[data-open]")) return;
+    // A viewer cannot move a card, and still opens it with a click.
+    if (e.button !== 0 || busy.current.has(task.path) || writesRef.current[task.path]?.intent || (e.target as HTMLElement).closest("button, input, .task-chip[data-open]")) return;
     const from = { x: e.clientX, y: e.clientY };
     // Where on the card it was picked up, so the card stays under the pointer the same way.
     const box = e.currentTarget.getBoundingClientRect();
@@ -299,6 +300,7 @@ export default function TasksBoard({ version, onOpen }: Props) {
     const onMove = (ev: globalThis.PointerEvent) => {
       if (!moved && Math.abs(ev.clientX - from.x) + Math.abs(ev.clientY - from.y) < 5) return;
       moved = true;
+      if (readOnly) return;
       setDrag({ path: task.path, ...spotAt(ev.clientX, ev.clientY, task.path), x: ev.clientX - grip.x, y: ev.clientY - grip.y, width: box.width });
     };
     const stop = (ev: globalThis.PointerEvent) => {
@@ -306,6 +308,7 @@ export default function TasksBoard({ version, onOpen }: Props) {
       window.removeEventListener("pointerup", stop);
       setDrag(null);
       if (!moved) return onOpen(task.path);
+      if (readOnly) return;
       const spot = spotAt(ev.clientX, ev.clientY, task.path);
       if (spot.over !== null) void place(task, spot.over, spot.at);
     };
