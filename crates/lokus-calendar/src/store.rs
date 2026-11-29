@@ -26,6 +26,10 @@ pub struct Held {
     /// `this` or `all`, for a repeating event.
     #[serde(default)]
     pub scope: String,
+    /// For `all`: what the change does to the series' own guests and notes, which the date it
+    /// was made from may not show (`added`, `removed`, `roles`, `notes`). Null when nothing.
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub series: Value,
 }
 
 /// A change on its way to a provider.
