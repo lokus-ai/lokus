@@ -252,6 +252,8 @@ function Fields(p: Props) {
       })}
     </div>
   );
+  // Escape in "Add guest" gives up what was typed: the blur that follows adds nobody.
+  const givenUp = useRef(false);
   const addGuest = (picked?: string) => {
     const email = (picked ?? guest).trim().toLowerCase();
     setGuest("");
@@ -483,9 +485,9 @@ function Fields(p: Props) {
                 onKeyDown={(ev) => {
                   if (ev.key === "Enter") addGuest(/^\S+@\S+\.\S+$/.test(guest.trim()) && !picked ? undefined : offers[offer]?.email);
                   else if (offers.length && (ev.key === "ArrowDown" || ev.key === "ArrowUp")) (ev.preventDefault(), setPicked(true), setOffer((offer + (ev.key === "ArrowDown" ? 1 : offers.length - 1)) % offers.length));
-                  else if (ev.key === "Escape") (ev.preventDefault(), setGuest(""), ev.currentTarget.blur());
+                  else if (ev.key === "Escape") (ev.preventDefault(), (givenUp.current = true), ev.currentTarget.blur());
                 }}
-                onBlur={() => addGuest()}
+                onBlur={() => (givenUp.current ? ((givenUp.current = false), setGuest("")) : addGuest())}
               />
               {offers.length > 0 && (
                 <div className="cal-offers" role="listbox">
