@@ -514,18 +514,18 @@ the list on the left does when it has no room, and then the assistant folds away
 is open and comes back when it closes, or as soon as the window is widened until week, event and
 assistant all fit (from a 1260-pixel window with the assistant at its usual 360; not while a field is being typed in); the bar gives up key hints,
 then words for icons, then "Today" (which stays in the days menu), and never the time zone, "New"
-or the sync status. Overlapping events share the width as columns, as many as stay readable: a card is never narrower than 48 pixels (the colour strip, the gap and one short word such as "Hiring" or "Design" at the small size) and a third or later card is set beside the first two only while every card shown keeps the first word of its title whole (up to 64 pixels); the rest are behind "+N". A day is never narrower than 136 pixels, so it always shows at least two: two cards and "+1" hide less than one card and "+2". Of events with the same start and length, the one with the shorter first word is shown first. Which events a crowded time shows: the open event always (picked from the "+N", its card is drawn), then one in progress now (of several, the longer title, which says more), then the one just made here, then the order above. Where a group laid over a column has room for one card only (days under about 150 pixels), the open event has it and one in progress there is behind the "+N". A card's title takes the lines its height gives, broken between words only: the time has a line only when one is left over after the title, so it is dropped before any word of the title is cut, and a title ends in an ellipsis only when its card has no line left. A title is never cut inside a word that would fit whole; a word wider than its card goes on over the next line and is cut only on the last. Two cards side by side that would read the same though their titles differ end on the word that tells them apart ("…finance", "…legal"). An event is never set in a column that a later event is still laid over, where only a sliver of it would show; and one
+or the sync status. Overlapping events share the width as columns, as many as stay readable: a card is never narrower than 48 pixels (the colour strip, the gap and one short word such as "Hiring" or "Design" at the small size) and a third or later card is set beside the first two only while every card shown keeps the first word of its title whole (up to 64 pixels); the rest are behind "+N". A day is never narrower than 136 pixels, so it always shows at least two: two cards and "+1" hide less than one card and "+2". Of events with the same start and length, the one with the shorter first word is shown first. Which events a crowded time shows: the open event always (picked from the "+N", its card is drawn), then one in progress now (of several, the longer title, which says more), then the one just made here, then the order above. Where a group laid over a column has room for one card only (days under about 150 pixels), the open event has it and one in progress there is behind the "+N": a second card there would be under 48 pixels. A card's title takes the lines its height gives, broken between words only: the time has a line only when one is left over after the title, so it is dropped before any word of the title is cut, and a title is cut only when its card has no line left. A cut title always ends in an ellipsis: the last line gives up words for it, then letters. A title is never cut inside a word that would fit whole; a word wider than its card goes on over the next line with a hyphen ("Infrastruc-", "ture") and is cut only on the last. Two cards side by side that would read the same though their titles differ end on the word that tells them apart ("…finance", "…legal"). An event is never set in a column that a later event is still laid over, where only a sliver of it would show; and one
 widens into the columns to its right that are free while it lasts. An event that starts half an
 hour or more after everything still going is laid over them, set in by one step and outlined in
 the surface colour; when a group has no room for one more column, the event is laid over a single
 column whose event began half an hour before it, one laid over a column widens into the columns to its right that hold nothing
 while it lasts. Only what still has no room is behind a "+N" that
-opens the list for that time. The line marking the time now is drawn beneath the events, so it never runs through a title. The open event is drawn over the later ones, out to the day's
+opens the list for that time. An event, a busy block and the line for the time now are set by the wall clock of the zone shown, so on a day the clocks change an event labelled 15:15 is at the 15:15 line. A drag moves an event by the same clock: an hour down the grid is an hour later on its label. The line marking the time now is drawn beneath the events, so it never runs through a title. The open event is drawn over the later ones, out to the day's
 edge or to an event beside it that began with it, which stays in reach (one of three hours or
 more stays where it is). The event panel
 comes and goes over 140 milliseconds and a change in how many days are shown fades in over the
 same; neither moves when the system asks for reduced motion. An all-day event is one bar across the days it covers; a click in
-the all-day row, or a drag across days, starts one, and the panel has an "All day" switch: switched off again, the event has the hours it had before it was switched on (half an hour at nine if it never had any). The
+the all-day row, or a drag across days, starts one, and the panel has an "All day" switch: switched off again, the event has the hours it had before it was switched on (half an hour at nine if it never had any); they are kept with the window's own choices (the days shown, the zone), the last fifty events, so they are there after a restart on this computer. The
 time zone is picked from a list to type in, with the chosen zone, this computer's and the last
 four used on top. A colleague's or teammate's busy time is a hatched block across the day behind
 the events, with their initials while the pointer is on that day. The grid opens on the 08:00
@@ -545,17 +545,24 @@ waiting when any of them changes the calendar. An event is a button: Tab and the
 between events, Enter opens one. One invitation that reaches two connected accounts is shown once
 (by its iCalUID; the organiser's copy). Deleting an event with guests asks once: "Delete and tell
 N guests?", with "Delete without email" (not offered on Microsoft 365, which always emails a
-cancellation). The question opens above the Delete button, which stays where it was, switched
+cancellation). "All events" of a series is judged by the guests of the series, not of the date it
+is done from: a delete asks, a change waits for "Send update". The question opens above the Delete button, which stays where it was, switched
 off. Every group of choices that sends or deletes (this question, the send block, the meeting
 note question, the assistant's approval card) ignores a click for the first half second after it
 appears, and no longer however often it is clicked, so a double or triple click aimed at
-what stood there before does nothing (`ui/src/shell/Settle.tsx`). Deleting an event without
+what stood there before does nothing (`ui/src/shell/Settle.tsx`). A second click on Delete or on an answer while the first is at work is the same delete: one request, one email. Deleting an event without
 guests hides it at once and shows "Deleted “title” · Undo" for five seconds (also Cmd+Z); only then is
 the delete queued. One delete can be undone at a time: a second delete sends the first at once
 and the line then names the second. Leaving the calendar sends it at once too. Closing the app within those five seconds keeps the event. Drag on the grid to make an event, drag an event to move it,
 its lower edge to change its length. Replies are Yes, No, Maybe. "Add Google Meet" or "Add Teams
 meeting" asks the provider for a link. Each event keeps its own time zone and the grid is shown in
 any zone. A repeating event is changed, answered or deleted as "This event" or "All events".
+Changes waiting for "Send update" have one scope: while a date has unsent changes for this event
+only, a change to all events is refused ("This event has unsent changes for this event only. Send
+or discard them before changing all events."), and the other way round, so a change to one date
+never reaches the series. An event opened with changes waiting for all events opens on "All
+events", so the panel names what "Send update" sends. Cmd+Enter sends the draft or the waiting change only when pressed in the
+calendar, or with nothing focused when the last click or focus was in the calendar: after anything outside it (the assistant's box, one of its buttons, a tab, the sidebar) it is not the calendar's key.
 "All events" answers the series: a date answered on its own keeps its own answer, every other
 date takes the series' answer, and the panel shows the series' answer while "All events" is
 chosen. An answer the series already has is not sent again. After "Send update" the block that

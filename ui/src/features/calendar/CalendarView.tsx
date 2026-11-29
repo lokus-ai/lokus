@@ -227,11 +227,16 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   const [seriesReply, setSeriesReply] = useState<string | null>(null);
   useEffect(() => {
     setSeriesReply(null);
-    if (!current?.series || current.mine || selected === DRAFT) return;
+    if (!current?.series || selected === DRAFT) return;
     let stale = false;
-    void runCalendar<{ series_reply: string | null }>("calendar.event.get", { key: current.key }).then((r) => !stale && setSeriesReply(r.series_reply), () => undefined);
+    void runCalendar<{ series_reply: string | null; held_scope: Scope | null }>("calendar.event.get", { key: current.key }).then((r) => {
+      if (stale) return;
+      setSeriesReply(r.series_reply);
+      // Unsent changes made for all events: the panel opens on "All events", which is what "Send update" sends.
+      if (r.held_scope === "all") setScope("all");
+    }, () => undefined);
     return () => void (stale = true);
-  }, [current?.key, current?.reply, current?.queued]);
+  }, [current?.key, current?.reply, current?.queued, current?.pending]);
 
   const select = (key: string | null) => {
     // Where the day of the event being opened stands now: if the panel leaves room for fewer days, the week eases from there.
@@ -322,9 +327,23 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   const settleRef = useRef(settle);
   settleRef.current = settle;
   useEffect(() => () => settleRef.current(), []);
+  const removing = useRef(false);
+  const picked = useRef(selected);
+  picked.current = selected;
   const remove = async (notify?: boolean) => {
     if (!current || selected === DRAFT) return select(null);
-    if (notify === undefined && !current.unsent && (current.guests.length > 0 || current.changes.includes("guests"))) return setDeleting(true);
+    // A second click on Delete or on its answer, while the first is at work or waiting for Undo, is the same delete.
+    if (removing.current || gone.current?.args.key === current.key) return;
+    // "All events" reaches the guests of the series, whatever this date's own guest list.
+    let told = false;
+    if (notify === undefined && scope === "all" && current.series) {
+      removing.current = true;
+      told = (await runCalendar<{ series_guests: boolean }>("calendar.event.get", { key: current.key }).catch(() => null))?.series_guests ?? false;
+      removing.current = false;
+      // Another event was opened meanwhile: the question would be about that one.
+      if (picked.current !== selected) return;
+    }
+    if (notify === undefined && !current.unsent && (told || current.guests.length > 0 || current.changes.includes("guests"))) return setDeleting(true);
     if (notify === undefined) {
       // No guest to tell: it goes from the screen now and to the provider a few seconds later, unless undone.
       // One Undo, for the latest delete: the one before it is sent now, and the line names the one it brings back.
@@ -335,7 +354,9 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
       setHidden(hide);
       return select(null);
     }
+    removing.current = true;
     await act("calendar.event.delete", { key: current.key, scope, notify });
+    removing.current = false;
     select(null);
   };
   const note = async (shared = false) => {
@@ -397,11 +418,17 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
     if (event?.pending || event?.unsent) void act("calendar.event.send", { key: event.key, notify: true });
   };
 
+  /** The last press or focus was outside the calendar (the assistant, a tab, the sidebar). */
+  const away = useRef(false);
   // Keys act on the calendar only while nothing is being typed.
   const keys = useRef<(e: KeyboardEvent) => void>(() => undefined);
   keys.current = (e) => {
     const typing = e.target instanceof HTMLElement && (e.target.closest("input, textarea, select, [contenteditable]") || !e.target.closest(".calendar, body"));
     if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+      // The calendar's only from inside it or with nothing focused: on a field, a button or a tab outside (the assistant), it is theirs.
+      // A button pressed out there keeps no focus on macOS, so the last press or focus says where the person is.
+      const bare = e.target === document.body || e.target === document.documentElement;
+      if (bare ? away.current : !(e.target instanceof Element && e.target.closest(".calendar"))) return;
       (document.activeElement as HTMLElement | null)?.blur();
       setTimeout(() => submit.current(), 0);
       return e.preventDefault();
@@ -435,8 +462,12 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   };
   useEffect(() => {
     const on = (e: KeyboardEvent) => keys.current(e);
+    // The app's menu hangs off the page, not the calendar: a press in it belongs to whoever opened it.
+    const where = (e: Event) => e.target instanceof Element && e.target.closest(".context-menu") ? undefined : (away.current = !(e.target instanceof Element && e.target.closest(".calendar")));
     window.addEventListener("keydown", on);
-    return () => window.removeEventListener("keydown", on);
+    window.addEventListener("pointerdown", where, true);
+    window.addEventListener("focusin", where, true);
+    return () => (window.removeEventListener("keydown", on), window.removeEventListener("pointerdown", where, true), window.removeEventListener("focusin", where, true));
   }, []);
 
   if (!status) return <div className="calendar" />;

@@ -571,6 +571,15 @@ impl Store {
         Ok(())
     }
 
+    /// Whether any date of the series has guests: a change to "all events" reaches them, whatever
+    /// the guest list of the date it is made from.
+    pub fn series_guests(&self, like: &Event) -> Result<bool> {
+        Ok(self
+            .series_dates(like)?
+            .iter()
+            .any(|e| !e.guests.is_empty()))
+    }
+
     fn series_dates(&self, like: &Event) -> Result<Vec<Event>> {
         let mut q = self
             .db

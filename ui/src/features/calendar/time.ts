@@ -54,6 +54,11 @@ export function dateOf(at: number, zone: string): string {
 }
 
 /** Minutes since midnight in `zone`. */
+/** Minutes from a day's midnight to an instant by the wall clock in `zone`: 15:15 is 915 on a day the clocks change too. */
+export function minutesInto(at: number, day: number, zone: string): number {
+  return (wall(at, zone) - wall(day, zone)) / MINUTE;
+}
+
 export function minuteOfDay(at: number, zone: string): number {
   return Math.round((wall(at, zone) % DAY) / MINUTE);
 }
@@ -159,13 +164,13 @@ interface Cluster {
  * the day's right edge: those beneath keep their title line. Columns narrower than a word
  * (`width` is the day's width in pixels) are gathered into a "+N more".
  */
-export function place(events: CalEvent[], day: number, next: number, width = 160, word: (e: CalEvent) => number = () => 0, first: (e: CalEvent) => number = () => 0): { placed: Placed[]; more: More[] } {
-  const minutes = (next - day) / MINUTE;
+export function place(events: CalEvent[], day: number, next: number, width = 160, word: (e: CalEvent) => number = () => 0, first: (e: CalEvent) => number = () => 0, into: (at: number) => number = (at) => (at - day) / MINUTE): { placed: Placed[]; more: More[] } {
+  const minutes = into(next);
   const items: Placed[] = events
     .filter((e) => !e.all_day && Date.parse(e.start) < next && Date.parse(e.end) > day)
     .map((event) => {
-      const top = Math.max(0, (Date.parse(event.start) - day) / MINUTE);
-      const bottom = Math.min(minutes, (Date.parse(event.end) - day) / MINUTE);
+      const top = Math.max(0, into(Date.parse(event.start)));
+      const bottom = Math.min(minutes, into(Date.parse(event.end)));
       return { event, top, height: Math.max(MIN_HEIGHT, bottom - top), left: 0, right: 1, depth: 0, clear: 0 };
     })
     // Of events with the same start and length, the one with the shorter first word goes first: it is the one a narrow column can show whole.

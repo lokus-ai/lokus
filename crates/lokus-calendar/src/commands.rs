@@ -359,7 +359,23 @@ fn update(dir: &Path, args: &Value) -> Result<Value> {
     let notify = args["notify"].as_bool().unwrap_or(true);
     let new = held.as_ref().is_some_and(|h| h.event.unsent);
     let had_guests = base.as_ref().is_some_and(|b| !b.guests.is_empty());
-    let holds = (new || had_guests || !event.guests.is_empty()) && args["send"] != true;
+    let series_guests = scope == "all" && shown.series.is_some() && store.series_guests(&shown)?;
+    let holds =
+        (new || had_guests || series_guests || !event.guests.is_empty()) && args["send"] != true;
+    // One held change has one scope: a change to this date never rides along to the whole series.
+    if let Some(h) = held.as_ref().filter(|h| {
+        shown.series.is_some() && !h.event.unsent && !h.changed.is_empty() && h.scope != scope
+    }) {
+        let (has, wants) = if h.scope == "all" {
+            ("all events", "this event only")
+        } else {
+            ("this event only", "all events")
+        };
+        return Err(CalError::new(
+            "mixed_scope",
+            format!("This event has unsent changes for {has}. Send or discard them before changing {wants}."),
+        ));
+    }
     // Compared with what the provider has, so changing something back is no change at all.
     let against = base.clone().unwrap_or_default();
     let changed = differ(&against, &event);
@@ -791,7 +807,22 @@ async fn run_one(
                 Some(e) if e.series.is_some() && !e.mine => Some(store.series_reply(e)?),
                 _ => None,
             };
-            Ok(json!({ "event": event, "series_reply": series_reply }))
+            // Whether a change to all events of its series reaches guests.
+            let series_guests = match &event {
+                Some(e) if e.series.is_some() => store.series_guests(e)?,
+                _ => false,
+            };
+            // The scope of its changes waiting to be sent, if any: the panel opens on it.
+            let held_scope = match &event {
+                Some(e) if e.series.is_some() && e.pending => store.held(&e.key)?.map(|h| h.scope),
+                _ => None,
+            };
+            Ok(json!({
+                "event": event,
+                "series_reply": series_reply,
+                "series_guests": series_guests,
+                "held_scope": held_scope
+            }))
         }
         "calendar.event.create" => create(dir, args),
         "calendar.event.update" => update(dir, args),
