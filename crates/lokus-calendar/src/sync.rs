@@ -8,7 +8,7 @@ use std::path::Path;
 use chrono::{Duration, TimeZone, Utc};
 use serde_json::{json, Value};
 
-use crate::model::{differ, key, now, split, stamp, time, Event, Provider, Result};
+use crate::model::{change_guests, differ, key, now, split, stamp, time, Event, Provider, Result};
 use crate::provider::{self, Change};
 use crate::store::{Queued, Store};
 
@@ -180,47 +180,47 @@ async fn send(dir: &Path, q: &Queued) -> Result<()> {
                 // answer the provider holds this moment (for "all events", the series' own).
                 let now = provider::get(&account, calendar, &target).await?;
                 if series.is_some() {
-                    // "All events": the change goes to the series' own list. Who was added here
-                    // joins it, who was taken off here leaves it; a guest of this date alone is
-                    // not invited to the rest, and the series' other guests stay.
+                    // "All events": the change goes to the series' own list. Who was added
+                    // joins it, who was taken off leaves it; a guest of this date alone is not
+                    // invited to the rest, and the series' other guests stay. What the change
+                    // does is kept with it; one queued before that was is read from how this
+                    // date's list changed.
                     let was: Vec<(String, bool)> =
                         serde_json::from_value(q.body["was"]["guests"].clone()).unwrap_or_default();
                     let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
                     let here = std::mem::take(&mut event.guests);
-                    // Who this change added and took off, and the series' list before it: the
-                    // dates that keep a list of their own get the same change.
+                    let change = if q.body["series"].is_object() {
+                        q.body["series"].clone()
+                    } else {
+                        let before =
+                            |g: &crate::model::Guest| was.iter().find(|w| same(&w.0, &g.email));
+                        json!({
+                            "added": here.iter().filter(|g| before(g).is_none()).collect::<Vec<_>>(),
+                            "removed": was.iter()
+                                .filter(|w| !here.iter().any(|g| same(&g.email, &w.0)))
+                                .map(|w| w.0.as_str())
+                                .collect::<Vec<_>>(),
+                            "roles": here.iter()
+                                .filter(|g| before(g).is_some_and(|w| w.1 != g.optional))
+                                .map(|g| (g.email.as_str(), g.optional))
+                                .collect::<Vec<_>>(),
+                        })
+                    };
+                    event.guests.clone_from(&now.guests);
+                    change_guests(&mut event.guests, &change);
+                    // The dates that keep a list of their own get the same change.
                     apart = Some((
-                        here.iter()
-                            .filter(|g| !was.iter().any(|w| same(&w.0, &g.email)))
-                            .cloned()
-                            .collect::<Vec<_>>(),
-                        was.iter()
-                            .filter(|w| !here.iter().any(|g| same(&g.email, &w.0)))
-                            .map(|w| w.0.clone())
-                            .collect::<Vec<_>>(),
+                        change,
                         now.guests
                             .iter()
                             .map(|n| n.email.clone())
                             .collect::<Vec<_>>(),
                     ));
-                    event.guests = now
-                        .guests
-                        .iter()
-                        .filter(|n| {
-                            here.iter().any(|g| same(&g.email, &n.email))
-                                || !was.iter().any(|w| same(&w.0, &n.email))
-                        })
-                        .cloned()
-                        .collect();
-                    for g in here {
-                        match event.guests.iter_mut().find(|n| same(&n.email, &g.email)) {
-                            Some(n) => n.optional = g.optional,
-                            None if !was.iter().any(|w| same(&w.0, &g.email)) => {
-                                event.guests.push(g)
-                            }
-                            None => {}
-                        }
-                    }
+                } else if q.body["delta"].is_object() {
+                    // A date's own list after a change to its series: the change is made to
+                    // the list the provider holds now, so two of them in a row both stay.
+                    event.guests.clone_from(&now.guests);
+                    change_guests(&mut event.guests, &q.body["delta"]);
                 }
                 for g in &mut event.guests {
                     if let Some(n) = now.guests.iter().find(|n| n.email == g.email) {
@@ -229,7 +229,7 @@ async fn send(dir: &Path, q: &Queued) -> Result<()> {
                 }
             }
             if account.provider == Provider::Google && q.body["apart"] != true {
-                if let Some((added, removed, whole)) = apart {
+                if let Some((change, whole)) = apart {
                     // A date with guests of its own does not follow the series' list: the
                     // change is made there too, as a change of its own waiting behind this one,
                     // without a second email (the series' send tells who it has to). Queued
@@ -244,6 +244,12 @@ async fn send(dir: &Path, q: &Queued) -> Result<()> {
                             .map(|g| (g.email.clone(), g.optional))
                             .collect()
                     };
+                    // Each date is compared with the series as it is kept here (what most of
+                    // its dates carry), not with the provider's list of this moment: the dates
+                    // kept here have not been read again since an earlier change.
+                    let whole: Vec<String> = store
+                        .series_whole(&event)?
+                        .map_or(whole, |w| w.0.iter().map(|g| g.email.clone()).collect());
                     let own = |e: &Event| {
                         e.guests.len() != whole.len()
                             || e.guests
@@ -251,14 +257,19 @@ async fn send(dir: &Path, q: &Queued) -> Result<()> {
                                 .any(|g| !whole.iter().any(|w| same(w, &g.email)))
                     };
                     let mut dates = Vec::new();
-                    if q.body["was"]["guests"].as_array().is_some_and(|was| {
-                        was.len() != whole.len()
-                            || was.iter().any(|w| {
-                                !whole
-                                    .iter()
-                                    .any(|n| same(n, w[0].as_str().unwrap_or_default()))
-                            })
-                    }) {
+                    // The opened date: whether it keeps a list of its own was seen when the
+                    // change was made; for one queued before that was kept, from its list then.
+                    let apart = change["own"].as_bool().unwrap_or_else(|| {
+                        q.body["was"]["guests"].as_array().is_some_and(|was| {
+                            was.len() != whole.len()
+                                || was.iter().any(|w| {
+                                    !whole
+                                        .iter()
+                                        .any(|n| same(n, w[0].as_str().unwrap_or_default()))
+                                })
+                        })
+                    });
+                    if apart {
                         dates.push((
                             q.key.clone(),
                             q.body["event"].clone(),
@@ -270,13 +281,7 @@ async fn send(dir: &Path, q: &Queued) -> Result<()> {
                             continue;
                         }
                         let was = json!(listed(&date));
-                        date.guests
-                            .retain(|g| !removed.iter().any(|r| same(r, &g.email)));
-                        for g in &added {
-                            if !date.guests.iter().any(|d| same(&d.email, &g.email)) {
-                                date.guests.push(g.clone());
-                            }
-                        }
+                        change_guests(&mut date.guests, &change);
                         if json!(listed(&date)) != was {
                             dates.push((date.key.clone(), json!(date), was));
                         }
@@ -287,7 +292,7 @@ async fn send(dir: &Path, q: &Queued) -> Result<()> {
                             &key,
                             "update",
                             &json!({ "event": date, "scope": "this", "changed": ["guests"],
-                                "was": { "guests": was }, "after": q.n }),
+                                "was": { "guests": was }, "after": q.n, "delta": change }),
                             false,
                         )?;
                     }
