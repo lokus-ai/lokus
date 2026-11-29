@@ -229,12 +229,20 @@ async fn send(dir: &Path, q: &Queued) -> Result<()> {
                 // A date with guests of its own does not follow the series' list: the change is
                 // made there too, without a second email (the series' send told who it had to).
                 // Not sent again if it fails: that would send the series' email twice.
-                event.guests = guests;
-                let only = ["guests".to_string()];
-                if let Ok(made) =
-                    provider::update(&account, calendar, id, &event, &only, false).await
-                {
-                    store.put(&made)?;
+                // Each guest goes with the answer this date holds at the provider this moment.
+                if let Ok(there) = provider::get(&account, calendar, id).await {
+                    event.guests = guests;
+                    for g in &mut event.guests {
+                        if let Some(n) = there.guests.iter().find(|n| n.email == g.email) {
+                            g.reply.clone_from(&n.reply);
+                        }
+                    }
+                    let only = ["guests".to_string()];
+                    if let Ok(made) =
+                        provider::update(&account, calendar, id, &event, &only, false).await
+                    {
+                        store.put(&made)?;
+                    }
                 }
             }
             Ok(())
