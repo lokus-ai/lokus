@@ -1,7 +1,7 @@
 /** @part-of ui.settings */
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { type AiConfig, type AiSettings, aiSettings, chatgptLogin, chatgptLogout, saveAiConfig, setAiSecret } from "../../bridge/ai";
+import { type AiConfig, type AiSettings, aiSettings, chatgptLogin, chatgptLogout, onAiSettings, saveAiConfig, setAiSecret } from "../../bridge/ai";
 import { analyticsEnabled, chatSharingEnabled, setAnalyticsEnabled, setChatSharing, track } from "../../bridge/analytics";
 import { type InstalledPlugin, pickFolder, type PluginManifest, runCore } from "../../bridge/core";
 import { Icon, type IconName } from "../../shell/Icon";
@@ -27,7 +27,13 @@ function Assistant() {
   const [signingIn, setSigningIn] = useState(false);
 
   const reload = useCallback(() => aiSettings().then(setSettings, (e) => setNote(message(e))), []);
-  useEffect(() => void reload(), [reload]);
+  // The form shows what is saved, also after another window or the assistant panel changed it.
+  // Its own saves are already on screen, so they do not read it back over what is being typed.
+  const saving = useRef(0);
+  useEffect(() => {
+    void reload();
+    return onAiSettings(() => saving.current === 0 && void reload());
+  }, [reload]);
   if (!settings) return <p className="settings-hint">{note ?? "Loading…"}</p>;
 
   const { config } = settings;
@@ -36,11 +42,14 @@ function Assistant() {
     setNote(null);
     const next = { ...config, ...patch };
     setSettings({ ...settings, config: next });
-    await saveAiConfig(next).catch((e) => setNote(message(e)));
+    saving.current += 1;
+    await saveAiConfig(next)
+      .catch((e) => setNote(message(e)))
+      .finally(() => (saving.current -= 1));
   };
   const saveKey = async (value: string) => {
     setNote(null);
-    await setAiSecret("provider", config.provider, value, "", true).then(
+    await setAiSecret("provider", config.provider, value, "", { address: config.base_url }).then(
       () => setKey(""),
       (e) => setNote(message(e)),
     );

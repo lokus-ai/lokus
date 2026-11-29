@@ -153,6 +153,15 @@ pub struct OwnApi {
     pub keys: String,
 }
 
+/// What a provider key being kept is for, as the caller says it: never guessed.
+#[derive(Debug, Clone, PartialEq)]
+pub enum KeyFor {
+    /// The provider itself, as connected from the assistant panel or the setup screens.
+    Provider,
+    /// The address shown beside the key field in Settings (empty: the provider's own).
+    Address(String),
+}
+
 impl Config {
     pub fn load(dir: &Path) -> Self {
         fs::read_to_string(dir.join(FILE))
@@ -398,18 +407,51 @@ impl Config {
         }
     }
 
-    /// A key connected for `provider` itself, not for an address typed in Settings: the app
-    /// stops using that address before the key is kept, so the key is never sent there. The
-    /// model named for that address goes with it.
-    pub fn leave_address(dir: &Path, provider: Provider) -> Result<()> {
-        let mut now = Self::load(dir);
-        if now.base_url.trim().is_empty() {
-            return Ok(());
+    /// The settings a new key of `provider` is tried with, from what the caller says it is
+    /// for. A key for the provider itself is tried at the provider's own address and nowhere
+    /// else. A key typed beside an address is tried there, and only while that provider and
+    /// address are still the saved ones: `None` when they are not (changed in another
+    /// window), so nothing is tried and nothing is kept.
+    pub fn to_try(dir: &Path, provider: Provider, key_for: &KeyFor) -> Option<Self> {
+        let base_url = match key_for {
+            KeyFor::Provider => String::new(),
+            KeyFor::Address(shown) => {
+                let saved = Self::load(dir);
+                if saved.provider != provider || saved.base_url.trim() != shown.trim() {
+                    return None;
+                }
+                saved.base_url
+            }
+        };
+        Some(Self {
+            base_url,
+            provider,
+            ..Self::default()
+        })
+    }
+
+    /// Keep a key that passed its check, with `keep`. A key for the provider itself ends the
+    /// use of an address typed earlier (and the model named for it): the address goes first,
+    /// so the kept key is never sent there, and when the key cannot be kept the settings are
+    /// put back exactly as they were. A key typed beside an address changes no setting.
+    pub fn keep_key(
+        dir: &Path,
+        provider: Provider,
+        key_for: &KeyFor,
+        keep: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
+        let before = Self::load(dir);
+        if matches!(key_for, KeyFor::Address(_)) || before.base_url.trim().is_empty() {
+            return keep();
         }
+        let mut now = before.clone();
         now.base_url.clear();
         now.model.clear();
         now.provider = provider;
-        now.save(dir)
+        now.save(dir)?;
+        keep().inspect_err(|_| {
+            let _ = before.save(dir);
+        })
     }
 
     pub fn url(&self) -> &str {
@@ -645,6 +687,54 @@ pub fn forget_checked(account: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn custom(dir: &Path) -> Vec<u8> {
+        Config {
+            provider: Provider::OpenAi,
+            base_url: "http://127.0.0.1:9911".into(),
+            model: "their-model".into(),
+            ..Config::default()
+        }
+        .save(dir)
+        .unwrap();
+        std::fs::read(dir.join("ai.json")).unwrap()
+    }
+
+    #[test]
+    fn a_key_that_cannot_be_kept_leaves_the_saved_address_and_model() {
+        let dir = tempfile::tempdir().unwrap();
+        let before = custom(dir.path());
+        let failed = Config::keep_key(dir.path(), Provider::Anthropic, &KeyFor::Provider, || {
+            // The address is gone before the key is kept, so the key cannot be sent there.
+            assert!(Config::load(dir.path()).base_url.is_empty());
+            Err(AiError::Keychain("locked".into()))
+        });
+        assert!(failed.is_err());
+        assert_eq!(std::fs::read(dir.path().join("ai.json")).unwrap(), before);
+    }
+
+    #[test]
+    fn a_key_typed_beside_an_address_never_changes_the_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let before = custom(dir.path());
+        let same = || std::fs::read(dir.path().join("ai.json")).unwrap() == before;
+        // A form left open on another provider, or on an address since changed: not tried.
+        let shown = KeyFor::Address("http://127.0.0.1:9911".into());
+        assert!(Config::to_try(dir.path(), Provider::Anthropic, &shown).is_none());
+        let old = KeyFor::Address("http://old.example".into());
+        assert!(Config::to_try(dir.path(), Provider::OpenAi, &old).is_none());
+        // The saved one: tried there, kept, and no setting touched.
+        let there = Config::to_try(dir.path(), Provider::OpenAi, &shown).unwrap();
+        assert_eq!(there.base_url, "http://127.0.0.1:9911");
+        Config::keep_key(dir.path(), Provider::OpenAi, &shown, || Ok(())).unwrap();
+        assert!(same());
+        // The provider's own key is tried at its own address, and then the address goes.
+        let own = Config::to_try(dir.path(), Provider::OpenAi, &KeyFor::Provider).unwrap();
+        assert!(own.base_url.is_empty());
+        Config::keep_key(dir.path(), Provider::OpenAi, &KeyFor::Provider, || Ok(())).unwrap();
+        let now = Config::load(dir.path());
+        assert!(now.base_url.is_empty() && now.model.is_empty());
+    }
 
     fn server(name: &str, url: &str) -> McpServer {
         McpServer {

@@ -6,7 +6,9 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use lokus_ai::config::{api_account, has_key, key_account, mcp_account, secret, set_secret};
+use lokus_ai::config::{
+    api_account, has_key, key_account, mcp_account, secret, set_secret, KeyFor,
+};
 use lokus_ai::{AiError, AppRunner, Approver, Config, McpServer, Provider, Request};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
@@ -194,7 +196,8 @@ pub async fn ai_secret_set(
     name: String,
     value: String,
     root: String,
-    saved_address: Option<bool>,
+    quick: bool,
+    address: String,
 ) -> Result<(), Value> {
     let (provider, called) = match (kind.as_str(), name.as_str()) {
         ("provider", "anthropic") => (Provider::Anthropic, "Claude"),
@@ -212,15 +215,21 @@ pub async fn ai_secret_set(
         _ => return Err(fail("bad_args", "unknown secret")),
     };
     let key = value.trim();
+    // The caller says what the key is for: the provider itself (`quick`), or the address
+    // shown beside the key field in Settings.
+    let key_for = if quick {
+        KeyFor::Provider
+    } else {
+        KeyFor::Address(address)
+    };
+    let dir = config_dir(&app)?;
     if !key.is_empty() {
-        // A key pasted in Settings beside an address typed for this provider is used there, so
-        // it is tried there. Any other key is the provider's own and goes nowhere else.
-        let saved = load(&app)?;
-        let there = saved_address == Some(true) && saved.provider == provider;
-        let config = Config {
-            base_url: if there { saved.base_url } else { String::new() },
-            provider,
-            ..Config::default()
+        let Some(config) = Config::to_try(&dir, provider, &key_for) else {
+            let _ = app.emit("ai:settings", json!({}));
+            return Err(fail(
+                "stale",
+                "The assistant's settings were changed in another window, so the key was not saved. Check them here and save it again.",
+            ));
         };
         match lokus_ai::provider::models(&reqwest_client(), &config, key).await {
             Err(AiError::BadKey) => {
@@ -238,10 +247,17 @@ pub async fn ai_secret_set(
             // Any other answer came from a service that does not list its models: the key stands.
             Ok(_) | Err(_) => {}
         }
-        if !there {
-            Config::leave_address(&config_dir(&app)?, provider).map_err(|e| e.body())?;
-            let _ = app.emit("ai:settings", json!({}));
-        }
+        let kept = Config::keep_key(&dir, provider, &key_for, || {
+            set_secret(&key_account(provider), key)
+        });
+        let _ = app.emit("ai:settings", json!({}));
+        return kept.map_err(|e| match e {
+            AiError::Keychain(_) => fail(
+                "keychain",
+                "This computer's keychain would not keep the key, so nothing was changed. Unlock the keychain and save it again.",
+            ),
+            e => e.body(),
+        });
     }
     set_secret(&key_account(provider), key).map_err(|e| e.body())
 }

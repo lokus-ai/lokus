@@ -75,7 +75,7 @@ export function ConnectModel({ onDone, from }: { onDone(): void; from: "panel" |
           onKeyDown={(e) => e.key === "Enter" && e.stopPropagation()}
           onSubmit={(e) => {
             e.preventDefault();
-            if (key.trim()) void connect(keyFor, () => setAiSecret("provider", keyFor, key.trim()));
+            if (key.trim()) void connect(keyFor, () => setAiSecret("provider", keyFor, key.trim(), "", { quick: true }));
           }}
         >
           <div className="segmented">

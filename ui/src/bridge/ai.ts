@@ -105,9 +105,19 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
 export const aiSettings = () => call<AiSettings>("ai_settings");
 export const saveAiConfig = (config: AiConfig) => call<void>("ai_settings_save", { config });
 /** Store a provider key, or a key of one of the workspace `root`'s connections, in the keychain; an empty value removes it. */
-/** `savedAddress`: the key is for the address typed in Settings; otherwise it is only ever sent to the provider itself. */
-export const setAiSecret = (kind: "provider" | "mcp" | "api", name: string, value: string, root = "", savedAddress = false) =>
-  call<void>("ai_secret_set", { kind, name, value, root, savedAddress });
+/**
+ * Keep a key. A provider key says what it is for: `quick` is the provider itself (the address
+ * typed in Settings, if any, stops being used); otherwise `address` is the one shown beside the
+ * key field, and the key is kept only while that is still what is saved.
+ */
+export const setAiSecret = (
+  kind: "provider" | "mcp" | "api",
+  name: string,
+  value: string,
+  root = "",
+  key: { quick: true } | { address: string } = { address: "" },
+) =>
+  call<void>("ai_secret_set", { kind, name, value, root, quick: "quick" in key, address: "address" in key ? key.address : "" });
 export const aiModels = () => call<string[]>("ai_models");
 // A connection belongs to one workspace: `root` is the folder of the one it is made, checked or removed in.
 export const checkMcp = (root: string, server: McpServer, token?: string) => call<{ name: string; description: string; asks: boolean }[]>("ai_mcp_check", { server, token, root });
