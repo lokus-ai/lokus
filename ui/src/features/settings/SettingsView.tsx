@@ -40,7 +40,7 @@ function Assistant() {
   };
   const saveKey = async (value: string) => {
     setNote(null);
-    await setAiSecret("provider", config.provider, value).then(
+    await setAiSecret("provider", config.provider, value, "", true).then(
       () => setKey(""),
       (e) => setNote(message(e)),
     );

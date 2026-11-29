@@ -398,6 +398,20 @@ impl Config {
         }
     }
 
+    /// A key connected for `provider` itself, not for an address typed in Settings: the app
+    /// stops using that address before the key is kept, so the key is never sent there. The
+    /// model named for that address goes with it.
+    pub fn leave_address(dir: &Path, provider: Provider) -> Result<()> {
+        let mut now = Self::load(dir);
+        if now.base_url.trim().is_empty() {
+            return Ok(());
+        }
+        now.base_url.clear();
+        now.model.clear();
+        now.provider = provider;
+        now.save(dir)
+    }
+
     pub fn url(&self) -> &str {
         let trimmed = self.base_url.trim().trim_end_matches('/');
         if trimmed.is_empty() {

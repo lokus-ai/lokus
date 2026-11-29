@@ -194,6 +194,7 @@ pub async fn ai_secret_set(
     name: String,
     value: String,
     root: String,
+    saved_address: Option<bool>,
 ) -> Result<(), Value> {
     let (provider, called) = match (kind.as_str(), name.as_str()) {
         ("provider", "anthropic") => (Provider::Anthropic, "Claude"),
@@ -212,14 +213,12 @@ pub async fn ai_secret_set(
     };
     let key = value.trim();
     if !key.is_empty() {
-        // An address typed for this provider is where the key will be used, so it is tried there.
+        // A key pasted in Settings beside an address typed for this provider is used there, so
+        // it is tried there. Any other key is the provider's own and goes nowhere else.
         let saved = load(&app)?;
+        let there = saved_address == Some(true) && saved.provider == provider;
         let config = Config {
-            base_url: if saved.provider == provider {
-                saved.base_url
-            } else {
-                String::new()
-            },
+            base_url: if there { saved.base_url } else { String::new() },
             provider,
             ..Config::default()
         };
@@ -238,6 +237,10 @@ pub async fn ai_secret_set(
             }
             // Any other answer came from a service that does not list its models: the key stands.
             Ok(_) | Err(_) => {}
+        }
+        if !there {
+            Config::leave_address(&config_dir(&app)?, provider).map_err(|e| e.body())?;
+            let _ = app.emit("ai:settings", json!({}));
         }
     }
     set_secret(&key_account(provider), key).map_err(|e| e.body())
