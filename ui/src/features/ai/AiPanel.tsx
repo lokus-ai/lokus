@@ -311,10 +311,9 @@ function Earlier() {
  * Allow and Decline; "Auto" lets it carry on by itself. The choice is this person's, on this
  * computer, for every chat and workspace; it is not shared with a team.
  */
-function Mode() {
+/** The saved mode, wherever it was changed: Settings, another window, a command. Null until read. */
+function useAuto(): [boolean | null, (auto: boolean) => void] {
   const [auto, setAuto] = useState<boolean | null>(null);
-  const [open, setOpen] = useState(false);
-  // The pill shows the saved mode, wherever it was changed: Settings, another window, a command.
   useEffect(() => {
     const read = () =>
       void aiSettings().then(
@@ -324,6 +323,12 @@ function Mode() {
     read();
     return onAiSettings(read);
   }, []);
+  return [auto, setAuto];
+}
+
+function Mode() {
+  const [auto, setAuto] = useAuto();
+  const [open, setOpen] = useState(false);
   useEffect(() => {
     if (!open) return;
     const close = () => setOpen(false);
@@ -612,6 +617,7 @@ export function AiPanel() {
   /** Things worth doing right now, read from the customers; offered before the first question. */
   const [nudges, setNudges] = useState<string[]>([]);
   const model = useModel();
+  const [auto] = useAuto();
   const version = useStore(app, (s) => s.version);
   useEffect(() => {
     void loadCustomers("customers").then(
@@ -948,13 +954,15 @@ export function AiPanel() {
     );
   }
   if (items.length === 0) {
+    // Never promise it asks while it is set not to.
+    const asks = auto ? "changes notes without asking" : "asks before it changes anything";
     return (
       <div className="ai ai-start">
         <h2>What do you want to know?</h2>
         <p>
           {services.length
-            ? `It can search your notes and ${services.map(titled).join(", ")}, and asks before it changes anything.`
-            : "It can search and read this vault, and asks before it changes anything."}
+            ? `It can search your notes and ${services.map(titled).join(", ")}, and ${asks}.`
+            : `It can search and read this vault, and ${asks}.`}
         </p>
         {compose}
         <div className="ai-starters">
