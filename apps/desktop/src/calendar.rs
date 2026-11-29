@@ -93,7 +93,7 @@ pub async fn calendar_run(
 
 /// One round: send what waits, read what changed, and write this person's busy times into the
 /// open folder when it is a team's. Tells the window only when something moved.
-/// One round. True when something is still waiting because the network was not there.
+/// One round. True when something is still waiting because the network was not there, or gave no answer.
 async fn round(app: &AppHandle, dir: &std::path::Path) -> bool {
     let Ok(done) = lokus_calendar::sync::run(dir).await else {
         return false;
@@ -107,7 +107,8 @@ async fn round(app: &AppHandle, dir: &std::path::Path) -> bool {
             .iter()
             .any(|k| done[k].as_u64().unwrap_or(0) > 0);
     let _ = app.emit("calendar:synced", json!({ "changed": moved, "sync": done }));
-    let held = done["offline"] == true && done["waiting"].as_u64().unwrap_or(0) > 0;
+    let held = (done["offline"] == true || done["unanswered"] == true)
+        && done["waiting"].as_u64().unwrap_or(0) > 0;
     HELD.store(held, Ordering::Relaxed);
     held
 }

@@ -8,7 +8,7 @@ use std::path::Path;
 use chrono::{Duration, TimeZone, Utc};
 use serde_json::{json, Value};
 
-use crate::model::{differ, key, now, split, stamp, time, Event, Result};
+use crate::model::{differ, key, now, split, stamp, time, Event, Provider, Result};
 use crate::provider::{self, Change};
 use crate::store::{Queued, Store};
 
@@ -173,26 +173,49 @@ async fn send(dir: &Path, q: &Queued) -> Result<()> {
                     .repeat
                     .or(q.body["was"]["repeat"].as_str().map(str::to_string));
             }
+            // The opened date's own guests, when it keeps a list apart from the series'.
+            let mut apart = None;
             if changed.iter().any(|c| c == "guests") {
                 // The provider replaces the whole guest list, so each guest goes back with the
                 // answer the provider holds this moment (for "all events", the series' own).
                 let now = provider::get(&account, calendar, &target).await?;
+                if series.is_some() {
+                    // "All events": the change goes to the series' own list. Who was added here
+                    // joins it, who was taken off here leaves it; a guest of this date alone is
+                    // not invited to the rest, and the series' other guests stay.
+                    let was: Vec<(String, bool)> =
+                        serde_json::from_value(q.body["was"]["guests"].clone()).unwrap_or_default();
+                    let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
+                    let here = std::mem::take(&mut event.guests);
+                    if was.len() != now.guests.len()
+                        || was
+                            .iter()
+                            .any(|w| !now.guests.iter().any(|n| same(&w.0, &n.email)))
+                    {
+                        apart = Some(here.clone());
+                    }
+                    event.guests = now
+                        .guests
+                        .iter()
+                        .filter(|n| {
+                            here.iter().any(|g| same(&g.email, &n.email))
+                                || !was.iter().any(|w| same(&w.0, &n.email))
+                        })
+                        .cloned()
+                        .collect();
+                    for g in here {
+                        match event.guests.iter_mut().find(|n| same(&n.email, &g.email)) {
+                            Some(n) => n.optional = g.optional,
+                            None if !was.iter().any(|w| same(&w.0, &g.email)) => {
+                                event.guests.push(g)
+                            }
+                            None => {}
+                        }
+                    }
+                }
                 for g in &mut event.guests {
                     if let Some(n) = now.guests.iter().find(|n| n.email == g.email) {
                         g.reply.clone_from(&n.reply);
-                    }
-                }
-                if series.is_some() {
-                    // The series' guests this date never had were not taken off here: they stay.
-                    let was: Vec<(String, bool)> =
-                        serde_json::from_value(q.body["was"]["guests"].clone()).unwrap_or_default();
-                    let known = |e: &str, g: &crate::model::Guest| g.email.eq_ignore_ascii_case(e);
-                    for n in now.guests {
-                        if !was.iter().any(|w| known(&w.0, &n))
-                            && !event.guests.iter().any(|g| known(&g.email, &n))
-                        {
-                            event.guests.push(n);
-                        }
                     }
                 }
             }
@@ -201,6 +224,18 @@ async fn send(dir: &Path, q: &Queued) -> Result<()> {
             let store = Store::open(dir)?;
             if series.is_none() {
                 store.put(&made)?;
+            }
+            if let (Some(guests), Provider::Google) = (apart, account.provider) {
+                // A date with guests of its own does not follow the series' list: the change is
+                // made there too, without a second email (the series' send told who it had to).
+                // Not sent again if it fails: that would send the series' email twice.
+                event.guests = guests;
+                let only = ["guests".to_string()];
+                if let Ok(made) =
+                    provider::update(&account, calendar, id, &event, &only, false).await
+                {
+                    store.put(&made)?;
+                }
             }
             Ok(())
         }
@@ -301,6 +336,8 @@ pub async fn run(dir: &Path) -> Result<Value> {
     }
     let _one = RUNNING.lock().await;
     let (mut sent, mut refused, mut read, mut offline) = (0, 0, 0, false);
+    // A change got no answer in time (the network coming or going): tried again soon.
+    let mut unanswered = false;
     let mut problems: Vec<Value> = Vec::new();
     let mut stuck: Vec<String> = Vec::new();
     // One at a time, read afresh each time: sending a new event gives it the provider's id, and
@@ -371,6 +408,7 @@ pub async fn run(dir: &Path) -> Result<Value> {
                 // an id of ours, so the provider cannot make it twice.
                 Store::open(dir)?.untake(q.n)?;
                 stuck.push(q.key.clone());
+                unanswered = true;
             }
             Err(e) => {
                 refused += 1;
@@ -408,6 +446,6 @@ pub async fn run(dir: &Path) -> Result<Value> {
     }
     Ok(
         json!({ "sent": sent, "refused": refused, "waiting": store.waiting()?.len(), "read": read,
-        "offline": offline, "problems": problems }),
+        "offline": offline, "unanswered": unanswered, "problems": problems }),
     )
 }

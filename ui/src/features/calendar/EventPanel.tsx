@@ -45,6 +45,8 @@ interface Props {
   /** How many changes have been refused so far: the fields go back to the event's own values on each. */
   refused: number;
   rich: CalBlock[];
+  /** The notes as they are edited: Google's HTML as markdown. Absent until read, and for notes that are already plain. */
+  source?: string;
   /** People to offer while a guest is typed: those met in the events kept here, and the team. */
   people: { email: string; name: string }[];
   onNote: (shared?: boolean) => void;
@@ -77,14 +79,18 @@ export const hours = {
   delete: (key: string) => remembered().some((h) => h[0] === key) && localStorage.setItem(HOURS, JSON.stringify(remembered().filter((h) => h[0] !== key))),
 };
 
+/** For fields that hold an address or a time: no correction bubble over the suggestions, no capital put in. */
+const PLAIN = { autoCorrect: "off", autoCapitalize: "off", autoComplete: "off", spellCheck: false } as const;
+
 /** Counts the changes the provider or the rules refused. */
 const Refused = createContext(0);
 
-function Text({ value, placeholder, onCommit, onRest, className, focus, grow, label, tip }: { onRest?: () => void; value: string; placeholder: string; onCommit: (v: string) => void; className?: string; focus?: boolean; grow?: boolean; label?: string; tip?: string }) {
+function Text({ value, placeholder, onCommit, onRest, className, focus, grow, label, tip, exact }: { exact?: boolean; onRest?: () => void; value: string; placeholder: string; onCommit: (v: string) => void; className?: string; focus?: boolean; grow?: boolean; label?: string; tip?: string }) {
   const [text, setText] = useState(value);
   const field = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
   // A change that was refused leaves the event as it was: the field shows that again, not what was typed.
   const refused = useContext(Refused);
+  const dropped = useRef(false);
   useEffect(() => setText(value), [value, refused]);
   useEffect(() => {
     if (focus) field.current?.focus();
@@ -106,10 +112,14 @@ function Text({ value, placeholder, onCommit, onRest, className, focus, grow, la
     "data-cut": tip ? "" : undefined,
     onChange: (e: { target: { value: string } }) => setText(e.target.value),
     // Left as it was, nothing is handed on: an untouched field writes nothing.
-    onBlur: () => (text !== value ? onCommit(text) : onRest?.()),
+    onBlur: () => (text !== value && !dropped.current ? onCommit(text) : onRest?.(), (dropped.current = false)),
     onKeyDown: (e: React.KeyboardEvent) => {
       if (e.key === "Enter" && !e.shiftKey) (e.preventDefault(), (e.target as HTMLElement).blur());
+      // Escape gives up what was typed in this field and nothing more; pressed again, with no field open, it closes the event.
+      if (e.key === "Escape") (e.preventDefault(), (dropped.current = true), setText(value), (e.target as HTMLElement).blur());
     },
+    // A time or an address is not prose: the system does not correct or capitalise it.
+    ...(exact && PLAIN),
   };
   return grow ? <textarea rows={1} {...props} /> : <input {...props} />;
 }
@@ -360,9 +370,9 @@ function Fields(p: Props) {
               <span className="cal-value">{end - start > DAY ? `All day · ${span(e.start, e.end)}` : "All day"}</span>
             ) : can ? (
               <span className="cal-times">
-                <Text key={`s${e.start}${p.zone}`} className="cal-time" label="Starts" value={clock(e.start, p.zone)} placeholder="Start" onCommit={(v) => time("start", v)} />
+                <Text key={`s${e.start}${p.zone}`} exact className="cal-time" label="Starts" value={clock(e.start, p.zone)} placeholder="Start" onCommit={(v) => time("start", v)} />
                 <Icon name="right" size={14} />
-                <Text key={`e${e.end}${p.zone}`} className="cal-time" label="Ends" value={clock(e.end, p.zone)} placeholder="End" onCommit={(v) => time("end", v)} />
+                <Text key={`e${e.end}${p.zone}`} exact className="cal-time" label="Ends" value={clock(e.end, p.zone)} placeholder="End" onCommit={(v) => time("end", v)} />
                 <small>{span(e.start, e.end)}</small>
               </span>
             ) : (
@@ -466,13 +476,14 @@ function Fields(p: Props) {
                 placeholder={e.guests.length ? "Add guest" : "Guests"}
                 aria-label="Add guest by name or email"
                 role="combobox"
+                {...PLAIN}
                 aria-expanded={offers.length > 0}
                 aria-autocomplete="list"
                 onChange={(ev) => (setGuest(ev.target.value), setOffer(0), setPicked(false))}
                 onKeyDown={(ev) => {
                   if (ev.key === "Enter") addGuest(/^\S+@\S+\.\S+$/.test(guest.trim()) && !picked ? undefined : offers[offer]?.email);
                   else if (offers.length && (ev.key === "ArrowDown" || ev.key === "ArrowUp")) (ev.preventDefault(), setPicked(true), setOffer((offer + (ev.key === "ArrowDown" ? 1 : offers.length - 1)) % offers.length));
-                  else if (ev.key === "Escape" && guest) (ev.stopPropagation(), setGuest(""));
+                  else if (ev.key === "Escape") (ev.preventDefault(), setGuest(""), ev.currentTarget.blur());
                 }}
                 onBlur={() => addGuest()}
               />
@@ -499,28 +510,6 @@ function Fields(p: Props) {
                 Only the organiser can add guests
               </span>
             </Row>
-          )}
-          {(pend || justSent) && (
-            <div className="cal-pending" role="status" ref={(el) => void (el && pend && (before.current.height = el.offsetHeight))} style={justSent ? { minHeight: before.current.height } : undefined} onPointerEnter={() => setOver(true)} onPointerLeave={() => setOver(false)}>
-              <small>{justSent ? "Nothing left to send." : e.unsent ? "Invitation not sent. Guests have not been told." : `Pending changes: ${e.changes.map((c) => LABEL[c] ?? c).join(", ")}. Guests have not been told.`}</small>
-              <Settle className="cal-split">
-                <button className="primary" disabled={justSent} onClick={() => p.onSend(true)}>
-                  {e.unsent ? "Send invite" : "Send update"} <kbd>{formatKeys("Mod-Enter")}</kbd>
-                </button>
-                <button
-                  className="primary"
-                  title="Other ways to finish"
-                  aria-label="Other ways to finish"
-                  aria-haspopup="menu"
-                  disabled={justSent}
-                  onClick={(ev) =>
-                    pickMenu(ev.currentTarget, "Pending changes", [["quiet", e.unsent ? "Save without email" : "Update without email"], null, ["discard", e.unsent ? "Discard invitation" : "Discard changes"]], null, (id) => (id === "quiet" ? p.onSend(false) : p.onDiscard()))
-                  }
-                >
-                  <Icon name="down" size={14} />
-                </button>
-              </Settle>
-            </div>
           )}
         </section>
 
@@ -560,7 +549,7 @@ function Fields(p: Props) {
           {
             <Row icon="text" top>
               {can && (writing || !e.description) ? (
-                <Text key={writing ? "w" : "e"} grow focus={writing} onRest={() => setWriting(false)} value={e.description} placeholder="Description" onCommit={(description) => (setWriting(false), p.onChange({ description }))} />
+                <Text key={writing ? "w" : "e"} grow focus={writing} onRest={() => setWriting(false)} value={p.source ?? e.description} placeholder="Description" onCommit={(description) => (setWriting(false), p.onChange({ description }))} />
               ) : p.rich.length ? (
                 <Rich blocks={p.rich} onEdit={can ? () => setWriting(true) : undefined} />
               ) : (
@@ -646,6 +635,30 @@ function Fields(p: Props) {
           </div>
         )}
       </div>
+
+      {/* What waits to be sent sits under the rows, not among them: it comes and goes and no row moves. */}
+      {(pend || justSent) && (
+        <div className="cal-pending" role="status" ref={(el) => void (el && pend && (before.current.height = el.offsetHeight))} style={justSent ? { minHeight: before.current.height } : undefined} onPointerEnter={() => setOver(true)} onPointerLeave={() => setOver(false)}>
+          <small>{justSent ? (e.queued ? "Goes out when you are back online." : "Nothing left to send.") : e.unsent ? "Invitation not sent. Guests have not been told." : `Pending changes: ${e.changes.map((c) => LABEL[c] ?? c).join(", ")}. Guests have not been told.`}</small>
+          <Settle className="cal-split">
+            <button className="primary" disabled={justSent} onClick={() => p.onSend(true)}>
+              {e.unsent ? "Send invite" : "Send update"} <kbd>{formatKeys("Mod-Enter")}</kbd>
+            </button>
+            <button
+              className="primary"
+              title="Other ways to finish"
+              aria-label="Other ways to finish"
+              aria-haspopup="menu"
+              disabled={justSent}
+              onClick={(ev) =>
+                pickMenu(ev.currentTarget, "Pending changes", [["quiet", e.unsent ? "Save without email" : "Update without email"], null, ["discard", e.unsent ? "Discard invitation" : "Discard changes"]], null, (id) => (id === "quiet" ? p.onSend(false) : p.onDiscard()))
+              }
+            >
+              <Icon name="down" size={14} />
+            </button>
+          </Settle>
+        </div>
+      )}
 
       {p.draft ? (
         <footer>

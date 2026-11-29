@@ -297,7 +297,8 @@ div.cal-person { color: var(--fg); }
 .cal-guest .cal-icon { width: 24px; height: 24px; margin: 0 2px; }
 /* Out of sight but still reached by Tab, which then shows them. */
 .cal-guest:not(:hover):not(:focus-within) :is(.link, .cal-icon) { width: 0; margin: 0; padding: 0; opacity: 0; overflow: hidden; }
-.cal-pending { margin: 6px 0 0 32px; padding: 0 8px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.cal-pending { flex: none; padding: 10px 16px; border-top: 1px solid var(--border); display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.cal-pending + footer { border-top: 0; padding-top: 0; }
 .cal-pending small { color: var(--fg-2); font-size: var(--text-caption); line-height: 16px; overflow-wrap: anywhere; }
 .cal-ask { display: flex; flex-direction: column; gap: 4px; margin: 4px 0 4px 32px; padding: 0 8px; }
 .cal-ask b { font-weight: 600; overflow-wrap: anywhere; }

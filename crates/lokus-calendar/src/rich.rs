@@ -63,6 +63,132 @@ pub fn rich(description: &str) -> Vec<Block> {
     blocks
 }
 
+/// What the description field shows for editing: Google's HTML as the markdown that reads the
+/// same, so nobody edits tags; anything else as it is.
+pub fn source(description: &str) -> String {
+    if !looks_like_html(description) {
+        return description.to_string();
+    }
+    let mut out = String::new();
+    let mut last = "";
+    for b in rich(description) {
+        let list = |k: &str| k == "bullet" || k == "number";
+        if !out.is_empty() {
+            out.push_str(if list(b.kind) && list(last) {
+                "\n"
+            } else {
+                "\n\n"
+            });
+        }
+        last = b.kind;
+        let words: String = b.runs.iter().map(marked).collect();
+        let pad = "  ".repeat(usize::from(b.depth));
+        match b.kind {
+            "heading" => out.push_str(&format!("# {words}")),
+            "bullet" => out.push_str(&format!("{pad}- {words}")),
+            "number" => out.push_str(&format!("{pad}{}. {words}", b.number)),
+            "quote" => out.push_str(&format!("> {}", words.replace('\n', "\n> "))),
+            "pre" => out.push_str(&format!("```\n{}\n```", plain(&b.runs))),
+            _ => out.push_str(&words),
+        }
+    }
+    out
+}
+
+/// What is kept when the description field is left holding `typed`: the description as it was
+/// when nothing was changed; HTML again when it was HTML, so Google shows the edit formatted.
+pub fn kept(was: &str, typed: &str) -> String {
+    if !looks_like_html(was) {
+        return typed.to_string();
+    }
+    if typed == source(was) {
+        return was.to_string();
+    }
+    let mut out = String::new();
+    // Open lists, innermost last: true for a numbered one.
+    let mut lists: Vec<bool> = Vec::new();
+    for b in rich(typed) {
+        let want = match b.kind {
+            "bullet" | "number" => usize::from(b.depth) + 1,
+            _ => 0,
+        };
+        while lists.len() > want {
+            out.push_str(if lists.pop() == Some(true) {
+                "</ol>"
+            } else {
+                "</ul>"
+            });
+        }
+        while lists.len() < want {
+            lists.push(b.kind == "number");
+            out.push_str(if b.kind == "number" { "<ol>" } else { "<ul>" });
+        }
+        let words: String = b.runs.iter().map(tagged).collect();
+        let tag = match b.kind {
+            "heading" => "h3",
+            "bullet" | "number" => "li",
+            "quote" => "blockquote",
+            "pre" => "pre",
+            _ => "p",
+        };
+        out.push_str(&format!("<{tag}>{words}</{tag}>"));
+    }
+    while let Some(numbered) = lists.pop() {
+        out.push_str(if numbered { "</ol>" } else { "</ul>" });
+    }
+    out
+}
+
+fn plain(runs: &[Run]) -> String {
+    runs.iter().map(|r| r.text.as_str()).collect()
+}
+
+/// A run as markdown. Underline has no mark in markdown and is left out.
+fn marked(r: &Run) -> String {
+    let mut t = r.text.clone();
+    if r.code {
+        t = format!("`{t}`");
+    }
+    if r.strike {
+        t = format!("~~{t}~~");
+    }
+    if r.italic {
+        t = format!("_{t}_");
+    }
+    if r.bold {
+        t = format!("**{t}**");
+    }
+    match &r.href {
+        Some(h) if *h != r.text => format!("[{t}]({h})"),
+        _ => t,
+    }
+}
+
+fn tagged(r: &Run) -> String {
+    let safe = |t: &str| {
+        t.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('"', "&quot;")
+    };
+    let mut t = safe(&r.text).replace('\n', "<br>");
+    for (on, tag) in [
+        (r.code, "code"),
+        (r.strike, "s"),
+        (r.underline, "u"),
+        (r.italic, "i"),
+        (r.bold, "b"),
+    ] {
+        if on {
+            t = format!("<{tag}>{t}</{tag}>");
+        }
+    }
+    match &r.href {
+        Some(h) => format!("<a href=\"{}\">{t}</a>", safe(h)),
+        None => t,
+    }
+}
+
 const KNOWN: [&str; 30] = [
     "p",
     "br",
@@ -281,7 +407,7 @@ fn html(source: &str) -> Vec<Block> {
             rest = after.find("-->").map_or("", |n| &after[n + 3..]);
             continue;
         }
-        let Some(end) = rest.find('>') else {
+        let Some(end) = tag_end(rest) else {
             // A "<" that opens nothing is a word.
             flow(&mut w, rest, pre > 0);
             break;
@@ -370,6 +496,21 @@ fn html(source: &str) -> Vec<Block> {
         }
     }
     w.blocks
+}
+
+/// Where a tag closes: the first ">" that is not inside a quoted value (`href="a>b"`).
+fn tag_end(tag: &str) -> Option<usize> {
+    let mut quote = None;
+    for (at, c) in tag.char_indices() {
+        match (quote, c) {
+            (None, '>') => return Some(at),
+            (None, '"' | '\'') if tag[..at].ends_with('=') => quote = Some(c),
+            (Some(q), c) if q == c => quote = None,
+            _ => {}
+        }
+    }
+    // A quote left open: the tag ends where it would have without quotes.
+    tag.find('>')
 }
 
 /// The words between tags: runs of spaces and line ends are one space, as HTML reads them.
@@ -590,6 +731,31 @@ mod tests {
         ] {
             assert!(!json.to_lowercase().contains(bad), "{bad} in {json}");
         }
+    }
+
+    #[test]
+    fn html_is_edited_as_markdown_and_kept_as_html() {
+        let was = "<p>Hi <b>team</b>,</p><ul><li>Agenda &amp; goals</li><li><a href=\"https://example.com/doc\">Doc</a></li></ul>";
+        let shown = source(was);
+        assert_eq!(
+            shown,
+            "Hi **team**,\n\n- Agenda & goals\n- [Doc](https://example.com/doc)"
+        );
+        // Opened and left alone: not one byte differs, so nothing is sent.
+        assert_eq!(kept(was, &shown), was);
+        assert_eq!(
+            kept(was, &format!("{shown}\n- 1 < 2")),
+            "<p>Hi <b>team</b>,</p><ul><li>Agenda &amp; goals</li><li><a href=\"https://example.com/doc\">Doc</a></li><li>1 &lt; 2</li></ul>"
+        );
+        assert_eq!(kept("plain", "**typed**"), "**typed**");
+        assert_eq!(rich(&kept(was, &shown)), rich(&shown));
+    }
+
+    #[test]
+    fn a_quoted_bracket_does_not_end_a_tag() {
+        let b = rich("<p>a <a href=\"data:text/html,<b>1\">x</a> <a href='https://e.test/?a>b'>y</a> z</p><a href=\"oops>w</a>");
+        assert_eq!(said(&b), "paragraph:a x y z|paragraph:w");
+        assert_eq!(b[0].runs[1].href.as_deref(), Some("https://e.test/?a>b"));
     }
 
     #[test]

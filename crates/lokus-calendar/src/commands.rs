@@ -178,7 +178,8 @@ fn apply(event: &mut Event, args: &Value) -> Result<()> {
         event.location = v.to_string();
     }
     if let Some(v) = args["description"].as_str() {
-        event.description = v.to_string();
+        // The field shows Google's HTML as markdown; it goes back as HTML, or untouched.
+        event.description = rich::kept(&event.description, v);
     }
     if !args["guests"].is_null() {
         event.guests = guests(&args["guests"], &event.guests);
@@ -846,9 +847,11 @@ async fn run_one(
                 .as_ref()
                 .map(|e| rich::rich(&e.description))
                 .unwrap_or_default();
+            let source = event.as_ref().map(|e| rich::source(&e.description));
             Ok(json!({
                 "event": event,
                 "rich": rich,
+                "source": source,
                 "series_reply": series_reply,
                 "series_guests": series_guests,
                 "held_scope": held_scope
