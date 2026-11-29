@@ -583,6 +583,22 @@ date takes the series' answer, and the panel shows the series' answer while "All
 chosen. An answer the series already has is not sent again. After "Send update" the block that
 held it stays where it was, with nothing left to press, until the pointer leaves it.
 
+A guest change under "All events" is kept as what it does to the series (who is added, taken
+off, made optional or required), not as the opened date's list, and is made on the series' own
+guests as the provider holds them when it is sent: one request to the series, which sends the
+email. A date that keeps guests of its own (the opened one or any other kept on this device)
+does not follow the series' list at Google, so the same change is made there too: one request
+per such date, each a row of its own in the existing queue behind the series' change, sent
+without email, with every guest's answer as the provider holds it then, and retried like any
+other change after a failure, a restart or time offline; the series' request and its email are
+never sent again for it, and a date on which the change makes nothing sends nothing. A guest who
+is only on one date stays on that date only. A series change that still waits can be taken
+back: that is a second change, sent after the first. A change tried once with no answer is taken
+as made only when making it again on the provider's list would change nothing. One who is
+invited, where the organiser lets guests invite, may add a guest to the series under "All
+events", also one who is already on the opened date alone; taking a guest off, changing who is
+optional, or any other field stays the organiser's, refused with nothing sent.
+
 **Other people.** A colleague's busy times come from the provider (Google `freeBusy`, Graph
 `getSchedule`): times only, and only for people whose calendars the account may see. Across
 companies, where no provider can see everyone, each member's app writes their own busy times for

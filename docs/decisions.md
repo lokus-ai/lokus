@@ -588,3 +588,12 @@ the original decision dates, not the date of this backfill. The rows above remai
 - **Decided by:** Devin, on evidence: the parent session's review of 2026-11-29 listed these and asked for them in one push; the owner decided nothing here. Devin's own defaults, easy to overturn: keeping the HTML of untouched pieces rather than widening what the field can show; `++words++` for underline; a table as lines of text; the series' guests and description taken as those most of its dates carry; narrower days rather than fewer when an event is open beside the week; the unsaved new event kept in the window's memory only.
 - **PR:** #641, into `next`.
 - **Reversal:** Revert the commit. Nothing is stored that needs removing: the waiting per-date changes are rows of the existing queue and go out or are discarded like any other.
+
+### Calendar: series guest changes after the review of the second fresh review's push
+
+- **Date:** 2026-11-29
+- **Change:** Before: a series guest change tried once without an answer could be taken as made when the opened date did not show it; a waiting series change could not be taken back; a series change held by an earlier build was replaced when another guest was added, and one that changed only the description could take off guests invited since; one invited could not add to the series a guest who was already on the opened date alone. Now: the change is judged by what it does to the series' guests at the provider; taking back a waiting change is a second change sent after it; an earlier held change is read from how its date changed, its guests only when it changed them; one invited, where guests may invite, may add such a guest to the series (nothing else).
+- **Why:** Devin Review's findings on #641 at `ea34b00` and `024f7a4`, each run through the command line against the local Google stand-in; logs are in the PR. Not tried on the real Google.
+- **Decided by:** Devin, on evidence: the parent session's instruction of 2026-11-29 to settle Devin Review's findings on #641 and record the behaviour here; the owner decided nothing here.
+- **PR:** #641, into `next`.
+- **Reversal:** Revert the commits `3c6e645`, `024f7a4`, `cb1fba8`. Nothing is stored that needs removing.
