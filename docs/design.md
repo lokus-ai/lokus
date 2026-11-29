@@ -324,8 +324,10 @@ The team's work, kept the way customers are: one note each.
   tasks grouped the same way, one line a task in columns. A card shows the number, priority,
   customer, labels, due date and whose it is, and nothing to fill in: it is dragged from anywhere
   on it, and its menu moves or trashes it. A card stays where it was dropped: the task's note
-  keeps a `position` number, written by `tasks.record`; cards nobody has placed come first, the
-  most pressing on top. A task's own page shows those as properties, changed in place, above its
+  keeps a `position` number, written by `tasks.record`. A card nobody has placed stands where its
+  priority and number put it, so one drop writes one note; only when the cards around the gap
+  share a number (a note edited by hand, two devices placing at once) do the fewer of them on
+  one side move a hair too. Drops are written one after another, in the order they were made. A task's own page shows those as properties, changed in place, above its
   text, with a way back to the board.
 - **Edit without leaving the board or list.** Status, priority, assignee and due date have inline
   controls. They confirm only after the existing task writer succeeds; a failed change keeps

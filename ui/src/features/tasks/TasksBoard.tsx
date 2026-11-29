@@ -8,7 +8,7 @@ import { registerCommands, runCommand, unregisterCommands } from "../../shell/co
 import { showContextMenu, type ContextMenuItem } from "../../shell/contextMenu";
 import { app, deleteEntry, getEditor, notify, retainTaskChanges } from "../../shell/workspace";
 import { Face } from "../profile/Profile";
-import { columnOrder, columnsOf, dueText, editTask, isDone, loadTasks, placeTask, PRIORITIES, recordTask, STATUSES, statusName, type Task, type TaskField } from "./data";
+import { columnOrder, columnsOf, dueText, editTask, inOrder, isDone, loadTasks, placesFor, placeTask, PRIORITIES, recordTask, STATUSES, statusName, type Task, type TaskField } from "./data";
 import { SaveFeedback } from "./TaskProfile";
 
 interface Props {
@@ -82,6 +82,10 @@ export default function TasksBoard({ version, onOpen }: Props) {
   const readOnly = useStore(app, (s) => s.sync.role === "viewer");
   const saved = useStore(app, (s) => (board ? s.saves[board] ?? "saved" : "saved"));
   const busy = useRef(new Set<string>());
+  /** Dropped cards are written one drop after another; `waiting` counts the drops not yet written. */
+  const writing = useRef<Promise<void>>(Promise.resolve());
+  const waiting = useRef(0);
+  const latest = useRef<Task[]>([]);
   const [writes, renderWrites] = useState<Record<string, TaskWrite>>({});
   const writesRef = useRef(writes);
   const setWrites = (update: (now: Record<string, TaskWrite>) => Record<string, TaskWrite>) => {
@@ -102,13 +106,14 @@ export default function TasksBoard({ version, onOpen }: Props) {
   const [tick, setTick] = useState(0);
 
   useLayoutEffect(() => {
-    if (board && root) return retainTaskChanges(board, root, () => busy.current.size > 0 || Object.values(writesRef.current).some((write) => Boolean(write.intent)));
+    if (board && root) return retainTaskChanges(board, root, () => busy.current.size > 0 || waiting.current > 0 || Object.values(writesRef.current).some((write) => Boolean(write.intent)));
   }, [board, root]);
 
   useEffect(() => {
     let current = true;
     void loadTasks()
-      .then((found) => { if (current) { setTasks(found); setLoadError(""); } })
+      // While dropped cards are still being written the files are behind the board: read after.
+      .then((found) => { if (current && waiting.current === 0) { setTasks(found); setLoadError(""); } })
       .catch(() => { if (current) setLoadError("Tasks could not be loaded. Try again."); });
     return () => {
       current = false;
@@ -120,6 +125,7 @@ export default function TasksBoard({ version, onOpen }: Props) {
     const held = write.intent?.task;
     if (held && !all.some((task) => task.path === held.path)) all.push(held);
   }
+  latest.current = all;
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
     return all.filter((t) => writes[t.path]?.intent || !q || [t.key, t.title, t.customer, t.assignee, ...t.labels].some((v) => v.toLowerCase().includes(q)));
@@ -146,32 +152,42 @@ export default function TasksBoard({ version, onOpen }: Props) {
     }
   };
   /** Drop a card in `status`, above the `at`-th of the cards shown there (or after the last). */
-  const place = async (task: Task, status: string, at: number) => {
-    if (readOnly || busy.current.has(task.path) || writesRef.current[task.path]?.intent) return;
-    const column = all.filter((t) => (t.status || "todo") === status);
+  const place = async (dropped: Task, status: string, at: number) => {
+    if (readOnly || writesRef.current[dropped.path]?.intent) return;
+    // The cards as they now stand, drops still being written included.
+    const now = latest.current;
+    const task = now.find((t) => t.path === dropped.path) ?? dropped;
+    const column = now.filter((t) => (t.status || "todo") === status);
     const seen = shown.filter((t) => (t.status || "todo") === status && t.path !== task.path);
-    const before = seen[at] ?? null;
     const rest = column.filter((t) => t.path !== task.path);
+    const before = (seen[at] && rest.find((t) => t.path === seen[at].path)) ?? null;
     const to = before ? rest.indexOf(before) : rest.length;
     if ((task.status || "todo") === status && column.indexOf(task) === to) return;
     track("action", { feature: "tasks", action: "placed", in: status });
-    busy.current.add(task.path);
-    // Show it where it was dropped at once; the files follow.
-    setTasks((now) => {
-      const others = (now ?? []).filter((t) => t.path !== task.path);
-      const i = before ? others.findIndex((t) => t.path === before.path) : -1;
-      const moved = { ...task, status };
-      if (i >= 0) return [...others.slice(0, i), moved, ...others.slice(i)];
-      const last = others.findLastIndex((t) => (t.status || "todo") === status);
-      return [...others.slice(0, last + 1), moved, ...others.slice(last + 1)];
-    });
+    // Show it where it was dropped at once, with the places the files are about to get, so a
+    // drop made before they are written is worked out from where the cards now are.
+    const places = placesFor(task, column, before);
+    const next = now
+        .map((t) => {
+          const placed = places.find((p) => p.task.path === t.path);
+          if (!placed) return t;
+          // The next drop of this card expects the column this one is about to write.
+          return t.path === task.path ? { ...t, position: placed.position, status, expected: { ...t.expected, status } } : { ...t, position: placed.position };
+        })
+        .sort(inOrder);
+    latest.current = next;
+    setTasks(next);
+    // One drop's files are written after the last drop's, and the board is read again once all are.
+    const turn = writing.current.then(() => placeTask(task, status, places));
+    writing.current = turn.catch(() => {});
+    waiting.current += 1;
     try {
-      await placeTask(task, status, column, before);
+      await turn;
     } catch (error) {
       notify(error instanceof Error ? error.message : "The task could not be moved.");
     } finally {
-      busy.current.delete(task.path);
-      setTick((t) => t + 1);
+      waiting.current -= 1;
+      if (waiting.current === 0) setTick((t) => t + 1);
     }
   };
   const cancel = (path: string) => {

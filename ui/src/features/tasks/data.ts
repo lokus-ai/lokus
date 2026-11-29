@@ -65,12 +65,14 @@ export async function loadTasks(): Promise<Task[]> {
     .sort(inOrder);
 }
 
-/** Cards nobody has placed come first, the most pressing on top; placed ones keep where they were put. */
-const inOrder = (a: Task, b: Task) => {
-  if (a.position !== null && b.position !== null) return a.position - b.position || a.number - b.number;
-  if (a.position !== null || b.position !== null) return a.position === null ? -1 : 1;
-  return weight(a.priority) - weight(b.priority) || a.number - b.number;
-};
+/**
+ * Where a card sits in its column. One nobody has placed sits by how pressing it is, then by its
+ * number; a placed one keeps the number it was given, which is chosen among those. So placing
+ * one card never needs the others to be written.
+ */
+export const placeOf = (task: Task) => task.position ?? weight(task.priority) * 1_000_000 + task.number;
+
+export const inOrder = (a: Task, b: Task) => placeOf(a) - placeOf(b) || a.number - b.number;
 
 const weight = (priority: string) => {
   const at = PRIORITIES.indexOf(priority);
@@ -85,31 +87,51 @@ export async function recordTask(task: Partial<Omit<Task, "path" | "root" | "exp
 
 export type TaskField = "status" | "priority" | "assignee" | "due";
 
+/** The smallest step between two cards made to differ. */
+const HAIR = 1 / 1024;
+
 /**
- * Put a card where it was dropped: in `status`, before the card `before` (or last). Writes the
- * one card when its neighbours already have places, and the whole column the first time.
+ * The places to write so `task` sits in `column` before the card `before` (or last): its own,
+ * and nothing else unless the cards around the gap share one place (a file edited by hand, or two
+ * devices placing at once).
  */
-export async function placeTask(task: Task, status: string, column: Task[], before: Task | null): Promise<void> {
+export function placesFor(task: Task, column: Task[], before: Task | null): { task: Task; position: number }[] {
+  const rest = column.filter((t) => t.path !== task.path).sort(inOrder);
+  const at = before ? rest.findIndex((t) => t.path === before.path) : rest.length;
+  const above = at > 0 ? placeOf(rest[at - 1]) : null;
+  const below = at >= 0 && at < rest.length ? placeOf(rest[at]) : null;
+  if (above === null) return [{ task, position: below === null ? placeOf({ ...task, position: null }) : below - 1 }];
+  if (below === null) return [{ task, position: above + 1 }];
+  const middle = (above + below) / 2;
+  if (above < middle && middle < below) return [{ task, position: middle }];
+  // No room between the two: the cards on one side of the gap that are in the way move a
+  // hair, whichever side has fewer of them.
+  const push = (side: Task[], step: number, from: number) => {
+    const places = [{ task, position: from + step }];
+    let edge = from + step;
+    for (const t of side) {
+      if ((placeOf(t) - edge) * step > 0) break;
+      edge += step;
+      places.push({ task: t, position: edge });
+    }
+    return places;
+  };
+  const down = push(rest.slice(at), HAIR, above);
+  const up = push(rest.slice(0, at).reverse(), -HAIR, below);
+  return up.length < down.length ? up : down;
+}
+
+/** Write the places from `placesFor`; the dropped card first, with its new column. */
+export async function placeTask(task: Task, status: string, places: { task: Task; position: number }[]): Promise<void> {
   const root = task.root;
   if (app.get().vault?.root !== root) throw new Error("Open the task's workspace before moving it.");
   if (app.get().sync.role === "viewer") throw new Error("Only editors can change shared tasks.");
-  const rest = column.filter((t) => t.path !== task.path);
-  const at = before ? rest.indexOf(before) : rest.length;
-  const next = [...rest.slice(0, at), task, ...rest.slice(at)];
-  const write = async (t: Task, position: number) => {
+  for (const { task: t, position } of places) {
     await save(t.path);
     if (hasUnsaved(t.path)) throw new Error("Save the task's open tab before moving it.");
     const moved = t.path === task.path && t.status !== status;
     await runCore("tasks.record", { task: { path: t.path, position, ...(moved ? { status, expected: { status: t.expected.status } } : {}) } }, root);
-  };
-  if (rest.every((t) => t.position !== null)) {
-    const above = next[at - 1]?.position ?? null;
-    const below = next[at + 1]?.position ?? null;
-    return write(task, above === null ? (below === null ? 1000 : below - 1000) : below === null ? above + 1000 : (above + below) / 2);
   }
-  // The dragged card first, so a failure part-way never leaves it in the wrong column.
-  await write(task, (at + 1) * 1000);
-  for (const [i, t] of next.entries()) if (t.path !== task.path && t.position !== (i + 1) * 1000) await write(t, (i + 1) * 1000);
 }
 
 export async function editTask(task: Task, field: TaskField, value: string | null): Promise<void> {
