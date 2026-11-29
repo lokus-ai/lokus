@@ -322,9 +322,19 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   const settleRef = useRef(settle);
   settleRef.current = settle;
   useEffect(() => () => settleRef.current(), []);
+  const removing = useRef(false);
   const remove = async (notify?: boolean) => {
     if (!current || selected === DRAFT) return select(null);
-    if (notify === undefined && !current.unsent && (current.guests.length > 0 || current.changes.includes("guests"))) return setDeleting(true);
+    // A second click on Delete or on its answer, while the first is at work or waiting for Undo, is the same delete.
+    if (removing.current || gone.current?.args.key === current.key) return;
+    // "All events" reaches the guests of the series, whatever this date's own guest list.
+    let told = false;
+    if (notify === undefined && scope === "all" && current.series) {
+      removing.current = true;
+      told = (await runCalendar<{ series_guests: boolean }>("calendar.event.get", { key: current.key }).catch(() => null))?.series_guests ?? false;
+      removing.current = false;
+    }
+    if (notify === undefined && !current.unsent && (told || current.guests.length > 0 || current.changes.includes("guests"))) return setDeleting(true);
     if (notify === undefined) {
       // No guest to tell: it goes from the screen now and to the provider a few seconds later, unless undone.
       // One Undo, for the latest delete: the one before it is sent now, and the line names the one it brings back.
@@ -335,7 +345,9 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
       setHidden(hide);
       return select(null);
     }
+    removing.current = true;
     await act("calendar.event.delete", { key: current.key, scope, notify });
+    removing.current = false;
     select(null);
   };
   const note = async (shared = false) => {
@@ -402,6 +414,8 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   keys.current = (e) => {
     const typing = e.target instanceof HTMLElement && (e.target.closest("input, textarea, select, [contenteditable]") || !e.target.closest(".calendar, body"));
     if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+      // Typed in a field outside the calendar (the assistant's box), it is that field's key.
+      if (e.target instanceof HTMLElement && !e.target.closest(".calendar") && e.target.closest("input, textarea, select, [contenteditable]")) return;
       (document.activeElement as HTMLElement | null)?.blur();
       setTimeout(() => submit.current(), 0);
       return e.preventDefault();

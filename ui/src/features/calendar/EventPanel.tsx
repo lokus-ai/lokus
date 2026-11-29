@@ -51,8 +51,24 @@ interface Props {
 }
 
 /** A text field that keeps what is typed until it is left, then hands it on once. `grow` wraps and is as tall as its text. */
-/** The hours an event had before it was made all-day here (minutes into its day, minutes long): switching back returns them. */
-export const hours = new Map<string, [number, number]>();
+/** The hours an event had before it was made all-day here (minutes into its day, minutes long): switching back returns them.
+ * Kept in this window's own storage like the days shown and the zone, the last fifty, so they are still there after a restart. */
+const HOURS = "lokus.calendar.hours";
+const remembered = (): [string, number, number][] => {
+  try {
+    return JSON.parse(localStorage.getItem(HOURS) ?? "[]") as [string, number, number][];
+  } catch {
+    return [];
+  }
+};
+export const hours = {
+  get: (key: string): [number, number] | undefined => {
+    const found = remembered().find((h) => h[0] === key);
+    return found && [found[1], found[2]];
+  },
+  set: (key: string, [from, length]: [number, number]) => localStorage.setItem(HOURS, JSON.stringify([[key, from, length], ...remembered().filter((h) => h[0] !== key)].slice(0, 50))),
+  delete: (key: string) => localStorage.setItem(HOURS, JSON.stringify(remembered().filter((h) => h[0] !== key))),
+};
 
 function Text({ value, placeholder, onCommit, className, focus, grow, label, tip }: { value: string; placeholder: string; onCommit: (v: string) => void; className?: string; focus?: boolean; grow?: boolean; label?: string; tip?: string }) {
   const [text, setText] = useState(value);
