@@ -227,11 +227,16 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   const [seriesReply, setSeriesReply] = useState<string | null>(null);
   useEffect(() => {
     setSeriesReply(null);
-    if (!current?.series || current.mine || selected === DRAFT) return;
+    if (!current?.series || selected === DRAFT) return;
     let stale = false;
-    void runCalendar<{ series_reply: string | null }>("calendar.event.get", { key: current.key }).then((r) => !stale && setSeriesReply(r.series_reply), () => undefined);
+    void runCalendar<{ series_reply: string | null; held_scope: Scope | null }>("calendar.event.get", { key: current.key }).then((r) => {
+      if (stale) return;
+      setSeriesReply(r.series_reply);
+      // Unsent changes made for all events: the panel opens on "All events", which is what "Send update" sends.
+      if (r.held_scope === "all") setScope("all");
+    }, () => undefined);
     return () => void (stale = true);
-  }, [current?.key, current?.reply, current?.queued]);
+  }, [current?.key, current?.reply, current?.queued, current?.pending]);
 
   const select = (key: string | null) => {
     // Where the day of the event being opened stands now: if the panel leaves room for fewer days, the week eases from there.

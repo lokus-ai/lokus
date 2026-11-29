@@ -520,7 +520,7 @@ hour or more after everything still going is laid over them, set in by one step 
 the surface colour; when a group has no room for one more column, the event is laid over a single
 column whose event began half an hour before it, one laid over a column widens into the columns to its right that hold nothing
 while it lasts. Only what still has no room is behind a "+N" that
-opens the list for that time. An event, a busy block and the line for the time now are set by the wall clock of the zone shown, so on a day the clocks change an event labelled 15:15 is at the 15:15 line. The line marking the time now is drawn beneath the events, so it never runs through a title. The open event is drawn over the later ones, out to the day's
+opens the list for that time. An event, a busy block and the line for the time now are set by the wall clock of the zone shown, so on a day the clocks change an event labelled 15:15 is at the 15:15 line. A drag moves an event by the same clock: an hour down the grid is an hour later on its label. The line marking the time now is drawn beneath the events, so it never runs through a title. The open event is drawn over the later ones, out to the day's
 edge or to an event beside it that began with it, which stays in reach (one of three hours or
 more stays where it is). The event panel
 comes and goes over 140 milliseconds and a change in how many days are shown fades in over the
@@ -560,7 +560,8 @@ any zone. A repeating event is changed, answered or deleted as "This event" or "
 Changes waiting for "Send update" have one scope: while a date has unsent changes for this event
 only, a change to all events is refused ("This event has unsent changes for this event only. Send
 or discard them before changing all events."), and the other way round, so a change to one date
-never reaches the series. Cmd+Enter sends the draft or the waiting change only when pressed in the
+never reaches the series. An event opened with changes waiting for all events opens on "All
+events", so the panel names what "Send update" sends. Cmd+Enter sends the draft or the waiting change only when pressed in the
 calendar: typed in a field outside it (the assistant's box) it is that field's key.
 "All events" answers the series: a date answered on its own keeps its own answer, every other
 date takes the series' answer, and the panel shows the series' answer while "All events" is

@@ -812,9 +812,17 @@ async fn run_one(
                 Some(e) if e.series.is_some() => store.series_guests(e)?,
                 _ => false,
             };
-            Ok(
-                json!({ "event": event, "series_reply": series_reply, "series_guests": series_guests }),
-            )
+            // The scope of its changes waiting to be sent, if any: the panel opens on it.
+            let held_scope = match &event {
+                Some(e) if e.series.is_some() && e.pending => store.held(&e.key)?.map(|h| h.scope),
+                _ => None,
+            };
+            Ok(json!({
+                "event": event,
+                "series_reply": series_reply,
+                "series_guests": series_guests,
+                "held_scope": held_scope
+            }))
         }
         "calendar.event.create" => create(dir, args),
         "calendar.event.update" => update(dir, args),
