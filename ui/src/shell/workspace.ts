@@ -183,9 +183,9 @@ export function resolveImage(src: string): string | null {
   const folder = active?.includes("/") ? active.slice(0, active.lastIndexOf("/") + 1) : "";
   // `../` steps are walked from the note's folder; a path that climbs out of the vault is no file here.
   const beside = within(folder + wanted);
-  const fromRoot = within(wanted);
-  if (beside === null && fromRoot === null) return null;
-  wanted = fromRoot ?? wanted;
+  // A note moved to another folder still says `../` as it did where it was; its picture is then the
+  // file of the vault that ends with the rest of the path. Nothing outside the vault is ever looked at.
+  wanted = within(wanted) ?? wanted.replace(/^(\.{1,2}\/)+/, "");
   const files = allFiles();
   const lower = wanted.toLowerCase();
   const found =

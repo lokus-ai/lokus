@@ -175,8 +175,12 @@ Small things that make it a daily driver, all plain commands over plain files:
   shows how many notes it found, scrolls, and names a note as the sidebar does. The command
   list has Theme: light, dark and match the system (the Appearance setting, no new one).
 - **Pictures in a note:** `![words](path)` is looked for beside the note, then from the top of
-  the workspace; `../` is followed, and a path that would leave the workspace is never loaded
-  and stays as text. A click on a picture leaves it drawn; a double click, or the arrow keys,
+  the workspace; `../` is followed, and a path that would leave the workspace is never loaded.
+  A note moved to another folder keeps its text, so its `../assets/x.png` may no longer lead
+  to the picture: when the path as written finds nothing, the picture is the file of the
+  workspace whose path ends with it less the leading `../` (the first such file, as for any
+  path not found beside the note). A picture found nowhere stays as text. The note's file
+  still says the old path, so another program reading the folder may not find the picture. A click on a picture leaves it drawn; a double click, or the arrow keys,
   put the caret in it and show its markdown. A first heading that only repeats the note's name
   is not drawn a second time under the title (it is still in the file, and shown when the
   caret is moved into it).
