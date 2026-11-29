@@ -171,13 +171,24 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   const to = addDays(days[days.length - 1], 1, zone);
 
   const fail = useCallback((e: unknown) => onNotice(e instanceof Error ? e.message : "The calendar could not do that."), [onNotice]);
-  const range = useRef({ from, to, zone });
-  range.current = { from, to, zone };
+  // The days asked for reach two turns either side of the ones shown, so the next days are drawn from what is already here the moment they are turned to.
+  const range = useRef({ from, to, zone, reach: 2 * turn });
+  range.current = { from, to, zone, reach: 2 * turn };
+  const asked = useRef(0);
+  const openKey = useRef(selected);
+  openKey.current = selected;
 
   const refresh = useCallback(async () => {
-    const { from, to, zone } = range.current;
+    const { from, to, zone, reach } = range.current;
+    const mine = ++asked.current;
     try {
-      const [s, e] = await Promise.all([runCalendar<CalStatus>("calendar.status"), runCalendar<{ events: CalEvent[] }>("calendar.events", { from: stamp(from), to: stamp(to) })]);
+      const [s, e] = await Promise.all([runCalendar<CalStatus>("calendar.status"), runCalendar<{ events: CalEvent[] }>("calendar.events", { from: stamp(addDays(from, -reach, zone)), to: stamp(addDays(to, reach, zone)) })]);
+      // The open event stays open however far the days are turned from it: it is read by itself once it is outside the stretch kept.
+      const key = openKey.current;
+      const far = key && key !== DRAFT && !e.events.some((x) => x.key === key) ? (await runCalendar<{ event: CalEvent | null }>("calendar.event.get", { key })).event : null;
+      if (far) e.events.push(far);
+      // An answer for days since turned away from is dropped: the newer one is on its way.
+      if (mine !== asked.current) return;
       setStatus(s);
       // Hours kept for a whole-day event are no use once it has hours again, wherever that was done.
       for (const event of e.events) if (!event.all_day) hours.delete(event.key);
@@ -220,7 +231,11 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   const gone = useRef<{ args: Record<string, unknown>; timer: number } | null>(null);
   const [hidden, setHidden] = useState<{ key?: string; series?: string; title: string } | null>(null);
   const kept_ = hidden ? events.filter((e) => (hidden.series ? e.series !== hidden.series : e.key !== hidden.key)) : events;
-  const shown = draft ? [...kept_, draft] : kept_;
+  /** The events of the days shown, out of the wider stretch kept. A whole-day event is held as dates, so a day either side is let through; the week places it. */
+  const shown = useMemo(() => {
+    const seen = kept_.filter((e) => Date.parse(e.end) > from - (e.all_day ? 86_400_000 : 0) && Date.parse(e.start) < to + (e.all_day ? 86_400_000 : 0));
+    return draft ? [...seen, draft] : seen;
+  }, [kept_, draft, from, to]);
   const current = selected === DRAFT ? draft : (events.find((e) => e.key === selected) ?? null);
 
   // When a panel takes room and fewer days fit, the open event's day stays among them.
@@ -245,7 +260,8 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   // The event panel leaves over a moment: the event it showed is kept that long.
   const [left, setLeft] = useState<CalEvent | null>(null);
   const before = useRef<CalEvent | null>(null);
-  useEffect(() => {
+  // Before the window is drawn again: the panel is never gone for one picture and back for its leaving.
+  useLayoutEffect(() => {
     const was = before.current;
     before.current = current;
     if (current || !was || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return setLeft(null);
@@ -265,15 +281,8 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
     const shift = column && from ? from.left - column.getBoundingClientRect().left : 0;
     mainEl.querySelector(".cal-grid")?.animate([{ opacity: 0.35, transform: `translateX(${shift}px)` }, { opacity: 1, transform: "none" }], { duration: 140, easing: "ease-out" });
   }, [fit]);
-  /** Turn the days shown: a week at a time for a week, otherwise as many days as are shown. The new days slide in from the side they came from. */
-  const slide = useRef(0);
-  const turnBy = (by: number) => ((slide.current = by), setAnchor(addDays(from, by * turn, zone)));
-  useLayoutEffect(() => {
-    const by = slide.current;
-    slide.current = 0;
-    if (!by || !mainEl || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    mainEl.querySelector(".cal-hours")?.animate([{ opacity: 0.4, transform: `translateX(${by * 28}px)` }, { opacity: 1, transform: "none" }], { duration: 160, easing: "cubic-bezier(0.2, 0, 0, 1)" });
-  }, [from]);
+  /** Turn the days shown: a week at a time for a week, otherwise as many days as are shown. They are drawn at once, with nothing moving. */
+  const turnBy = (by: number) => setAnchor(addDays(from, by * turn, zone));
   // A sideways swipe of two fingers, or the wheel with Shift held, turns the days: once per swipe, so its coasting does not run through the months.
   const turnRef = useRef(turnBy);
   turnRef.current = turnBy;
@@ -345,6 +354,8 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
 
   /** A draft's id is chosen when it is opened: however often it is sent, it is one event. */
   const draftId = useRef(unsavedId);
+  /** The draft, while something has been put in it. */
+  const typed = draft && (draft.title || draft.location || draft.description || draft.guests.length || draft.want_meeting || draft.repeat) ? draft : null;
   const madeAt = useRef(0);
   const [sending, setSending] = useState(false);
   const startDraft = (start: string, end: string, guest?: string, allDay = false) => {
@@ -352,6 +363,8 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
     if (Date.now() - madeAt.current < 600) return;
     const home = status?.calendars.find((c) => c.default) ?? status?.calendars[0];
     if (!home) return;
+    // A draft with something typed in it is not thrown away for another: it is given the new time.
+    if (typed && !guest) return setDraft({ ...typed, start, end, all_day: allDay }), setSelected(DRAFT);
     const member = members.find((m) => m.member === guest);
     // A new draft has no earlier hours: the ones remembered for the draft before it are not its own.
     hours.delete(DRAFT);
@@ -817,9 +830,6 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
 
       <section className="cal-main" ref={setMainEl}>
         <header className="cal-bar">
-          <button className="cal-icon" title={sideShown ? "Hide the calendar list" : "Show the calendar list"} aria-expanded={sideShown} onClick={toggleSide}>
-            <Icon name="sidebar" size={16} />
-          </button>
           <h2 title={`${month} ${year}`}>
             {month}
             {tight < 3 && <span> {year}</span>}
@@ -837,6 +847,9 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
               <Icon name="overview" size={16} />
             </button>
           )}
+          <button className="cal-icon" title={sideShown ? "Hide the month and the calendar list" : "Show the month and the calendar list"} aria-expanded={sideShown} onClick={toggleSide}>
+            <Icon name="calendar" size={16} />
+          </button>
           <Pick
             outlined
             value={String(count)}
@@ -872,7 +885,7 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
             </button>
           </div>
         )}
-        <Grid days={days} zone={zone} zoneLabel={offsetName(zone, days[0])} events={shown} selected={selected} fresh={fresh} overlays={overlays} colorOf={colorOf} onSelect={select} onNew={(...at) => Date.now() - goneAt.current > 500 && startDraft(...at)} onMove={(e, shift) => void act("calendar.event.update", { key: e.key, scope: "this", shift })} />
+        <Grid days={days} zone={zone} zoneLabel={offsetName(zone, days[0])} events={shown} selected={selected} fresh={fresh} overlays={overlays} colorOf={colorOf} onSelect={select} onNew={(...at) => Date.now() - goneAt.current > 500 && startDraft(...at)} onBlank={() => void (typed || select(null))} onMove={(e, shift) => void act("calendar.event.update", { key: e.key, scope: "this", shift })} />
       </section>
 
       {(panel ? beside : wide) && <div className="cal-edge panel" role="separator" aria-orientation="vertical" aria-label="Resize the event" title="Drag to resize. Double-click to put back." {...resize("panel")} />}

@@ -1,5 +1,5 @@
 /** @part-of ui.calendar */
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type PointerEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { runCalendar, type CalEvent } from "../../bridge/calendar";
 import { addDays, addMinutes, clock, DAY, dateOf, dayLabel, dayStart, MINUTE, minutesInto, place, stamp, wall, weekday } from "./time";
 
@@ -28,6 +28,8 @@ interface Props {
   onSelect: (key: string) => void;
   /** An empty stretch was dragged out, or something was dropped on it: start a new event there. */
   onNew: (start: string, end: string, guest?: string, allDay?: boolean) => void;
+  /** A click on an empty time: it makes nothing. */
+  onBlank: () => void;
   /** Moved or made longer by a drag: minutes along the wall clock of `zone`, for the start (the length stays) or for the end. */
   onMove: (event: CalEvent, shift: { zone: string; start?: number; end?: number }) => void;
 }
@@ -39,7 +41,13 @@ interface Drag {
   from: { day: number; minute: number };
   to: { day: number; minute: number };
   moved: boolean;
+  /** Where on the screen the pointer went down: a new event is drawn out only once it has left that spot. */
+  x: number;
+  y: number;
 }
+
+/** How far a pointer travels, in pixels, before a press on an empty time is a drag and not a click with a shaky hand. */
+const DRAGGED = 5;
 
 let pen: CanvasRenderingContext2D | null = null;
 /** How wide a word of an event's title is drawn, in pixels. */
@@ -61,7 +69,7 @@ const initials = (label: string) =>
     .map((w) => w[0].toUpperCase())
     .join("");
 
-export function Grid({ days, zone, events, selected, fresh, overlays, zoneLabel, colorOf, onSelect, onNew, onMove }: Props) {
+export function Grid({ days, zone, events, selected, fresh, overlays, zoneLabel, colorOf, onSelect, onNew, onBlank, onMove }: Props) {
   const scroll = useRef<HTMLDivElement>(null);
   const hours = useRef<HTMLDivElement>(null);
   /** A day's width in pixels: how many events fit side by side depends on it. */
@@ -92,8 +100,16 @@ export function Grid({ days, zone, events, selected, fresh, overlays, zoneLabel,
     if (scroll.current) scroll.current.scrollTop = 8 * HOUR - 10;
   }, []);
   useEffect(() => {
-    const tick = window.setInterval(() => setNow(Date.now()), MINUTE);
-    return () => window.clearInterval(tick);
+    // The time now is read again as each minute begins, and when the window is come back to.
+    let tick = 0;
+    const read = () => {
+      window.clearTimeout(tick);
+      setNow(Date.now());
+      tick = window.setTimeout(read, MINUTE - (Date.now() % MINUTE) + 20);
+    };
+    read();
+    window.addEventListener("focus", read);
+    return () => (window.clearTimeout(tick), window.removeEventListener("focus", read));
   }, []);
 
   const at = (e: { clientX: number; clientY: number }) => {
@@ -112,7 +128,7 @@ export function Grid({ days, zone, events, selected, fresh, overlays, zoneLabel,
     if (e.button !== 0) return;
     e.stopPropagation();
     const from = at(e);
-    held.current = { kind, event, from, to: from, moved: false };
+    held.current = { kind, event, from, to: from, moved: false, x: e.clientX, y: e.clientY };
     setDrag(held.current);
     // A pointer that is not really down (a scripted one) cannot be captured; the drag still works inside the column.
     try {
@@ -124,6 +140,8 @@ export function Grid({ days, zone, events, selected, fresh, overlays, zoneLabel,
   const move = (e: PointerEvent) => {
     const drag = held.current;
     if (!drag) return;
+    // An empty time is only dragged across once the pointer has left where it went down.
+    if (drag.kind === "new" && !drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < DRAGGED) return;
     const to = at(e);
     if (to.day !== drag.to.day || to.minute !== drag.to.minute) setDrag((held.current = { ...drag, to, moved: true }));
   };
@@ -165,6 +183,8 @@ export function Grid({ days, zone, events, selected, fresh, overlays, zoneLabel,
     setDrag(null);
     setPlaced(null);
     if (drag.kind === "new") {
+      // A click on an empty time makes nothing: only a drag across it, or a double click, is a new event.
+      if (!drag.moved) return onBlank();
       const [start, end] = outcome(drag)!;
       return onNew(stamp(start), stamp(end));
     }
@@ -221,7 +241,7 @@ export function Grid({ days, zone, events, selected, fresh, overlays, zoneLabel,
   };
 
   // While something is dragged it is drawn where it would land.
-  const ghost = drag && (drag.kind === "new" || drag.moved) ? outcome(drag) : null;
+  const ghost = drag?.moved ? outcome(drag) : null;
   const shown = ghost && drag?.event ? events.map((e) => (e.key === drag.event!.key ? { ...e, start: stamp(ghost[0]), end: stamp(ghost[1]) } : e)) : events;
   const today = dayStart(now, zone);
   /** Where the time now is drawn down the day, while today is among the days shown. */
@@ -241,14 +261,21 @@ export function Grid({ days, zone, events, selected, fresh, overlays, zoneLabel,
       return { event, from, to, row, before: event.start.slice(0, 10) < dates[0], after: event.end.slice(0, 10) > nextDate(dates[dates.length - 1]) };
     });
   /** A press in the all-day row: the days dragged across become a whole-day event. */
-  const spanned = useRef(0);
   const dayAt = (e: { clientX: number }) => at({ clientX: e.clientX, clientY: 0 }).day;
   const allDayDone = () => {
     if (!span) return;
-    spanned.current = Date.now();
-    const [a, b] = [Math.min(span.from, span.to), Math.max(span.from, span.to)];
     setSpan(null);
+    // A click on one day makes nothing: only a drag across days, or a double click, is a new event.
+    if (span.from === span.to) return onBlank();
+    const [a, b] = [Math.min(span.from, span.to), Math.max(span.from, span.to)];
     onNew(`${dates[a]}T00:00:00Z`, `${nextDate(dates[b])}T00:00:00Z`, undefined, true);
+  };
+  /** A double click on an empty time: a half-hour event there. */
+  const twice = (e: MouseEvent) => {
+    if (e.target !== e.currentTarget) return;
+    const { day, minute } = at(e);
+    const start = when(day, Math.min(minute, 24 * 60 - 30));
+    onNew(stamp(start), stamp(start + 30 * MINUTE));
   };
 
   // How wide a card must be for its first word to show whole at the small size: the word, the strip and the gap.
@@ -368,9 +395,9 @@ export function Grid({ days, zone, events, selected, fresh, overlays, zoneLabel,
                 key={day}
                 className={`cal-allday-cell${weekend(day) ? " weekend" : ""}${span && i >= Math.min(span.from, span.to) && i <= Math.max(span.from, span.to) ? " picked" : ""}`}
                 style={{ gridColumn: i + 2, gridRow: `1 / span ${Math.max(1, rows.length)}` }}
-                title="Click, or drag across days, for an all-day event"
+                title="Double-click, or drag across days, for an all-day event"
                 onPointerDown={(e) => e.button === 0 && setSpan({ from: i, to: i })}
-                onClick={() => Date.now() - spanned.current > 400 && onNew(`${dates[i]}T00:00:00Z`, `${nextDate(dates[i])}T00:00:00Z`, undefined, true)}
+                onDoubleClick={() => onNew(`${dates[i]}T00:00:00Z`, `${nextDate(dates[i])}T00:00:00Z`, undefined, true)}
               />
             ))}
             {allDay.map(({ event: e, from, to, row, before, after }) => (
@@ -393,7 +420,7 @@ export function Grid({ days, zone, events, selected, fresh, overlays, zoneLabel,
           <div className="cal-gutter">
             {Array.from({ length: 23 }, (_, h) => (
               // An hour's label gives way to the time now when the two would touch.
-              <span key={h} style={{ top: (h + 1) * HOUR, visibility: nowTop !== null && Math.abs(nowTop - (h + 1) * HOUR) < 12 ? "hidden" : undefined }}>
+              <span key={h} style={{ top: (h + 1) * HOUR, visibility: nowTop !== null && Math.abs(nowTop - (h + 1) * HOUR) < 14 ? "hidden" : undefined }}>
                 {hourName(h + 1)}
               </span>
             ))}
@@ -407,7 +434,7 @@ export function Grid({ days, zone, events, selected, fresh, overlays, zoneLabel,
           {days.map((day, i) => {
             const next = days[i + 1] ?? addDays(day, 1, zone);
             return (
-              <div key={day} data-day={day} className={`cal-column${weekend(day) ? " weekend" : ""}`} onPointerDown={(e) => begin("new", e)} onPointerMove={move} onPointerUp={finish}>
+              <div key={day} data-day={day} className={`cal-column${weekend(day) ? " weekend" : ""}`} onPointerDown={(e) => begin("new", e)} onPointerMove={move} onPointerUp={finish} onDoubleClick={twice}>
                 {overlays.map((o) =>
                   o.times
                     .filter(([s, e]) => Date.parse(s) < next && Date.parse(e) > day)

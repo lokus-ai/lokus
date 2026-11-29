@@ -546,8 +546,12 @@ fn marked(r: &Run) -> String {
         t = format!("**{t}**");
     }
     match &r.href {
-        // Read back, an address ends at a space: one inside it is written as the web does.
-        Some(h) if *h != r.text => format!("[{t}]({})", h.replace(char::is_whitespace, "%20")),
+        // Read back, an address ends at a plain space: one inside it is written as the web does.
+        // Any other space (a no-break one) is the address's own and is left as it is.
+        Some(h) if *h != r.text => format!(
+            "[{t}]({})",
+            h.replace(|c: char| c.is_ascii_whitespace(), "%20")
+        ),
         _ => t,
     }
 }
@@ -1121,17 +1125,24 @@ fn inline(w: &mut Writer, line: &str) {
                 // The address ends at the ")" that closes it: one inside it has its own "(".
                 // An address has no space in it; one whose brackets do not pair ends at the
                 // first ")".
-                let tail = &rest[mid + 2..];
+                // Spaces between the brackets and the address are not the address's.
+                let lead = rest.len() - mid - 2 - rest[mid + 2..].trim_start().len();
+                let tail = &rest[mid + 2 + lead..];
                 let mut depth = 0;
                 let paired = tail.find(|c: char| {
                     depth += i32::from(c == '(') - i32::from(c == ')');
-                    depth < 0 || c.is_whitespace()
+                    depth < 0 || c.is_ascii_whitespace()
                 });
+                let closed = |n: usize| {
+                    let after = tail[n..].trim_start();
+                    after.starts_with(')').then(|| tail.len() - after.len())
+                };
                 let end = mid
                     + 2
-                    + paired.filter(|n| tail[*n..].starts_with(')')).or_else(|| {
+                    + lead
+                    + paired.and_then(closed).or_else(|| {
                         tail.find(')')
-                            .filter(|n| !tail[..*n].contains(char::is_whitespace))
+                            .filter(|n| !tail[..*n].contains(|c: char| c.is_ascii_whitespace()))
                     })?;
                 (mid > 1 && !rest[1..mid].contains('[')).then_some((
                     1,
@@ -1218,6 +1229,34 @@ mod tests {
         ] {
             assert!(!json.to_lowercase().contains(bad), "{bad} in {json}");
         }
+    }
+
+    #[test]
+    fn an_address_keeps_its_spaces() {
+        // Spaces around a Markdown address are not part of it: it is still a link.
+        let padded = rich("[mail]( mailto:a@b.test ) and [doc](https://e.test/d)");
+        let hrefs = |blocks: &[Block]| -> Vec<Option<String>> {
+            blocks[0].runs.iter().map(|r| r.href.clone()).collect()
+        };
+        assert_eq!(
+            hrefs(&padded),
+            [
+                Some("mailto:a@b.test".to_string()),
+                None,
+                Some("https://e.test/d".to_string())
+            ]
+        );
+        // One that never closes still does not take the next link's address.
+        assert_eq!(
+            hrefs(&rich("[a]( b [doc](https://e.test/d)")),
+            [None, Some("https://e.test/d".to_string())]
+        );
+        // A no-break space in an address is the address's own: an edit beside it leaves it be.
+        let wide = "<p>See <a href=\"https://e.test/a\u{a0}b\">Doc</a> now</p>";
+        assert_eq!(
+            kept(wide, &source(wide).replace("now", "soon")),
+            "<p>See <a href=\"https://e.test/a\u{a0}b\">Doc</a> soon</p>"
+        );
     }
 
     #[test]
