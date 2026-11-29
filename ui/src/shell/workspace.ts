@@ -1138,8 +1138,16 @@ const trail = { back: [] as string[], forward: [] as string[], closed: [] as str
 
 function watchTrail(): void {
   let tabs = app.get().tabs;
+  let root = app.get().vault?.root;
   app.subscribe(() => {
     const s = app.get();
+    // Another folder: where this window had been, and the tabs closed in it, were the last folder's notes.
+    if (s.vault?.root !== root) {
+      root = s.vault?.root;
+      tabs = s.tabs;
+      Object.assign(trail, { back: [], forward: [], closed: [], at: front(s) });
+      return;
+    }
     if (s.tabs !== tabs) {
       for (const gone of tabs) if (!s.tabs.includes(gone) && isNotePath(gone)) trail.closed.push(gone);
       trail.closed = trail.closed.filter((p) => !s.tabs.includes(p)).slice(-20);
