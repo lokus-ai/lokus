@@ -330,7 +330,8 @@ fn marked(r: &Run) -> String {
         t = format!("**{t}**");
     }
     match &r.href {
-        Some(h) if *h != r.text => format!("[{t}]({h})"),
+        // Read back, an address ends at a space: one inside it is written as the web does.
+        Some(h) if *h != r.text => format!("[{t}]({})", h.replace(char::is_whitespace, "%20")),
         _ => t,
     }
 }
@@ -968,6 +969,12 @@ mod tests {
         );
         // Opened and left alone: not one byte differs, so nothing is sent.
         assert_eq!(kept(was, &shown), was);
+        // An address with a space in it is still a link once its paragraph is edited.
+        let spaced = "<p>See <a href=\"https://e.test/a b\">Doc</a> now</p>";
+        assert_eq!(
+            kept(spaced, &source(spaced).replace("now", "soon")),
+            "<p>See <a href=\"https://e.test/a%20b\">Doc</a> soon</p>"
+        );
         assert_eq!(
             kept(was, &format!("{shown}\n- 1 < 2")),
             "<p>Hi <b>team</b>,</p><ul><li>Agenda &amp; goals</li><li><a href=\"https://example.com/doc\">Doc</a></li><li>1 &lt; 2</li></ul>"
