@@ -37,6 +37,8 @@ const keep = (name: string, value: string) => localStorage.setItem(`lokus.calend
 
 /** A new event not yet made: it outlives the calendar being left for another tab, and is there on coming back. */
 let unsaved: CalEvent | null = null;
+/** The id that new event is made under, so sending it a second time makes no second event. */
+let unsavedId = "";
 
 interface Props {
   onOpen: (path: string) => void;
@@ -342,7 +344,7 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   };
 
   /** A draft's id is chosen when it is opened: however often it is sent, it is one event. */
-  const draftId = useRef("");
+  const draftId = useRef(unsavedId);
   const madeAt = useRef(0);
   const [sending, setSending] = useState(false);
   const startDraft = (start: string, end: string, guest?: string, allDay = false) => {
@@ -358,7 +360,7 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
       guests: guest ? [{ email: guest, name: member?.name ?? "", optional: false, reply: "needsAction" }] : [],
       organizer: "", mine: true, guests_can_invite: false, reply: "", meeting: null, want_meeting: false, repeat: null, series: null, link: "", pending: false, unsent: false, changes: [], queued: false, error: null, note: null,
     });
-    draftId.current = crypto.randomUUID().replace(/-/g, "");
+    draftId.current = unsavedId = crypto.randomUUID().replace(/-/g, "");
     setSelected(DRAFT);
   };
 
@@ -402,6 +404,8 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   const create = async () => {
     if (!draft || creating.current) return;
     creating.current = true;
+    // On its way: coming back to the calendar meanwhile does not offer it to be sent again.
+    unsaved = null;
     setSending(true);
     const made = await act("calendar.event.create", {
       id: draftId.current, account: draft.account, calendar: draft.calendar, title: draft.title, start: draft.start, end: draft.end, all_day: draft.all_day, zone: draft.zone, location: draft.location,
@@ -409,6 +413,9 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
     });
     creating.current = false;
     setSending(false);
+    // Made: it is no longer a new event to come back to, even if the calendar was left meanwhile.
+    // Not made: it is, under the id it was tried with.
+    unsaved = made ? null : draft;
     if (made) (madeAt.current = Date.now()), setFresh(`${made.calendar} ${Date.parse(made.start)} ${made.title}`), select(null);
   };
   /** Delete. With guests who were told of it, the panel asks first, once: `notify` is the answer. */
