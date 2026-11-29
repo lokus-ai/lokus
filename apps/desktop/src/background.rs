@@ -61,6 +61,8 @@ pub fn show(app: &AppHandle) {
 
 /// Put Lokus away without stopping it: extra windows close, the first one hides.
 pub fn put_away(app: &AppHandle) {
+    // A calendar sign-in left waiting in the browser is not kept open behind a hidden app.
+    lokus_calendar::auth::cancel_sign_in();
     for (label, window) in app.webview_windows() {
         if label == "main" {
             let _ = window.hide();

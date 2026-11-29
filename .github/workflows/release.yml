@@ -24,7 +24,9 @@ name: Release
 # only this key), LOKUS_PUBLISH_KEY (lets the relay be told), LOKUS_APPLE_API_KEY_P8,
 # LOKUS_APPLE_API_KEY_ID, LOKUS_APPLE_API_ISSUER (notarization). Repository secrets:
 # APPLE_CERTIFICATE and its password (the Developer ID certificate, a base64 .p12),
-# VITE_POSTHOG_KEY, VITE_POSTHOG_HOST. Variables: LOKUS_RELAY, LOKUS_SUPABASE_URL,
+# VITE_POSTHOG_KEY, VITE_POSTHOG_HOST, LOKUS_GOOGLE_CLIENT_SECRET (Google's "secret" for the
+# desktop sign-in to Google Calendar; built into the app, and a release without it stops here,
+# since it would have no calendar). Variables: LOKUS_RELAY, LOKUS_SUPABASE_URL,
 # LOKUS_SUPABASE_KEY (all public values).
 on:
   push:
@@ -56,6 +58,12 @@ jobs:
           else
             echo "release=true" >> "$GITHUB_OUTPUT"; echo "releasing v$VERSION"
           fi
+      - name: A release has the calendar's Google sign-in
+        if: steps.read.outputs.release == 'true'
+        env:
+          LOKUS_GOOGLE_CLIENT_SECRET: ${{ secrets.LOKUS_GOOGLE_CLIENT_SECRET }}
+        run: |
+          [ -n "$LOKUS_GOOGLE_CLIENT_SECRET" ] || { echo "::error::The repository secret LOKUS_GOOGLE_CLIENT_SECRET is not set. A release built without it cannot connect Google Calendar. Set it, then run this again."; exit 1; }
 
   mac:
     name: Mac (${{ matrix.arch }})
@@ -116,6 +124,7 @@ jobs:
           VITE_SUPABASE_ANON_KEY: ${{ vars.LOKUS_SUPABASE_KEY }}
           VITE_POSTHOG_KEY: ${{ secrets.VITE_POSTHOG_KEY }}
           VITE_POSTHOG_HOST: ${{ secrets.VITE_POSTHOG_HOST }}
+          LOKUS_GOOGLE_CLIENT_SECRET: ${{ secrets.LOKUS_GOOGLE_CLIENT_SECRET }}
         run: sh deploy/release/mac.sh "${{ needs.decide.outputs.version }}" "${{ vars.LOKUS_RELAY }}" "${{ matrix.arch }}"
       - name: Check what was built
         run: |
@@ -175,6 +184,7 @@ jobs:
           VITE_SUPABASE_ANON_KEY: ${{ vars.LOKUS_SUPABASE_KEY }}
           VITE_POSTHOG_KEY: ${{ secrets.VITE_POSTHOG_KEY }}
           VITE_POSTHOG_HOST: ${{ secrets.VITE_POSTHOG_HOST }}
+          LOKUS_GOOGLE_CLIENT_SECRET: ${{ secrets.LOKUS_GOOGLE_CLIENT_SECRET }}
         run: sh deploy/release/desktop.sh "${{ needs.decide.outputs.version }}" "${{ vars.LOKUS_RELAY }}"
       # The very file people will download is installed and opened here first. One that does
       # not stay open stops the release.
