@@ -857,13 +857,19 @@ fn inline(w: &mut Writer, line: &str) {
         } else if c == '[' {
             rest.find("](").and_then(|mid| {
                 // The address ends at the ")" that closes it: one inside it has its own "(".
+                // An address has no space in it; one whose brackets do not pair ends at the
+                // first ")".
+                let tail = &rest[mid + 2..];
                 let mut depth = 0;
+                let paired = tail.find(|c: char| {
+                    depth += i32::from(c == '(') - i32::from(c == ')');
+                    depth < 0 || c.is_whitespace()
+                });
                 let end = mid
                     + 2
-                    + rest[mid + 2..].find(|c| {
-                        depth += i32::from(c == '(') - i32::from(c == ')');
-                        depth < 0
-                    })?;
+                    + paired
+                        .filter(|n| tail[*n..].starts_with(')'))
+                        .or_else(|| tail.find(')'))?;
                 (mid > 1 && !rest[1..mid].contains('[')).then_some((
                     1,
                     mid - 1,
@@ -1013,6 +1019,9 @@ mod tests {
             Some("https://e.test/Foo_(bar)")
         );
         assert_eq!(said(&b), "paragraph:see Foo (here)");
+        let b = rich("[Unb](https://e.test/a(b) four (five)");
+        assert_eq!(b[0].runs[0].href.as_deref(), Some("https://e.test/a(b"));
+        assert_eq!(said(&b), "paragraph:Unb four (five)");
         assert_eq!(
             rich("a < b and c > d"),
             rich("a &lt; b and c > d".replace("&lt;", "<").as_str())
