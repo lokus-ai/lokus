@@ -54,14 +54,14 @@ function Assistant() {
     await reload();
   };
   return (
-    <Section title="Assistant" hint="Bring your own key. It is stored in this computer's keychain and requests go straight from Lokus to the provider. Pick the model in the chat box.">
+    <Section title="Assistant" hint="Your key stays in this computer’s keychain.">
       <Row label="Provider">
         {/* A ChatGPT plan and an OpenAI key name their models alike, so the model stays across that switch.
             The address was typed for one provider: it is dropped, so another's key is never sent there. */}
         <Choice value={config.provider} options={PROVIDERS} onChange={(provider) => provider !== config.provider && void save({ provider, base_url: "", model: provider !== "anthropic" && config.provider !== "anthropic" && !config.base_url ? config.model : "" })} />
       </Row>
       {config.provider === "chatgpt" ? (
-        <Row label="ChatGPT account" hint={hasKey ? "Signed in. Requests use your ChatGPT plan." : "Uses your own ChatGPT Plus or Pro plan. No API key."}>
+        <Row label="ChatGPT account" hint={hasKey ? "Signed in with your ChatGPT plan." : "Uses your own ChatGPT Plus or Pro plan."}>
           {hasKey ? (
             <button className="settings-button" onClick={() => void chatgptLogout().then(reload)}>
               Sign out
@@ -73,7 +73,7 @@ function Assistant() {
           )}
         </Row>
       ) : (
-      <Row label="API key" hint={hasKey ? "A key is saved. Paste a new one to replace it." : "No key yet."}>
+      <Row label="API key" hint={hasKey ? "A key is saved; paste a new one to replace it." : "No key yet."}>
           <input type="password" value={key} placeholder={hasKey ? "••••••••••••" : "Paste your key"} onChange={(e) => setKey(e.target.value)} autoComplete="off" />
           <button className="settings-button" disabled={!key.trim()} onClick={() => void saveKey(key)}>
             Save
@@ -90,7 +90,7 @@ function Assistant() {
           <input value={config.base_url} placeholder="https://api.openai.com/v1" onChange={(e) => void save({ base_url: e.target.value })} />
         </Row>
       )}
-      <Row label="Change notes without asking" hint="Off: every edit, new note and action in a connected service waits for you to allow it. Anything that emails people always asks.">
+      <Row label="Change notes without asking" hint="Off: every change waits for you to allow it.">
         <Toggle on={config.auto_approve} onChange={(auto_approve) => void save({ auto_approve })} label="Change notes without asking" />
       </Row>
 

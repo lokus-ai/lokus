@@ -1,6 +1,6 @@
 /** @part-of ui.connections */
 import { track } from "../../bridge/analytics";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { type AiConfig, aiConnectors, type AiSettings, aiSettings, checkMcp, type Connector, type McpServer, mcpLogin, mcpLogout, openDiskAccess, saveAiConfig, saveMcpToken, setAiSecret } from "../../bridge/ai";
 import { openWeb } from "../../bridge/updates";
@@ -174,12 +174,22 @@ export function LocalConnection({ connector, root, from = "settings", onCancel, 
 export function Connections() {
   const [settings, setSettings] = useState<AiSettings | null>(null);
   const [catalog, setCatalog] = useState<Connector[]>([]);
-  const [busy, setBusy] = useState<string | null>(null);
+  /** The tools whose sign-in is waiting in the browser. Each waits by itself: the others stay ready to connect. */
+  const [busy, setBusy] = useState<string[]>([]);
   const [tools, setTools] = useState<Record<string, Offered[] | string>>({});
   const [open, setOpen] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState("");
+  // The filter row scrolls sideways; its edges fade where more is hidden.
+  const kindsRow = useRef<HTMLDivElement>(null);
+  const kindsEdges = () => {
+    const row = kindsRow.current;
+    if (!row) return;
+    row.classList.toggle("more-left", row.scrollLeft > 1);
+    row.classList.toggle("more-right", row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+  };
+  useLayoutEffect(kindsEdges);
   const [own, setOwn] = useState({ name: "", url: "", token: "" });
   const [adding, setAdding] = useState(false);
   const [api, setApi] = useState({ name: "", url: "", key: "", about: "" });
@@ -225,7 +235,7 @@ export function Connections() {
       setTokenConnection(c);
       return;
     }
-    setBusy(c.id);
+    setBusy((now) => [...now, c.id]);
     const server = { name: c.id, url: c.url, enabled: true };
     try {
       await mcpLogin(root, server);
@@ -238,7 +248,7 @@ export function Connections() {
       track("connection_failed", { service: c.id, from: "settings" });
       setNote(`${c.name}: ${message(e)}`);
     }
-    setBusy(null);
+    setBusy((now) => now.filter((id) => id !== c.id));
   };
   const disconnect = async (name: string) => {
     setNote(null);
@@ -407,7 +417,7 @@ export function Connections() {
             <Icon name="search" size={14} />
             <input placeholder="Search connections" value={query} spellCheck={false} onChange={(e) => setQuery(e.target.value)} />
           </label>
-          <div className="conn-kinds">
+          <div className="conn-kinds" ref={kindsRow} onScroll={kindsEdges}>
             <button className={kind === "" ? "active" : ""} onClick={() => setKind("")}>
               All
             </button>
@@ -430,8 +440,8 @@ export function Connections() {
                   </strong>
                   <small>{c.about}</small>
                 </div>
-                <button className="settings-button" disabled={busy !== null} onClick={() => void connect(c)}>
-                  {busy === c.id ? (
+                <button className="settings-button" disabled={busy.includes(c.id)} onClick={() => void connect(c)}>
+                  {busy.includes(c.id) ? (
                     "Finish in your browser…"
                   ) : (
                     <>

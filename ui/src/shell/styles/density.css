@@ -25,11 +25,11 @@
 /* How much is shown about each thing (Settings, Appearance, Detail). "Everything" hides
    nothing. Each step down takes away what is least needed to act on the row or card. */
 [data-detail="balanced"] .task-key,
-[data-detail="balanced"] .task-chip.label:not(.risk),
 [data-detail="balanced"] .cust-item-source { display: none; }
 
 [data-detail="essentials"] .task-key,
-[data-detail="essentials"] .task-chip.label:not(.risk),
+[data-detail="essentials"] .task-card .task-chip.label:not(.risk),
+[data-detail="essentials"] .task-row .task-chip.label:not(.risk),
 [data-detail="essentials"] .task-card .task-chip,
 [data-detail="essentials"] .task-card .task-due,
 [data-detail="essentials"] .task-row .task-chip,

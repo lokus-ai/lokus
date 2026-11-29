@@ -321,8 +321,12 @@ The team's work, kept the way customers are: one note each.
   task or updates one named by its number or its title, so recording the same task twice does not
   make two. The command is `tasks.record`.
 - **The board** has a column per status and cards dragged between them; **the list** is the same
-  tasks grouped the same way. A card shows the number, priority, customer, labels, due date and
-  whose it is. A task's own page shows those as properties, changed in place, above its text.
+  tasks grouped the same way, one line a task in columns. A card shows the number, priority,
+  customer, labels, due date and whose it is, and nothing to fill in: it is dragged from anywhere
+  on it, and its menu moves or trashes it. A card stays where it was dropped: the task's note
+  keeps a `position` number, written by `tasks.record`; cards nobody has placed come first, the
+  most pressing on top. A task's own page shows those as properties, changed in place, above its
+  text, with a way back to the board.
 - **Edit without leaving the board or list.** Status, priority, assignee and due date have inline
   controls. They confirm only after the existing task writer succeeds; a failed change keeps
   the saved value alongside the attempted field/value and offers Retry or Cancel change. In-flight

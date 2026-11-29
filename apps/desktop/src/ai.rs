@@ -182,18 +182,19 @@ pub fn ai_settings_save(app: AppHandle, config: Seen) -> Result<(), Value> {
 }
 
 /// Store or (with an empty value) remove a provider key, or the key of one of the
-/// workspace `root`'s connections.
-#[tauri::command(async)]
-pub fn ai_secret_set(
+/// workspace `root`'s connections. A provider key is tried on the provider first: one it
+/// refuses, or one that cannot be tried because the provider is out of reach, is not kept.
+#[tauri::command]
+pub async fn ai_secret_set(
     app: AppHandle,
     kind: String,
     name: String,
     value: String,
     root: String,
 ) -> Result<(), Value> {
-    let account = match (kind.as_str(), name.as_str()) {
-        ("provider", "anthropic") => key_account(Provider::Anthropic),
-        ("provider", "openai") => key_account(Provider::OpenAi),
+    let (provider, called) = match (kind.as_str(), name.as_str()) {
+        ("provider", "anthropic") => (Provider::Anthropic, "Claude"),
+        ("provider", "openai") => (Provider::OpenAi, "OpenAI"),
         ("mcp" | "api", name) if !name.is_empty() => {
             return lokus_ai::config::set_key(
                 &config_dir(&app)?,
@@ -206,7 +207,37 @@ pub fn ai_secret_set(
         }
         _ => return Err(fail("bad_args", "unknown secret")),
     };
-    set_secret(&account, value.trim()).map_err(|e| e.body())
+    let key = value.trim();
+    if !key.is_empty() {
+        // An address typed for this provider is where the key will be used, so it is tried there.
+        let saved = load(&app)?;
+        let config = Config {
+            base_url: if saved.provider == provider {
+                saved.base_url
+            } else {
+                String::new()
+            },
+            provider,
+            ..Config::default()
+        };
+        match lokus_ai::provider::models(&reqwest_client(), &config, key).await {
+            Err(AiError::BadKey) => {
+                return Err(fail(
+                    "bad_key",
+                    format!("{called} refused this key, so it was not saved. Check it and paste it again."),
+                ))
+            }
+            Err(AiError::Network(_) | AiError::Busy) => {
+                return Err(fail(
+                    "network",
+                    format!("Lokus could not reach {called} to check this key, so it was not saved. Check your connection and try again."),
+                ))
+            }
+            // Any other answer came from a service that does not list its models: the key stands.
+            Ok(_) | Err(_) => {}
+        }
+    }
+    set_secret(&key_account(provider), key).map_err(|e| e.body())
 }
 
 #[tauri::command]

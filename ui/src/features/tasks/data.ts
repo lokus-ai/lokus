@@ -17,6 +17,8 @@ export interface Task {
   customer: string;
   due: string;
   labels: string[];
+  /** Where its card was dropped in its column; null until someone has placed it by hand. */
+  position: number | null;
 }
 
 export const TASKS_FOLDER = "tasks";
@@ -57,10 +59,18 @@ export async function loadTasks(): Promise<Task[]> {
         customer: word(r.props.customer),
         due: word(r.props.due),
         labels: Array.isArray(r.props.labels) ? r.props.labels.map(String) : [],
+        position: typeof r.props.position === "number" ? r.props.position : null,
       };
     })
-    .sort((a, b) => weight(a.priority) - weight(b.priority) || a.number - b.number);
+    .sort(inOrder);
 }
+
+/** Cards nobody has placed come first, the most pressing on top; placed ones keep where they were put. */
+const inOrder = (a: Task, b: Task) => {
+  if (a.position !== null && b.position !== null) return a.position - b.position || a.number - b.number;
+  if (a.position !== null || b.position !== null) return a.position === null ? -1 : 1;
+  return weight(a.priority) - weight(b.priority) || a.number - b.number;
+};
 
 const weight = (priority: string) => {
   const at = PRIORITIES.indexOf(priority);
@@ -74,6 +84,33 @@ export async function recordTask(task: Partial<Omit<Task, "path" | "root" | "exp
 }
 
 export type TaskField = "status" | "priority" | "assignee" | "due";
+
+/**
+ * Put a card where it was dropped: in `status`, before the card `before` (or last). Writes the
+ * one card when its neighbours already have places, and the whole column the first time.
+ */
+export async function placeTask(task: Task, status: string, column: Task[], before: Task | null): Promise<void> {
+  const root = task.root;
+  if (app.get().vault?.root !== root) throw new Error("Open the task's workspace before moving it.");
+  if (app.get().sync.role === "viewer") throw new Error("Only editors can change shared tasks.");
+  const rest = column.filter((t) => t.path !== task.path);
+  const at = before ? rest.indexOf(before) : rest.length;
+  const next = [...rest.slice(0, at), task, ...rest.slice(at)];
+  const write = async (t: Task, position: number) => {
+    await save(t.path);
+    if (hasUnsaved(t.path)) throw new Error("Save the task's open tab before moving it.");
+    const moved = t.path === task.path && t.status !== status;
+    await runCore("tasks.record", { task: { path: t.path, position, ...(moved ? { status, expected: { status: t.expected.status } } : {}) } }, root);
+  };
+  if (rest.every((t) => t.position !== null)) {
+    const above = next[at - 1]?.position ?? null;
+    const below = next[at + 1]?.position ?? null;
+    return write(task, above === null ? (below === null ? 1000 : below - 1000) : below === null ? above + 1000 : (above + below) / 2);
+  }
+  // The dragged card first, so a failure part-way never leaves it in the wrong column.
+  await write(task, (at + 1) * 1000);
+  for (const [i, t] of next.entries()) if (t.path !== task.path && t.position !== (i + 1) * 1000) await write(t, (i + 1) * 1000);
+}
 
 export async function editTask(task: Task, field: TaskField, value: string | null): Promise<void> {
   const root = task.root;

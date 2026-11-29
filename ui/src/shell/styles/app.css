@@ -435,6 +435,9 @@ kbd { font-family: var(--font-ui); font-size: var(--text-caption); color: var(--
 .team-code-row { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; }
 .team-code { flex: 1; padding: 7px 10px; border-radius: var(--radius-sm); background: var(--code-bg); font-family: var(--font-mono); font-size: var(--text-caption); user-select: all; -webkit-user-select: all; }
 .team-own { margin-top: 10px; }
+.team-loading { margin: 0 0 16px; color: var(--fg-3); font-size: var(--text-small); }
+.invite-as { align-self: flex-start; }
+.invite-as + .invite-note { margin-top: 8px; }
 .team-avatar.waiting { background: transparent; box-shadow: inset 0 0 0 1px var(--border); color: var(--fg-3); }
 .team-head { display: flex; align-items: center; gap: 12px; margin: 18px 0 20px; }
 .team-badge { width: 32px; height: 32px; border-radius: 8px; font-size: 15px; flex: none; display: grid; place-items: center; }

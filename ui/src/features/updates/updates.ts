@@ -95,16 +95,23 @@ function markSeen(ids: string[]): void {
 }
 
 /** Open "What's new" on one post, or on the list of them. */
-export function readNews(id: string | null): void {
+export function readNews(id: string | null, back?: () => void): void {
+  // Moving between posts keeps the way back that opening "What's new" was given.
+  if (back || !updates.get().reading) afterNews = back ?? null;
   updates.set({ reading: id });
   if (id && id !== "all") markSeen([id]);
   if (id) track("news_opened", { post: id });
 }
 
+/** Where closing "What's new" leads back to, when it was opened from somewhere that had to step aside. */
+let afterNews: (() => void) | null = null;
+
 /** Closing "What's new" counts as having seen what it listed. */
 export function closeNews(): void {
   markSeen(updates.get().posts.map((p) => p.id));
   updates.set({ reading: null });
+  afterNews?.();
+  afterNews = null;
 }
 
 /**

@@ -5,11 +5,11 @@ import { accessToken } from "../../bridge/auth";
 import { relay } from "../../bridge/sync";
 import { Icon, type IconName } from "../../shell/Icon";
 import { useStore } from "../../shell/store";
-import { app, deleteEntry, save } from "../../shell/workspace";
+import { app, deleteEntry, openTasks, save } from "../../shell/workspace";
 import { Field } from "../customers/parts";
 import { Face } from "../profile/Profile";
 import { fromEmail, useProfiles } from "../profile/profiles";
-import { dueText, loadAssignees, PRIORITIES, STATUSES, statusName, type TaskField } from "./data";
+import { dueText, loadAssignees, PRIORITIES, STATUSES, statusName } from "./data";
 import { Priority } from "./TasksBoard";
 
 interface Props {
@@ -129,24 +129,6 @@ export function SaveFeedback({ path, label }: { path: string | null; label?: str
   </span>;
 }
 
-export function TaskFields({ values, statuses, disabled, onChange }: {
-  values: Record<TaskField, string>; statuses: string[]; disabled: boolean;
-  onChange(field: TaskField, value: string | null): void;
-}) {
-  return <fieldset className="task-inline" disabled={disabled} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
-    <select aria-label="Status" value={values.status} onChange={(e) => onChange("status", e.target.value || null)}>
-      <option value="">No status</option>
-      {statuses.map((status) => <option key={status} value={status}>{statusName(status)}</option>)}
-    </select>
-    <select aria-label="Priority" value={values.priority} onChange={(e) => onChange("priority", e.target.value || null)}>
-      <option value="">No priority</option>
-      {PRIORITIES.map((priority) => <option key={priority} value={priority}>{cap(priority)}</option>)}
-    </select>
-    <Assignee value={values.assignee} onChange={(value) => onChange("assignee", value)} />
-    <Due value={values.due} late={Boolean(dueText(values.due)?.late) && values.status !== "done"} onChange={(value) => onChange("due", value)} />
-  </fieldset>;
-}
-
 /** When the task is due: a real date, picked from a calendar. */
 function Due({ value, late, onChange }: { value: string; late: boolean; onChange(next: string | null): void }) {
   const shown = dueText(value);
@@ -188,6 +170,10 @@ export default function TaskProfile({ properties, onProperty, onOpen }: Props) {
   return (
     <div className="cust">
       <div className="task-profile-actions">
+        <button className="task-back" onClick={() => void openTasks()}>
+          <Icon name="left" size={14} />
+          Back to the board
+        </button>
         <SaveFeedback path={path} />
         <button className="link" disabled={readOnly} onClick={() => path && void deleteEntry(path)}>Move task to trash</button>
       </div>

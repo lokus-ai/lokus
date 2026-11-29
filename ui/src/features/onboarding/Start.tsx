@@ -17,14 +17,14 @@ interface Card {
   title: string;
   about: string;
   keys?: string;
-  /** The setup answer that moves this card to the front. */
-  use?: string;
+  /** The setup answers that move this card to the front. */
+  use?: string[];
 }
 
 const CARDS: Card[] = [
-  { command: "customers.open", icon: "customers", title: "Customers", about: "Who is waiting on you", keys: "Mod-Shift-c", use: "customers" },
-  { command: "tasks.open", icon: "board", title: "Tasks", about: "The board your team works from", keys: "Mod-Shift-t", use: "tasks" },
-  { command: "note.new", icon: "compose", title: "New note", about: "Start writing", keys: "Mod-n" },
+  { command: "customers.open", icon: "customers", title: "Customers", about: "Who is waiting on you", keys: "Mod-Shift-c", use: ["customers"] },
+  { command: "tasks.open", icon: "board", title: "Tasks", about: "The board your team works from", keys: "Mod-Shift-t", use: ["tasks"] },
+  { command: "note.new", icon: "compose", title: "New note", about: "Start writing", keys: "Mod-n", use: ["notes", "meetings", "wiki", "personal"] },
   { command: "ai.open", icon: "assistant", title: "Ask the assistant", about: "It knows your notes and tools", keys: "Mod-j" },
 ];
 
@@ -47,7 +47,13 @@ export function Start() {
   }, [at]);
 
   const uses = answers?.uses ?? [];
-  const cards = [...CARDS].sort((a, b) => Number(uses.includes(b.use ?? "")) - Number(uses.includes(a.use ?? "")));
+  // What they said they are here for comes first, in the order they would reach for it.
+  const said = (card: Card) => Number(Boolean(card.use?.some((u) => uses.includes(u))));
+  const cards = [...CARDS].sort((a, b) => said(b) - said(a));
+  const named = (ids: string[]) => {
+    const names = ids.map((id) => id.replace(/[-_]/g, " ").replace(/^./, (c) => c.toUpperCase()));
+    return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0];
+  };
   const notes = allNotes(tree)
     .filter((path) => !path.includes("/") && !["Customers.md", "Tasks.md", "Assistant.md"].includes(path))
     .slice(0, 6);
@@ -91,7 +97,7 @@ export function Start() {
             {waiting.slice(0, 4).map((id) => (
               <Logo key={id} id={id} name={id} size={24} />
             ))}
-            <span>You said you use {waiting.length === 1 ? "this" : "these"}. Connect {waiting.length === 1 ? "it" : "them"} and what happens there shows up here.</span>
+            <span>Connect {named(waiting.slice(0, 4))} and what happens there shows up here.</span>
             <button className="settings-button" onClick={() => void runCommand("settings.open", { page: "connections" })}>
               Connect
             </button>

@@ -148,6 +148,7 @@ export function InviteDialog({
       await navigator.clipboard.writeText(joinLink(server, made.code));
       notify("Invite link copied. It works once, for 7 days.");
       await reload();
+      onClose();
     } catch (err) {
       setProblem(said(err));
     }
@@ -225,20 +226,17 @@ export function InviteDialog({
               }}
             />
           </div>
-          <label htmlFor="invite-as">Invite as</label>
-          <select
-            id="invite-as"
-            value={role}
-            onChange={(e) => setRole(e.target.value as "editor" | "viewer")}
-          >
-            <option value="editor">
-              Editor: can read and change everything
-            </option>
-            <option value="viewer">Viewer: can read everything</option>
-          </select>
+          <label id="invite-as">Invite as</label>
+          <div className="segmented invite-as" role="radiogroup" aria-labelledby="invite-as">
+            <button type="button" role="radio" aria-checked={role === "editor"} className={role === "editor" ? "active" : ""} onClick={() => setRole("editor")}>
+              Editor
+            </button>
+            <button type="button" role="radio" aria-checked={role === "viewer"} className={role === "viewer" ? "active" : ""} onClick={() => setRole("viewer")}>
+              Viewer
+            </button>
+          </div>
           <p className="invite-note">
-            They get an email from Lokus, sign in with that address and join in
-            one click.
+            They get an email from Lokus and join in one click, able to {role === "editor" ? "read and change everything" : "read everything, not change it"}.
           </p>
           {(problem || bad.length > 0) && (
             <p className="invite-problem">

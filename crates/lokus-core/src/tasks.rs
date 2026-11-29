@@ -115,6 +115,7 @@ fn number_of(key: &str) -> Option<i64> {
 ///
 /// `task` may carry: `key` (an existing task's number, to update exactly that one), `title`,
 /// `status`, `priority`, `assignee`, `customer`, `due` (YYYY-MM-DD), `labels` (a list of words),
+/// `position` (a number: where its card was dropped in its column),
 /// `link` and `text` (what the task is about, used when the note is first made). Without `key`,
 /// a task with the same title is updated rather than made twice.
 pub fn record(vault: &Vault, task: &Value) -> Result<(String, i64)> {
@@ -221,6 +222,15 @@ pub fn record(vault: &Vault, task: &Value) -> Result<(String, i64)> {
     set("link", link);
     if let Some(labels) = labels {
         props.push(("labels", json!(labels)));
+    }
+    // Where the card sits in its column once someone has dragged it there; lower is higher up.
+    match task.get("position") {
+        None => {}
+        Some(Value::Null) => props.push(("position", Value::Null)),
+        Some(Value::Number(at)) if at.as_f64().is_some_and(f64::is_finite) => {
+            props.push(("position", json!(at)));
+        }
+        Some(_) => return Err(bad("position is a number")),
     }
 
     match wanted {
