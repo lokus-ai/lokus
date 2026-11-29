@@ -121,7 +121,10 @@ pub fn kept(was: &str, typed: &str) -> String {
                 left.find(leaf.sep)
             };
             let Some(cut) = cut else { break };
-            anew.push(if leaf.cell {
+            // A cell between two changed ones that reads as it did keeps the HTML it had.
+            anew.push(if left[..cut] == leaf.said {
+                was[leaf.at.0..leaf.at.1].to_string()
+            } else if leaf.cell {
                 in_cell(&left[..cut], leaf.inline)
             } else {
                 written(&left[..cut])
@@ -857,7 +860,12 @@ impl Writer {
                 self.cell = true;
                 return;
             }
+            // The mark is nobody's words: it is no part of the link or the bold the cell opens with.
+            let mark = std::mem::take(&mut self.mark);
             self.text(" | ");
+            self.mark = mark;
+            // A cell's words start at its first word, as they do when the cell is read by itself.
+            return self.text(text.trim_start());
         }
         if !self.open {
             if text.trim().is_empty() {
@@ -1419,6 +1427,14 @@ mod tests {
         assert_eq!(
             kept(table, &seen.replace("When", "Day").replace("Owner", "Who")),
             table.replace(">When<", ">Day<").replace(">Owner<", ">Who<")
+        );
+        // Two cells changed with others between them: the ones between keep their bytes too,
+        // a picture, a link's attributes and a colour included.
+        let wide = "<table><tr><td>One</td><td><a href=\"https://e.test/d\" target=\"_blank\"><img src=\"https://e.test/i.png\" width=\"16\"> Doc</a></td><td><font color=\"red\">Mid</font></td><td>Four</td></tr></table>";
+        let seen = source(wide);
+        assert_eq!(
+            kept(wide, &seen.replace("One", "1").replace("Four", "4")),
+            wide.replace(">One<", ">1<").replace(">Four<", ">4<")
         );
         // Every piece written anew still reads the same.
         let all = kept(was, &format!("{shown}\n\nmore"));
