@@ -218,6 +218,8 @@ function Fields(p: Props) {
   const [offer, setOffer] = useState(0);
   const typed = guest.trim().toLowerCase();
   const offers = typed ? p.people.filter((x) => !e.guests.some((g) => g.email.toLowerCase() === x.email) && `${x.name} ${x.email}`.toLowerCase().includes(typed)).slice(0, 5) : [];
+  /** An arrow key chose a suggestion: Enter then takes it even over a whole typed address. */
+  const [picked, setPicked] = useState(false);
   const [copied, setCopied] = useState("");
   const copy = (email: string) =>
     void navigator.clipboard.writeText(email).then(
@@ -466,10 +468,10 @@ function Fields(p: Props) {
                 role="combobox"
                 aria-expanded={offers.length > 0}
                 aria-autocomplete="list"
-                onChange={(ev) => (setGuest(ev.target.value), setOffer(0))}
+                onChange={(ev) => (setGuest(ev.target.value), setOffer(0), setPicked(false))}
                 onKeyDown={(ev) => {
-                  if (ev.key === "Enter") addGuest(offers[offer]?.email);
-                  else if (offers.length && (ev.key === "ArrowDown" || ev.key === "ArrowUp")) (ev.preventDefault(), setOffer((offer + (ev.key === "ArrowDown" ? 1 : offers.length - 1)) % offers.length));
+                  if (ev.key === "Enter") addGuest(/^\S+@\S+\.\S+$/.test(guest.trim()) && !picked ? undefined : offers[offer]?.email);
+                  else if (offers.length && (ev.key === "ArrowDown" || ev.key === "ArrowUp")) (ev.preventDefault(), setPicked(true), setOffer((offer + (ev.key === "ArrowDown" ? 1 : offers.length - 1)) % offers.length));
                   else if (ev.key === "Escape" && guest) (ev.stopPropagation(), setGuest(""));
                 }}
                 onBlur={() => addGuest()}
@@ -563,7 +565,12 @@ function Fields(p: Props) {
                 <Rich blocks={p.rich} onEdit={can ? () => setWriting(true) : undefined} />
               ) : (
                 // Until Rust has read them (or when nothing in them is words), the notes as they are.
-                <span className={`cal-value ${e.description ? "wrap" : "muted"}`}>{e.description || "No description"}</span>
+                <span
+                  className={`cal-value ${e.description ? "wrap" : "muted"}`}
+                  {...(can && { role: "button", tabIndex: 0, onClick: () => setWriting(true), onKeyDown: (ev: React.KeyboardEvent) => ev.key === "Enter" && (ev.preventDefault(), setWriting(true)) })}
+                >
+                  {e.description || "No description"}
+                </span>
               )}
             </Row>
           }
