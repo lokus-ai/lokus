@@ -182,6 +182,19 @@ async fn send(dir: &Path, q: &Queued) -> Result<()> {
                         g.reply.clone_from(&n.reply);
                     }
                 }
+                if series.is_some() {
+                    // The series' guests this date never had were not taken off here: they stay.
+                    let was: Vec<(String, bool)> =
+                        serde_json::from_value(q.body["was"]["guests"].clone()).unwrap_or_default();
+                    let known = |e: &str, g: &crate::model::Guest| g.email.eq_ignore_ascii_case(e);
+                    for n in now.guests {
+                        if !was.iter().any(|w| known(&w.0, &n))
+                            && !event.guests.iter().any(|g| known(&g.email, &n))
+                        {
+                            event.guests.push(n);
+                        }
+                    }
+                }
             }
             let made =
                 provider::update(&account, calendar, &target, &event, &changed, q.notify).await?;
