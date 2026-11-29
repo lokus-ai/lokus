@@ -163,7 +163,8 @@ pub struct Event {
     #[serde(default = "yes")]
     pub mine: bool,
     /// As a guest, this account may invite more people (Google's `guestsCanInviteOthers`).
-    #[serde(default)]
+    /// Unknown (kept before this was read) counts as allowed, as Google does; the provider refuses if not.
+    #[serde(default = "yes")]
     pub guests_can_invite: bool,
     /// This account's own reply, when it is a guest.
     #[serde(default)]
