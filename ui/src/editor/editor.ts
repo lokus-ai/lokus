@@ -12,15 +12,18 @@ import { type Text as YText, UndoManager } from "yjs";
 
 import { registerCommands, runCommand } from "../shell/commands";
 import { showContextMenu } from "../shell/contextMenu";
-import { differing, livePreview, reshapeTable, tableActions, tableMenuItems, type TableTarget } from "./livePreview";
+import { differing, livePreview, reshapeTable, sameTitle, tableActions, tableMenuItems, type TableTarget } from "./livePreview";
 import { insertLink, readFrontmatter, setFrontmatterKey, setHeading, toggleMark } from "./markdownCommands";
 import { markdownPairs, typeText } from "./pairs";
 import { completions } from "./slash";
+import { find, openFind } from "./find";
 import { editorTheme } from "./theme";
 
 export interface EditorHooks {
   onChange(text: string): void;
   onOpenLink(target: string, newTab?: boolean): void;
+  /** What the note on screen is called. */
+  title?(): string | null;
   /** Turn an image path from a note into something the window can load. */
   resolveImage(src: string): string | null;
   /** Text of the note a link points at, for `![[embeds]]`. */
@@ -70,6 +73,7 @@ export class Editor {
   private hooks: EditorHooks;
   private menuChecks = new Set<() => void>();
   private closeMenu?: () => void;
+  private opening?: string;
 
   constructor(parent: HTMLElement, hooks: EditorHooks) {
     this.hooks = hooks;
@@ -133,7 +137,8 @@ export class Editor {
     });
   }
 
-  createState(text: string): EditorState {
+  createState(text: string, title?: string): EditorState {
+    this.opening = title;
     return this.build(text, [history(), keymap.of(historyKeymap)]);
   }
 
@@ -149,7 +154,11 @@ export class Editor {
       return true;
     };
     // The cursor starts in the body, so the properties block opens folded away.
-    const start = Math.min(readFrontmatter(text.slice(0, 20_000)).end, text.length);
+    let start = Math.min(readFrontmatter(text.slice(0, 20_000)).end, text.length);
+    // A first heading that repeats the note's name is folded away; the caret starts below it.
+    const first = /^\n*([^\n]*)(\n|$)/.exec(text.slice(start));
+    if (first && sameTitle(first[1], this.opening)) start = Math.min(start + first[0].length, text.length);
+    this.opening = undefined;
     return EditorState.create({
       doc: text,
       selection: { anchor: start },
@@ -169,11 +178,13 @@ export class Editor {
           loadNote: (target) => this.hooks.loadNote(target),
           mountEmbed: (parent, text) => this.mountEmbed(parent, text),
           tableMenu: (cell, target, at) => this.tableMenu(cell, target, at),
+          title: () => this.hooks.title?.() ?? null,
         }),
         ViewPlugin.define(() => ({
           update: () => this.menuChecks.forEach((check) => check()),
           destroy: () => this.closeMenu?.(),
         })),
+        find,
         editorTheme,
         placeholder("Write something, or press / for commands…"),
         Prec.high(
@@ -244,6 +255,11 @@ export class Editor {
   }
 
   /** Move to a place in the note and bring it into view near the top. */
+  /** Open the find bar over the note. */
+  find(): void {
+    openFind(this.view);
+  }
+
   goTo(pos: number): void {
     const at = Math.min(pos, this.view.state.doc.length);
     const end = this.view.state.doc.lineAt(at).to;

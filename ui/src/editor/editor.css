@@ -59,3 +59,28 @@
 /* Other people's cursors and selections */
 .cm-editor .cm-ySelectionInfo { font-family: var(--font-ui); font-size: 10px; font-weight: 600; padding: 1px 5px; border-radius: 4px 4px 4px 0; top: -1.5em; opacity: 1; }
 .cm-editor .cm-ySelectionCaret { margin-left: -1px; margin-right: -1px; }
+
+/* Find in the note: a small bar that stays at the top of the page while the note scrolls. */
+.cm-editor .cm-panels { background: none; color: inherit; border: 0; z-index: 5; }
+.cm-editor .cm-panels-top { border-bottom: 0; display: flex; justify-content: flex-end; pointer-events: none; }
+.cm-editor .find-bar {
+  pointer-events: auto; display: flex; align-items: center; gap: 2px; margin: 8px 0; padding: 4px 4px 4px 10px;
+  background: var(--bg); border-radius: var(--radius-md); box-shadow: var(--shadow-pop); font-family: var(--font-ui); font-size: var(--text-small);
+}
+.cm-editor .find-bar input { width: 200px; height: 26px; border: 0; outline: 0; background: none; color: var(--fg); font: inherit; }
+.cm-editor .find-bar .find-count { min-width: 64px; padding: 0 6px; text-align: right; color: var(--fg-3); font-size: var(--text-caption); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cm-editor .find-bar.none .find-count { color: var(--danger, #d14343); }
+.cm-editor .find-bar button { width: 26px; height: 26px; display: grid; place-items: center; border-radius: var(--radius-sm); color: var(--fg-2); font-size: 14px; line-height: 1; }
+.cm-editor .find-bar button:hover { background: var(--bg-hover); color: var(--fg); }
+.cm-editor .cm-searchMatch { background: var(--highlight); border-radius: 2px; }
+.cm-editor .cm-searchMatch-selected { background: var(--highlight); box-shadow: 0 0 0 2px var(--accent); }
+
+/* A first heading that only repeats the note's name; the page shows the name above the note. */
+.cm-editor .cm-line.cm-title-twin { display: none; }
+/* A wide table scrolls inside itself; it never makes the note wider than its column. */
+.cm-editor .cm-content { min-width: 0; }
+.cm-editor .cm-table { width: 0; min-width: 100%; }
+.cm-editor .cm-table th, .cm-editor .cm-table td { overflow-wrap: normal; word-break: normal; }
+.cm-editor .cm-line.cm-html, .cm-editor .cm-html-tag { font-family: var(--font-mono); font-size: 0.88em; color: var(--fg-2); }
+.cm-editor .cm-line.cm-html { background: var(--code-bg); padding: 0 12px; }
+.cm-editor .cm-html *, .cm-editor .cm-html-tag * { color: inherit !important; }

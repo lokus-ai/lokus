@@ -67,6 +67,8 @@ export function formatKeys(keys: string): string {
     .join(isMac ? "" : "+");
 }
 
+const OPENS_A_BOX = new Set(["palette.commands", "palette.notes", "search.open", "note.headings", "note.find", "tab.new"]);
+
 /** App-wide shortcuts. Editor shortcuts live in the editor's own keymap. */
 export function installShortcuts(): () => void {
   const onKey = (e: KeyboardEvent) => {
@@ -80,7 +82,9 @@ export function installShortcuts(): () => void {
         if (!enabled) e.preventDefault();
         // WebKit consumes Control-Tab for focus navigation before the native menu sees it.
         // Handle that chord here and cancel the native default, still running only once.
-        else if (isMac && (c.id === "tab.next" || c.id === "tab.previous")) {
+        // A box that opens for typing opens here too, within the keystroke: sent round by the
+        // menu it opened a moment later, and the keys typed meanwhile went into the note.
+        else if ((isMac && (c.id === "tab.next" || c.id === "tab.previous")) || OPENS_A_BOX.has(c.id)) {
           e.preventDefault();
           void runCommand(c.id);
         }
