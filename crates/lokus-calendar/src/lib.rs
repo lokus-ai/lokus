@@ -12,6 +12,7 @@ mod microsoft;
 pub mod model;
 pub mod notes;
 mod provider;
+mod rich;
 pub mod store;
 pub mod sync;
 pub mod team;

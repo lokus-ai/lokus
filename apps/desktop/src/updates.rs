@@ -218,8 +218,11 @@ pub fn app_about(app: AppHandle) -> Value {
 /// Open a web page in the person's own browser. Only real web addresses.
 #[tauri::command]
 pub fn open_web(url: String) -> Result<(), Value> {
-    if !url.starts_with("https://") {
-        return Err(fail("not_web", "That is not a secure web address."));
+    let scheme = url.split(':').next().unwrap_or("").to_ascii_lowercase();
+    if !(["https", "http"].contains(&scheme.as_str()) && url[scheme.len()..].starts_with("://")
+        || scheme == "mailto" && url.len() > 7)
+    {
+        return Err(fail("not_web", "That is not a web address."));
     }
     open::that(&url).map_err(|e| fail("no_browser", format!("Could not open your browser: {e}")))
 }

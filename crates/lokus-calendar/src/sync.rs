@@ -8,7 +8,7 @@ use std::path::Path;
 use chrono::{Duration, TimeZone, Utc};
 use serde_json::{json, Value};
 
-use crate::model::{differ, key, now, split, stamp, time, Event, Result};
+use crate::model::{change_guests, differ, key, now, split, stamp, time, Event, Provider, Result};
 use crate::provider::{self, Change};
 use crate::store::{Queued, Store};
 
@@ -82,7 +82,24 @@ async fn applied(dir: &Path, q: &Queued) -> Result<bool> {
             // Guests: what this change did is there. The ones it added or made optional or
             // required are so, and the ones it removed are gone. What someone else did to the
             // other guests meanwhile does not make it unsent.
-            if let Ok(was) =
+            if let Some(change) = [&q.body["series"], &q.body["delta"]]
+                .into_iter()
+                .find(|c| c.is_object())
+            {
+                // Kept as what it does to the list: it is there when doing it again to the
+                // provider's list changes nothing. The date it was made from may not show it.
+                let listed = |l: &[crate::model::Guest]| -> Vec<(String, bool)> {
+                    l.iter()
+                        .map(|g| (g.email.to_lowercase(), g.optional))
+                        .collect()
+                };
+                let mut after = theirs.guests.clone();
+                change_guests(&mut after, change);
+                still.retain(|c| c != "guests");
+                if listed(&after) != listed(&theirs.guests) {
+                    still.push("guests".to_string());
+                }
+            } else if let Ok(was) =
                 serde_json::from_value::<Vec<(String, bool)>>(q.body["was"]["guests"].clone())
             {
                 let find = |e: &Event, who: &str| {
@@ -173,14 +190,142 @@ async fn send(dir: &Path, q: &Queued) -> Result<()> {
                     .repeat
                     .or(q.body["was"]["repeat"].as_str().map(str::to_string));
             }
+            // An "all events" guest change: for the dates that keep a list apart from the series'.
+            let mut apart = None;
             if changed.iter().any(|c| c == "guests") {
                 // The provider replaces the whole guest list, so each guest goes back with the
                 // answer the provider holds this moment (for "all events", the series' own).
                 let now = provider::get(&account, calendar, &target).await?;
+                if series.is_some() {
+                    // "All events": the change goes to the series' own list. Who was added
+                    // joins it, who was taken off leaves it; a guest of this date alone is not
+                    // invited to the rest, and the series' other guests stay. What the change
+                    // does is kept with it; one queued before that was is read from how this
+                    // date's list changed.
+                    let was: Vec<(String, bool)> =
+                        serde_json::from_value(q.body["was"]["guests"].clone()).unwrap_or_default();
+                    let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
+                    let here = std::mem::take(&mut event.guests);
+                    let change = if q.body["series"].is_object() {
+                        q.body["series"].clone()
+                    } else {
+                        let before =
+                            |g: &crate::model::Guest| was.iter().find(|w| same(&w.0, &g.email));
+                        json!({
+                            "added": here.iter().filter(|g| before(g).is_none()).collect::<Vec<_>>(),
+                            "removed": was.iter()
+                                .filter(|w| !here.iter().any(|g| same(&g.email, &w.0)))
+                                .map(|w| w.0.as_str())
+                                .collect::<Vec<_>>(),
+                            "roles": here.iter()
+                                .filter(|g| before(g).is_some_and(|w| w.1 != g.optional))
+                                .map(|g| (g.email.as_str(), g.optional))
+                                .collect::<Vec<_>>(),
+                        })
+                    };
+                    event.guests.clone_from(&now.guests);
+                    change_guests(&mut event.guests, &change);
+                    // The dates that keep a list of their own get the same change.
+                    apart = Some((
+                        change,
+                        now.guests
+                            .iter()
+                            .map(|n| n.email.clone())
+                            .collect::<Vec<_>>(),
+                    ));
+                } else if q.body["delta"].is_object() {
+                    // A date's own list after a change to its series: the change is made to
+                    // the list the provider holds now, so two of them in a row both stay.
+                    event.guests.clone_from(&now.guests);
+                    change_guests(&mut event.guests, &q.body["delta"]);
+                    let listed = |e: &Event| -> Vec<(String, bool)> {
+                        e.guests
+                            .iter()
+                            .map(|g| (g.email.clone(), g.optional))
+                            .collect()
+                    };
+                    if listed(&event) == listed(&now) {
+                        // Nothing of it to make on this date: nothing is sent for it.
+                        return Ok(());
+                    }
+                }
                 for g in &mut event.guests {
                     if let Some(n) = now.guests.iter().find(|n| n.email == g.email) {
                         g.reply.clone_from(&n.reply);
                     }
+                }
+            }
+            if account.provider == Provider::Google && q.body["apart"] != true {
+                if let Some((change, whole)) = apart {
+                    // A date with guests of its own does not follow the series' list: the
+                    // change is made there too, as a change of its own waiting behind this one,
+                    // without a second email (the series' send tells who it has to). Queued
+                    // once, before the series is sent: it survives a failure or the app closing,
+                    // and is sent like any other change, each guest with the answer the provider
+                    // holds then.
+                    let store = Store::open(dir)?;
+                    let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
+                    let listed = |e: &Event| -> Vec<(String, bool)> {
+                        e.guests
+                            .iter()
+                            .map(|g| (g.email.clone(), g.optional))
+                            .collect()
+                    };
+                    // Each date is compared with the series as it is kept here (what most of
+                    // its dates carry), not with the provider's list of this moment: the dates
+                    // kept here have not been read again since an earlier change.
+                    let whole: Vec<String> = store
+                        .series_whole(&event)?
+                        .map_or(whole, |w| w.0.iter().map(|g| g.email.clone()).collect());
+                    let own = |e: &Event| {
+                        e.guests.len() != whole.len()
+                            || e.guests
+                                .iter()
+                                .any(|g| !whole.iter().any(|w| same(w, &g.email)))
+                    };
+                    let mut dates = Vec::new();
+                    // The opened date: whether it keeps a list of its own was seen when the
+                    // change was made; for one queued before that was kept, from its list then.
+                    let apart = change["own"].as_bool().unwrap_or_else(|| {
+                        q.body["was"]["guests"].as_array().is_some_and(|was| {
+                            was.len() != whole.len()
+                                || was.iter().any(|w| {
+                                    !whole
+                                        .iter()
+                                        .any(|n| same(n, w[0].as_str().unwrap_or_default()))
+                                })
+                        })
+                    });
+                    if apart {
+                        dates.push((
+                            q.key.clone(),
+                            q.body["event"].clone(),
+                            q.body["was"]["guests"].clone(),
+                        ));
+                    }
+                    for mut date in store.series_dates(&event)? {
+                        if date.key == q.key || !own(&date) {
+                            continue;
+                        }
+                        // Whether or not the list kept here shows it: the change is made on
+                        // the list the provider holds when this is sent.
+                        let was = json!(listed(&date));
+                        change_guests(&mut date.guests, &change);
+                        dates.push((date.key.clone(), json!(date), was));
+                    }
+                    for (key, date, was) in dates {
+                        store.queue(
+                            &q.account,
+                            &key,
+                            "update",
+                            &json!({ "event": date, "scope": "this", "changed": ["guests"],
+                                "was": { "guests": was }, "after": q.n, "delta": change }),
+                            false,
+                        )?;
+                    }
+                    let mut body = q.body.clone();
+                    body["apart"] = json!(true);
+                    store.set_body(q.n, &body)?;
                 }
             }
             let made =
@@ -288,6 +433,8 @@ pub async fn run(dir: &Path) -> Result<Value> {
     }
     let _one = RUNNING.lock().await;
     let (mut sent, mut refused, mut read, mut offline) = (0, 0, 0, false);
+    // A change got no answer in time (the network coming or going): tried again soon.
+    let mut unanswered = false;
     let mut problems: Vec<Value> = Vec::new();
     let mut stuck: Vec<String> = Vec::new();
     // One at a time, read afresh each time: sending a new event gives it the provider's id, and
@@ -305,7 +452,12 @@ pub async fn run(dir: &Path) -> Result<Value> {
         }
         seen.push(q.n);
         // A change the provider refused stays, with why; later changes to that event wait behind it.
-        if q.error.is_some() || stuck.contains(&q.key) {
+        // So does one that follows a change still waiting (a date's own guest list, after the
+        // series').
+        let follows = q.body["after"].as_i64().is_some_and(|n| {
+            Store::open(dir).is_ok_and(|s| s.waiting().is_ok_and(|w| w.iter().any(|w| w.n == n)))
+        });
+        if q.error.is_some() || follows || stuck.contains(&q.key) {
             stuck.push(q.key.clone());
             continue;
         }
@@ -358,6 +510,7 @@ pub async fn run(dir: &Path) -> Result<Value> {
                 // an id of ours, so the provider cannot make it twice.
                 Store::open(dir)?.untake(q.n)?;
                 stuck.push(q.key.clone());
+                unanswered = true;
             }
             Err(e) => {
                 refused += 1;
@@ -395,6 +548,6 @@ pub async fn run(dir: &Path) -> Result<Value> {
     }
     Ok(
         json!({ "sent": sent, "refused": refused, "waiting": store.waiting()?.len(), "read": read,
-        "offline": offline, "problems": problems }),
+        "offline": offline, "unanswered": unanswered, "problems": problems }),
     )
 }

@@ -333,9 +333,19 @@ export function typedClock(text: string): number | null {
   return h > 23 || min > 59 ? null : h * 60 + min;
 }
 
-/** The six weeks a month is shown in, Monday first: each day's midnight in `zone`. */
+/** The first day of a week where the person lives, as a weekday number (0 Sunday, 1 Monday): the week and the small month both start on it. */
+export const WEEK_STARTS = (() => {
+  try {
+    const locale = new Intl.Locale(navigator.language) as Intl.Locale & { getWeekInfo?: () => { firstDay: number }; weekInfo?: { firstDay: number } };
+    return ((locale.getWeekInfo?.() ?? locale.weekInfo)?.firstDay ?? 1) % 7;
+  } catch {
+    return 1;
+  }
+})();
+
+/** The six weeks a month is shown in, from the day the week starts on: each day's midnight in `zone`. */
 export function monthDays(month: number, zone: string): number[] {
-  const first = addDays(month, -((weekday(month + DAY / 2, zone) + 6) % 7), zone);
+  const first = addDays(month, -((weekday(month + DAY / 2, zone) - WEEK_STARTS + 7) % 7), zone);
   return Array.from({ length: 42 }, (_, i) => addDays(first, i, zone));
 }
 

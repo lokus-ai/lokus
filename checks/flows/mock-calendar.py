@@ -12,7 +12,8 @@ would have been emailed. /_ctl?offline=1|0 makes it unreachable; /_ctl?log=1 ret
 (the change itself is made at once, as a slow provider does); /_ctl?fail=500 (or 429, with &after=3
 for Retry-After) refuses the next change that way without making it (&made=1: makes it, then
 answers that way; &also=someone@acme.test: someone else invites that person in between); /_ctl?drop=1 makes the next
-change and then closes the connection with no answer. It proves the app's side only: it is not the real services.
+change and then closes the connection with no answer; &skip=1 lets one change through first, untouched;
+/_ctl?cut=1 makes it unreachable once one more change has been answered. It proves the app's side only: it is not the real services.
 """
 import base64, hashlib, json, os, re, sys, threading, time, uuid
 from datetime import datetime, timedelta, timezone
@@ -192,6 +193,7 @@ def g_out(e, me):
         o["attendees"] = [{"email": a["email"], "displayName": a["name"], "optional": a["optional"], "responseStatus": a["response"], **({"self": True} if a["email"] == me else {}), **({"organizer": True} if a["email"] == e["owner"] else {})} for a in e["attendees"]]
     if e["meet"]:
         o["hangoutLink"] = e["meet"]; o["conferenceData"] = {"conferenceSolution": {"name": "Google Meet"}, "entryPoints": [{"entryPointType": "video", "uri": e["meet"]}]}
+    if e.get("guestsCanInviteOthers") is False: o["guestsCanInviteOthers"] = False
     if e["rrule"]: o["recurrence"] = [e["rrule"]]
     if e["master"]:
         o["recurringEventId"] = e["master"]; o["originalStartTime"] = {"dateTime": e["original"], "timeZone": e["zone"]}
@@ -214,6 +216,7 @@ def g_in(e, body, me):
                            "response": a.get("responseStatus") or "needsAction"} for a in body["attendees"] or []]  # the list replaces the old one, answers and all
         if e["attendees"] and not any(a["email"] == e["owner"] for a in e["attendees"]):
             e["attendees"].insert(0, {"email": e["owner"], "name": PEOPLE[e["owner"]][0], "optional": False, "response": "accepted"})
+    if "guestsCanInviteOthers" in body: e["guestsCanInviteOthers"] = bool(body["guestsCanInviteOthers"])
     if "recurrence" in body: e["rrule"] = (body["recurrence"] or [None])[0]
     if "conferenceData" in body:
         e["meet"] = f"https://meet.google.com/{uuid.uuid4().hex[:3]}-{uuid.uuid4().hex[:4]}-{uuid.uuid4().hex[:3]}" if (body["conferenceData"] or {}).get("createRequest") else (e["meet"] if body["conferenceData"] else None)
@@ -310,6 +313,8 @@ class H(BaseHTTPRequestHandler):
                 if "fail" in q: S["fail"] = [int(q["fail"]), q.get("after"), q.get("made") == "1"]
                 if "also" in q: S["also"] = q["also"]
                 if "drop" in q: S["drop"] = q["drop"] == "1"
+                if "skip" in q: S["skip"] = int(q["skip"])
+                if "cut" in q: S["cut"] = int(q["cut"])
                 if "reset" in q:
                     S = fresh()
                     if LOG: open(LOG, "w").close()
@@ -329,10 +334,15 @@ class H(BaseHTTPRequestHandler):
             me = self.who(); self.entry["as"] = me
             global AS_TEXT
             AS_TEXT = 'outlook.body-content-type="text"' in self.headers.get("prefer", "")
-            if method != "GET" and "/events" in u.path and S.get("delay"):
-                self.late, S["delay"] = S["delay"], 0; self.entry["late"] = self.late
             change = method != "GET" and "/events" in u.path
-            if change and S.get("fail") and S["fail"][2:] == [True]:
+            if change and S.get("cut"):
+                S["cut"] -= 1; S["offline"] = S["cut"] == 0
+            skipped = change and S.get("skip", 0) > 0
+            if skipped: S["skip"] -= 1
+            elif change and S.get("delay"):
+                self.late, S["delay"] = S["delay"], 0; self.entry["late"] = self.late
+            if skipped: pass
+            elif change and S.get("fail") and S["fail"][2:] == [True]:
                 self.failed, S["fail"] = S["fail"][0], None; self.late = -1; self.entry["made_then"] = self.failed
             elif change and S.get("fail"):
                 (code, after), S["fail"] = S["fail"][:2], None; self.entry["status"] = code; save()
@@ -340,7 +350,7 @@ class H(BaseHTTPRequestHandler):
                 self.send_response(code); self.send_header("content-type", "application/json"); self.send_header("content-length", str(len(data)))
                 if after: self.send_header("retry-after", after)
                 self.end_headers(); self.wfile.write(data); record(self.entry); return
-            if change and S.get("drop"):
+            if change and not skipped and S.get("drop"):
                 S["drop"] = False; self.late = -1; self.entry["dropped"] = True
             try:
                 parts = [p for p in u.path.split("/") if p]
@@ -459,8 +469,13 @@ class H(BaseHTTPRequestHandler):
                 before = json.loads(json.dumps(e))
                 if e["owner"] != me:
                     # A guest may only change their own reply.
+                    # and, where the organiser allows it, invite more people: the new ones get the email.
+                    was = {a["email"] for a in e["attendees"]}
+                    more = [a["email"] for a in body.get("attendees") or [] if a["email"] not in was]
+                    if more and e.get("guestsCanInviteOthers") is False:
+                        return self.out(403, {"error": {"code": 403, "message": "Forbidden"}})
                     if "attendees" in body: g_in(e, {"attendees": body["attendees"]}, me)
-                    bump(e); self.entry["mail"] = [e["owner"]] if notify else []
+                    bump(e); self.entry["mail"] = (more if more else [e["owner"]]) if notify else []
                     return self.out(200, g_out(e, me))
                 g_in(e, body, me); retime(e, before); bump(e)
                 self.entry["mail"] = mailed(e, me) if notify else []

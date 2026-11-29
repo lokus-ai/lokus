@@ -30,6 +30,7 @@ export const CALENDAR: Record<string, (i: Record<string, unknown>) => string> = 
   calendar_sync: () => "Checking your calendars",
   calendar_busy: () => "Looking at when people are busy",
   calendar_team: () => "Looking at the team's availability",
+  calendar_people: () => "Looking at who you meet",
   calendar_find_time: () => "Finding a time",
   calendar_briefing: () => "Reading the day's events",
 };

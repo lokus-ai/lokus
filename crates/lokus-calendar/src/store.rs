@@ -10,7 +10,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::model::{now, stamp, Account, Calendar, Event, Provider, Result};
+use crate::model::{now, stamp, Account, Calendar, Event, Guest, Provider, Result};
 
 pub const FILE: &str = "calendar.sqlite";
 
@@ -26,6 +26,10 @@ pub struct Held {
     /// `this` or `all`, for a repeating event.
     #[serde(default)]
     pub scope: String,
+    /// For `all`: what the change does to the series' own guests and notes, which the date it
+    /// was made from may not show (`added`, `removed`, `roles`, `notes`). Null when nothing.
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub series: Value,
 }
 
 /// A change on its way to a provider.
@@ -411,6 +415,49 @@ impl Store {
         }
     }
 
+    /// Everyone met in the events kept here (guests and organisers), most often met first; each address once, with the name it came with. Nothing is kept for this: it is read out of the events.
+    pub fn people(&self) -> Result<Vec<(String, String, u32)>> {
+        let mine: Vec<String> = self
+            .accounts()?
+            .into_iter()
+            .map(|a| a.email.to_lowercase())
+            .collect();
+        let mut seen: std::collections::HashMap<String, (String, u32)> = Default::default();
+        let mut q = self.db.prepare("SELECT json FROM events")?;
+        for json in q.query_map([], |r| r.get::<_, String>(0))? {
+            let Ok(event) = serde_json::from_str::<Event>(&json?) else {
+                continue;
+            };
+            let organizer = (event.organizer.clone(), String::new());
+            let guests = event
+                .guests
+                .iter()
+                .map(|g| (g.email.clone(), g.name.clone()));
+            for (email, name) in guests.chain([organizer]) {
+                let email = email.trim().to_lowercase();
+                // A calendar's own address (a room, a shared calendar) is not a person to invite.
+                if !email.contains('@')
+                    || email.ends_with("calendar.google.com")
+                    || mine.contains(&email)
+                {
+                    continue;
+                }
+                let entry = seen.entry(email).or_default();
+                entry.1 += 1;
+                if entry.0.is_empty() {
+                    entry.0 = name;
+                }
+            }
+        }
+        let mut out: Vec<(String, String, u32)> = seen
+            .into_iter()
+            .map(|(email, (name, met))| (email, name, met))
+            .collect();
+        out.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
+        out.truncate(500);
+        Ok(out)
+    }
+
     /// Events that touch [from, to), from every calendar that is not hidden.
     pub fn events(&self, from: &str, to: &str, with_hidden: bool) -> Result<Vec<Event>> {
         let hidden: Vec<(String, String)> = self
@@ -580,7 +627,41 @@ impl Store {
             .any(|e| !e.guests.is_empty()))
     }
 
-    fn series_dates(&self, like: &Event) -> Result<Vec<Event>> {
+    /// The series' own guests and notes, as far as they can be told here: the ones most of its
+    /// dates read so far carry. A date changed on its own differs and is outvoted.
+    pub fn series_whole(&self, like: &Event) -> Result<Option<(Vec<Guest>, String)>> {
+        let dates = self.series_dates(like)?;
+        let names = |e: &Event| {
+            let mut who: Vec<String> = e.guests.iter().map(|g| g.email.to_lowercase()).collect();
+            who.sort();
+            who
+        };
+        let most = |of: Vec<String>| {
+            let mut counts: Vec<(String, usize)> = Vec::new();
+            for one in of {
+                match counts.iter_mut().find(|(c, _)| *c == one) {
+                    Some((_, n)) => *n += 1,
+                    None => counts.push((one, 1)),
+                }
+            }
+            // The first of the most common: ties go to the earlier one read.
+            let top = counts.iter().map(|c| c.1).max()?;
+            counts.into_iter().find(|c| c.1 == top).map(|c| c.0)
+        };
+        let Some(list) = most(dates.iter().map(|e| names(e).join("\n")).collect()) else {
+            return Ok(None);
+        };
+        let notes = most(dates.iter().map(|e| e.description.clone()).collect());
+        let guests = dates
+            .iter()
+            .find(|e| names(e).join("\n") == list)
+            .map(|e| e.guests.clone())
+            .unwrap_or_default();
+        Ok(Some((guests, notes.unwrap_or_default())))
+    }
+
+    /// The dates of a series read so far.
+    pub fn series_dates(&self, like: &Event) -> Result<Vec<Event>> {
         let mut q = self
             .db
             .prepare("SELECT json FROM events WHERE account = ?1 AND calendar = ?2")?;
@@ -829,6 +910,12 @@ impl Store {
     pub fn drop_refused(&self, key: &str) -> Result<bool> {
         let refused = i64::from(self.is_refused(key)?);
         if refused > 0 {
+            // With them, the changes other dates were to get once one of these was sent.
+            self.db.execute(
+                "DELETE FROM outbox WHERE json_extract(body, '$.after') IN
+                   (SELECT n FROM outbox WHERE key = ?1)",
+                [key],
+            )?;
             self.db
                 .execute("DELETE FROM outbox WHERE key = ?1", [key])?;
         }

@@ -200,6 +200,8 @@ export function Grid({ days, zone, events, selected, fresh, overlays, zoneLabel,
   const ghost = drag && (drag.kind === "new" || drag.moved) ? outcome(drag) : null;
   const shown = ghost && drag?.event ? events.map((e) => (e.key === drag.event!.key ? { ...e, start: stamp(ghost[0]), end: stamp(ghost[1]) } : e)) : events;
   const today = dayStart(now, zone);
+  /** Where the time now is drawn down the day, while today is among the days shown. */
+  const nowTop = days.includes(today) ? Math.round(minutesInto(now, today, zone) * PX) : null;
   // Whole-day events: one bar each across the days it covers, in as few rows as they fit in.
   const dates = days.map((day) => dateOf(day + DAY / 2, zone));
   const rows: number[] = [];
@@ -274,8 +276,14 @@ export function Grid({ days, zone, events, selected, fresh, overlays, zoneLabel,
             // Not one or two letters alone on the next line ("Roadma", "p"): the break moves back so three go on.
             const alone = left[0].length - part.length;
             if (!ends && alone > 0 && alone < 3 && part.length >= 6 - alone) part = part.slice(0, alone - 3);
+            // A hyphen the word has is where it breaks, and it stays at the end of its line, never the start of the next ("Team-", "Planung").
+            const own = part.lastIndexOf("-");
+            if (!ends && own >= 2 && own < part.length - 1) part = part.slice(0, own + 1);
+            else if (!ends && [...left[0]][part.length] === "-") part.push("-");
             const rest = [...left[0]].slice(part.length).join("");
-            rows.push(`${part.join("")}${!ends && rest && /[\p{L}\p{N}]$/u.test(part.join("")) && /^[\p{L}\p{N}]/u.test(rest) ? "-" : ""}`);
+            // Scripts written without spaces break anywhere and take no hyphen.
+            const joins = (c: string) => /[\p{L}\p{N}]/u.test(c) && !/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(c);
+            rows.push(`${part.join("")}${!ends && rest && joins(part[part.length - 1]) && joins([...rest][0]) ? "-" : ""}`);
             left[0] = rest;
             if (!left[0]) left.shift();
           }
@@ -360,11 +368,18 @@ export function Grid({ days, zone, events, selected, fresh, overlays, zoneLabel,
         <div className="cal-hours" ref={hours} style={{ height: 24 * HOUR }}>
           <div className="cal-gutter">
             {Array.from({ length: 23 }, (_, h) => (
-              <span key={h} style={{ top: (h + 1) * HOUR }}>
+              // An hour's label gives way to the time now when the two would touch.
+              <span key={h} style={{ top: (h + 1) * HOUR, visibility: nowTop !== null && Math.abs(nowTop - (h + 1) * HOUR) < 12 ? "hidden" : undefined }}>
                 {hourName(h + 1)}
               </span>
             ))}
+            {nowTop !== null && (
+              <b className="cal-now-at" style={{ top: nowTop }}>
+                {clock(now, zone)}
+              </b>
+            )}
           </div>
+          {nowTop !== null && <div className="cal-now-week" style={{ top: nowTop }} />}
           {days.map((day, i) => {
             const next = days[i + 1] ?? addDays(day, 1, zone);
             return (
@@ -449,7 +464,7 @@ export function Grid({ days, zone, events, selected, fresh, overlays, zoneLabel,
                     {clock(ghost[0], zone)} – {clock(ghost[1], zone)}
                   </div>
                 )}
-                {day === today && <div className="cal-now" style={{ top: Math.round(minutesInto(now, day, zone) * PX) }} />}
+                {day === today && nowTop !== null && <div className="cal-now" style={{ top: nowTop }} />}
               </div>
             );
           })}
