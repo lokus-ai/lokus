@@ -80,6 +80,8 @@ export interface CalEvent {
   /** An invitation that has never been sent. */
   unsent: boolean;
   changes: string[];
+  /** Guests typed here and not sent yet. */
+  added: string[];
   /** On its way to the provider (offline, or not sent this minute yet). */
   queued: boolean;
   error: string | null;

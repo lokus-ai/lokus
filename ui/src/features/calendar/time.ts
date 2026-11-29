@@ -18,7 +18,7 @@ function format(zone: string): Intl.DateTimeFormat {
 }
 
 /** The wall clock in `zone` at an instant, as if it were UTC. */
-function wall(at: number, zone: string): number {
+export function wall(at: number, zone: string): number {
   const p: Record<string, number> = {};
   for (const part of format(zone).formatToParts(at)) if (part.type !== "literal") p[part.type] = Number(part.value);
   return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);

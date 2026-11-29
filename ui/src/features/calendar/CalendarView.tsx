@@ -358,7 +358,7 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
     setDraft({
       key: DRAFT, account: home.account, calendar: home.id, id: DRAFT, uid: "", title: "", start, end, all_day: allDay, zone, location: "", description: "",
       guests: guest ? [{ email: guest, name: member?.name ?? "", optional: false, reply: "needsAction" }] : [],
-      organizer: "", mine: true, guests_can_invite: false, reply: "", meeting: null, want_meeting: false, repeat: null, series: null, link: "", pending: false, unsent: false, changes: [], queued: false, error: null, note: null,
+      organizer: "", mine: true, guests_can_invite: false, reply: "", meeting: null, want_meeting: false, repeat: null, series: null, link: "", pending: false, unsent: false, changes: [], added: [], queued: false, error: null, note: null,
     });
     draftId.current = unsavedId = crypto.randomUUID().replace(/-/g, "");
     setSelected(DRAFT);
@@ -872,7 +872,7 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
             </button>
           </div>
         )}
-        <Grid days={days} zone={zone} zoneLabel={offsetName(zone, days[0])} events={shown} selected={selected} fresh={fresh} overlays={overlays} colorOf={colorOf} onSelect={select} onNew={(...at) => Date.now() - goneAt.current > 500 && startDraft(...at)} onMove={(e, start, end) => void act("calendar.event.update", { key: e.key, scope: "this", start, end })} />
+        <Grid days={days} zone={zone} zoneLabel={offsetName(zone, days[0])} events={shown} selected={selected} fresh={fresh} overlays={overlays} colorOf={colorOf} onSelect={select} onNew={(...at) => Date.now() - goneAt.current > 500 && startDraft(...at)} onMove={(e, shift) => void act("calendar.event.update", { key: e.key, scope: "this", shift })} />
       </section>
 
       {(panel ? beside : wide) && <div className="cal-edge panel" role="separator" aria-orientation="vertical" aria-label="Resize the event" title="Drag to resize. Double-click to put back." {...resize("panel")} />}

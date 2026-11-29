@@ -81,31 +81,247 @@ pub fn kept(was: &str, typed: &str) -> String {
     if !looks_like_html(was) {
         return typed.to_string();
     }
-    let parts = pieces(was);
+    let parts = leaves(was);
+    let before = |i: usize| if i > 0 { parts[i - 1].sep } else { "\n\n" };
     let (mut rest, mut head, mut tail) = (typed, 0, parts.len());
     while head < tail {
-        match rest.strip_prefix(parts[head].1.as_str()) {
+        match rest.strip_prefix(parts[head].said.as_str()) {
             Some("") => rest = "",
-            Some(after) if after.starts_with("\n\n") => rest = &after[2..],
+            Some(after) if after.starts_with(parts[head].sep) => {
+                rest = &after[parts[head].sep.len()..];
+            }
             _ => break,
         }
         head += 1;
     }
     while tail > head {
-        match rest.strip_suffix(parts[tail - 1].1.as_str()) {
+        match rest.strip_suffix(parts[tail - 1].said.as_str()) {
             Some("") => rest = "",
-            Some(before) if before.ends_with("\n\n") => rest = &before[..before.len() - 2],
+            Some(left) if left.ends_with(before(tail - 1)) => {
+                rest = &left[..left.len() - before(tail - 1).len()];
+            }
             _ => break,
         }
         tail -= 1;
     }
-    let same = |from: &[(String, String)]| from.iter().map(|p| p.0.as_str()).collect::<String>();
+    let mid = &parts[head..tail];
+    let first_of_piece =
+        |i: usize| i == 0 || parts.get(i).is_none_or(|l| l.piece != parts[i - 1].piece);
+    if mid.iter().any(|l| l.cell) {
+        // What was changed inside a table is written cell by cell, so the table stays one:
+        // each changed cell is found by the marks that stand between the cells.
+        let mut anew: Vec<String> = Vec::new();
+        let mut left = rest;
+        for (i, leaf) in mid.iter().enumerate() {
+            let cut = if i + 1 == mid.len() {
+                Some(left.len())
+            } else {
+                left.find(leaf.sep)
+            };
+            let Some(cut) = cut else { break };
+            anew.push(if leaf.cell {
+                in_cell(&left[..cut], leaf.inline)
+            } else {
+                written(&left[..cut])
+            });
+            left = left.get(cut + leaf.sep.len()..).unwrap_or_default();
+        }
+        if anew.len() == mid.len() {
+            let mut out = was[..mid[0].at.0].to_string();
+            for (i, html) in anew.iter().enumerate() {
+                out.push_str(html);
+                let till = mid.get(i + 1).map_or(mid[i].at.1, |next| next.at.0);
+                out.push_str(&was[mid[i].at.1..till]);
+            }
+            out.push_str(&was[mid[mid.len() - 1].at.1..]);
+            return out;
+        }
+    } else if !mid.is_empty() || first_of_piece(head) {
+        let from = mid.first().map_or_else(
+            || parts.get(head).map_or(was.len(), |l| l.whole.0),
+            |l| l.at.0,
+        );
+        let to = mid.last().map_or(from, |l| l.at.1);
+        return format!("{}{}{}", &was[..from], written(rest), &was[to..]);
+    }
+    // Not to be told apart cell by cell (a line put in between two cells, a mark between cells
+    // taken out): the whole pieces that were touched are written anew.
+    let mut wide = rest.to_string();
+    let (low, high) = match (mid.first(), mid.last()) {
+        (Some(a), Some(b)) => (a.piece, b.piece),
+        _ => (parts[head].piece, parts[head].piece),
+    };
+    while head > 0 && parts[head - 1].piece == low {
+        head -= 1;
+        wide = format!("{}{}{wide}", parts[head].said, parts[head].sep);
+    }
+    while tail < parts.len() && parts[tail].piece == high {
+        wide = format!("{wide}{}{}", before(tail), parts[tail].said);
+        tail += 1;
+    }
     format!(
         "{}{}{}",
-        same(&parts[..head]),
-        written(rest),
-        same(&parts[tail..])
+        &was[..parts[head].whole.0],
+        written(&wide),
+        &was[parts[tail - 1].whole.1..]
     )
+}
+
+/// One stretch of Google's HTML that is edited by itself: a top-level piece, or one cell of a
+/// table (or one paragraph in such a cell).
+struct Leaf {
+    /// Where it stands in the HTML.
+    at: (usize, usize),
+    /// The markdown that reads the same.
+    said: String,
+    /// What stands between it and the next one in the field.
+    sep: &'static str,
+    /// Which top-level piece it is of, and where that stands.
+    piece: usize,
+    whole: (usize, usize),
+    cell: bool,
+    /// A cell's words with no paragraph of their own around them.
+    inline: bool,
+}
+
+/// What a cell holds once `typed` was put in it.
+fn in_cell(typed: &str, inline: bool) -> String {
+    let html = written(typed);
+    match html
+        .strip_prefix("<p>")
+        .and_then(|h| h.strip_suffix("</p>"))
+    {
+        Some(words) if inline && !words.contains("<p>") => words.to_string(),
+        _ => html,
+    }
+}
+
+/// Google's HTML as what is edited by itself, in order. A table is its cells when the field's
+/// text for it is exactly theirs with the marks between; otherwise it is one piece like any.
+fn leaves(html_text: &str) -> Vec<Leaf> {
+    let mut out = Vec::new();
+    let mut from = 0;
+    for (n, (piece, said)) in pieces(html_text).into_iter().enumerate() {
+        let to = from + piece.len();
+        let whole = out.len();
+        if let Some(cells) = cells(&piece) {
+            let mut left = said.as_str();
+            for (at, text, inline) in cells {
+                let Some(after) = left.strip_prefix(text.as_str()) else {
+                    left = "?";
+                    break;
+                };
+                let sep = [" | ", "\n\n", "\n"]
+                    .into_iter()
+                    .find(|s| after.starts_with(s))
+                    .unwrap_or("\n\n");
+                left = after.get(sep.len()..).unwrap_or_default();
+                out.push(Leaf {
+                    at: (from + at.0, from + at.1),
+                    said: text,
+                    sep,
+                    piece: n,
+                    whole: (from, to),
+                    cell: true,
+                    inline,
+                });
+            }
+            if left.is_empty() && out.len() > whole {
+                if let Some(last) = out.last_mut() {
+                    last.sep = "\n\n";
+                }
+                from = to;
+                continue;
+            }
+            out.truncate(whole);
+        }
+        out.push(Leaf {
+            at: (from, to),
+            said,
+            sep: "\n\n",
+            piece: n,
+            whole: (from, to),
+            cell: false,
+            inline: false,
+        });
+        from = to;
+    }
+    out
+}
+
+/// A table's cell: where its content stands in the piece, its markdown, whether it is bare words.
+type Cell = ((usize, usize), String, bool);
+
+/// The cells of a piece that is a table, each with where its content stands, the markdown it
+/// reads as and whether it is bare words; a cell that says nothing is left out. None for what
+/// is no table, or holds a table in a table.
+fn cells(piece: &str) -> Option<Vec<Cell>> {
+    const BLOCKS: [&str; 12] = [
+        "p",
+        "div",
+        "ul",
+        "ol",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "blockquote",
+        "pre",
+    ];
+    let mut out = Vec::new();
+    let (mut at, mut tables, mut open, mut blocks) = (0, 0usize, None::<usize>, false);
+    while let Some(lt) = piece[at..].find('<').map(|n| at + n) {
+        if !piece[lt + 1..].starts_with(|c: char| c.is_ascii_alphabetic() || c == '/') {
+            at = lt + 1;
+            continue;
+        }
+        let end = lt + tag_end(&piece[lt..])?;
+        let tag = &piece[lt + 1..end];
+        let name = tag
+            .trim_start_matches('/')
+            .split(|c: char| c.is_whitespace() || c == '/')
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        at = end + 1;
+        let closing = tag.starts_with('/');
+        match name.as_str() {
+            "table" if !closing => {
+                tables += 1;
+                if tables > 1 {
+                    return None;
+                }
+            }
+            "td" | "th" | "tr" | "table" => {
+                if let Some(start) = open.take() {
+                    let inner = &piece[start..lt];
+                    if blocks {
+                        let mut sub = start;
+                        for (html, said) in pieces(inner) {
+                            if !said.is_empty() {
+                                out.push(((sub, sub + html.len()), said, false));
+                            }
+                            sub += html.len();
+                        }
+                    } else {
+                        let said = marked_up(&cleaned(html(inner)));
+                        if !said.is_empty() {
+                            out.push(((start, lt), said, true));
+                        }
+                    }
+                }
+                if !closing && name != "tr" {
+                    open = Some(at);
+                    blocks = false;
+                }
+            }
+            n if open.is_some() && BLOCKS.contains(&n) => blocks = true,
+            _ => {}
+        }
+    }
+    (tables == 1).then_some(out)
 }
 
 /// Google's HTML cut into its top-level pieces, each with the markdown that reads the same.
@@ -448,13 +664,46 @@ fn entity(name: &str) -> Option<char> {
         "quot" => '"',
         "apos" => '\'',
         "nbsp" => ' ',
-        _ => {
-            let code = name.strip_prefix('#')?;
+        _ if name.starts_with('#') => {
+            let code = &name[1..];
             let n = match code.strip_prefix(['x', 'X']) {
                 Some(hex) => u32::from_str_radix(hex, 16).ok()?,
                 None => code.parse().ok()?,
             };
             char::from_u32(n).filter(|c| !c.is_control() || *c == '\n')?
+        }
+        _ => {
+            // The letters and signs of western Europe in the order Unicode has them from
+            // U+00A1, then the punctuation Google's editor writes by name.
+            const LATIN: &str = "iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml";
+            const OTHER: [(&str, char); 22] = [
+                ("ndash", '\u{2013}'),
+                ("mdash", '\u{2014}'),
+                ("lsquo", '\u{2018}'),
+                ("rsquo", '\u{2019}'),
+                ("sbquo", '\u{201a}'),
+                ("ldquo", '\u{201c}'),
+                ("rdquo", '\u{201d}'),
+                ("bdquo", '\u{201e}'),
+                ("dagger", '\u{2020}'),
+                ("bull", '\u{2022}'),
+                ("hellip", '\u{2026}'),
+                ("permil", '\u{2030}'),
+                ("lsaquo", '\u{2039}'),
+                ("rsaquo", '\u{203a}'),
+                ("euro", '\u{20ac}'),
+                ("trade", '\u{2122}'),
+                ("larr", '\u{2190}'),
+                ("rarr", '\u{2192}'),
+                ("minus", '\u{2212}'),
+                ("le", '\u{2264}'),
+                ("ge", '\u{2265}'),
+                ("ne", '\u{2260}'),
+            ];
+            match LATIN.split(' ').position(|n| n == name) {
+                Some(at) => char::from_u32(0xa1 + u32::try_from(at).ok()?)?,
+                None => OTHER.iter().find(|(n, _)| *n == name)?.1,
+            }
         }
     })
 }
@@ -484,6 +733,8 @@ fn decode(text: &str) -> String {
 /// What is being written while the text is walked: the blocks so far, and the marks in force.
 #[derive(Default)]
 struct Writer {
+    /// A table's cell began in the open block: its words are set apart from the ones before.
+    cell: bool,
     blocks: Vec<Block>,
     open: bool,
     mark: Run,
@@ -501,10 +752,20 @@ impl Writer {
     }
     fn end(&mut self) {
         self.open = false;
+        self.cell = false;
     }
     fn text(&mut self, text: &str) {
         if text.is_empty() {
             return;
+        }
+        // The mark between two cells is written with the next cell's first words: a cell that
+        // says nothing, or starts a paragraph of its own, leaves none hanging.
+        if self.open && std::mem::take(&mut self.cell) {
+            if text.trim().is_empty() {
+                self.cell = true;
+                return;
+            }
+            self.text(" | ");
         }
         if !self.open {
             if text.trim().is_empty() {
@@ -669,7 +930,7 @@ fn html(source: &str) -> Vec<Block> {
             // A table reads a row to a line, its cells set apart.
             "td" | "th" => {
                 if !closing && w.open && w.blocks.last().is_some_and(|b| !b.runs.is_empty()) {
-                    w.text(" | ");
+                    w.cell = true;
                 }
             }
             "p" | "div" | "tr" | "table" | "hr" | "section" | "article" => w.end(),
@@ -991,6 +1252,30 @@ mod tests {
         assert_eq!(
             kept(was, &shown.replace("1. c", "1. cc")),
             was.replace("<li>c</li>", "<li>cc</li>")
+        );
+        // Letters and signs written by name read as themselves; untouched, the names stay.
+        let named = "<p>Caf&eacute;&nbsp;&#8211; d&#xE9;j&agrave; &ldquo;vu&rdquo; &hellip; &euro;5 &unknown; R&D</p><p>x</p>";
+        assert_eq!(source(named), "Caf\u{e9} \u{2013} d\u{e9}j\u{e0} \u{201c}vu\u{201d} \u{2026} \u{20ac}5 &unknown; R&D\n\nx");
+        assert_eq!(kept(named, &source(named)), named);
+        assert_eq!(
+            kept(named, &source(named).replace("\n\nx", "\n\ny")),
+            named.replace("<p>x</p>", "<p>y</p>")
+        );
+        // A word changed in one cell: the table stays a table and every other cell its bytes.
+        let table = "<p>Top</p><table border=\"1\"><tr><th style=\"x\">Owner</th><td><p>Ana &amp; <b>Bo</b></p><p>Second</p></td></tr><tr><td>When</td><td><font color=\"red\">Mon</font></td></tr></table><p>End</p>";
+        let seen = source(table);
+        assert_eq!(
+            seen,
+            "Top\n\nOwner\n\nAna & **Bo**\n\nSecond\n\nWhen | Mon\n\nEnd"
+        );
+        assert_eq!(kept(table, &seen), table);
+        assert_eq!(
+            kept(table, &seen.replace("Second", "Second line")),
+            table.replace("<p>Second</p>", "<p>Second line</p>")
+        );
+        assert_eq!(
+            kept(table, &seen.replace("When", "Day").replace("Owner", "Who")),
+            table.replace(">When<", ">Day<").replace(">Owner<", ">Who<")
         );
         // Every piece written anew still reads the same.
         let all = kept(was, &format!("{shown}\n\nmore"));

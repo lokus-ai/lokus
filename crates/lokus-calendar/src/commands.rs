@@ -78,6 +78,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec { name: "calendar.account.cancel", about: "Stop waiting for a sign-in that was started and not finished in the browser.", args: &[], writes: true },
     Spec { name: "calendar.account.remove", about: "Disconnect a calendar account and forget its sign-in and local copy.", args: &[("account", "string", "The account, like google:ana@acme.test")], writes: true },
     Spec { name: "calendar.calendars.set", about: "Hide or show a calendar, change its colour, or make it where new events go.", args: &[("account", "string", "The account"), ("calendar", "string", "The calendar's id"), ("hidden", "boolean", "Hide it"), ("color", "string", "A colour like #4f7cff"), ("default", "boolean", "New events go here")], writes: true },
+    Spec { name: "calendar.shift", about: "Where a drag on the week puts an event, without changing it.", args: &[("start", "string", "The event's start"), ("end", "string", "Its end"), ("shift", "object", "{zone, start} minutes along the wall clock for the start, or {zone, end} for the end")], writes: false },
     Spec { name: "calendar.events", about: "The events between two times, from the local copy.", args: &[("from", "string", "Start, like 2026-12-01T00:00:00Z"), ("to", "string", "End")], writes: false },
     Spec { name: "calendar.event.get", about: "One event.", args: &[("key", "string", "The event's key")], writes: false },
     Spec { name: "calendar.event.create", about: "Make an event. With guests it is held until sent (send=true, or calendar.event.send).", args: &[("account", "string", "The account to make it on (default: the default calendar's)"), ("calendar", "string", "The calendar (default: the default calendar)"), ("title", "string", "What it is called"), ("start", "string", "When it starts, like 2026-12-01T15:00:00Z"), ("end", "string", "When it ends"), ("all_day", "boolean", "It takes the whole day"), ("zone", "string", "Its time zone, like Europe/Berlin"), ("location", "string", "Where"), ("description", "string", "Notes for the guests"), ("guests", "array", "Guests: email addresses, or {email, optional}"), ("meeting", "boolean", "Add a meeting link (Google Meet; Teams on a Microsoft account)"), ("repeat", "string", "A repeat rule like RRULE:FREQ=WEEKLY;BYDAY=MO"), ("send", "boolean", "Send the invitation now"), ("notify", "boolean", "Email the guests (default true)")], writes: true },
@@ -156,6 +157,56 @@ fn guests(value: &Value, old: &[Guest]) -> Vec<Guest> {
         .collect()
 }
 
+/// The instant `minutes` further along the wall clock of `zone`. In the hour a clock set back
+/// shows twice, it is the one of the two that is as far from `from` as the clock was moved: a
+/// quarter of an hour down from the second 1:30 is the second 1:45. A time the clock skips is
+/// the instant that much later.
+fn shifted(
+    from: chrono::DateTime<Utc>,
+    minutes: i64,
+    zone: chrono_tz::Tz,
+) -> chrono::DateTime<Utc> {
+    let by = Duration::minutes(minutes);
+    let wall = from.with_timezone(&zone).naive_local() + by;
+    let near = |t: &chrono::DateTime<Utc>| (*t - (from + by)).num_seconds().abs();
+    match zone.from_local_datetime(&wall) {
+        chrono::LocalResult::Single(t) => t.with_timezone(&Utc),
+        chrono::LocalResult::Ambiguous(a, b) => {
+            let (a, b) = (a.with_timezone(&Utc), b.with_timezone(&Utc));
+            if near(&a) <= near(&b) {
+                a
+            } else {
+                b
+            }
+        }
+        chrono::LocalResult::None => from + by,
+    }
+}
+
+/// A drag on the week: so many minutes along the wall clock of the zone the week is drawn in,
+/// for the start (the event keeps its length) or for the end alone.
+fn dragged(
+    start: chrono::DateTime<Utc>,
+    end: chrono::DateTime<Utc>,
+    shift: &Value,
+) -> Result<(chrono::DateTime<Utc>, chrono::DateTime<Utc>)> {
+    let zone: chrono_tz::Tz = shift["zone"]
+        .as_str()
+        .and_then(|z| z.parse().ok())
+        .ok_or_else(|| bad("'shift' needs a time zone like Europe/Berlin"))?;
+    Ok(if let Some(by) = shift["start"].as_i64() {
+        let to = shifted(start, by, zone);
+        (to, to + (end - start))
+    } else if let Some(by) = shift["end"].as_i64() {
+        (
+            start,
+            shifted(end, by, zone).max(start + Duration::minutes(15)),
+        )
+    } else {
+        (start, end)
+    })
+}
+
 /// Lay the given fields over an event.
 fn apply(event: &mut Event, args: &Value) -> Result<()> {
     if let Some(v) = args["title"].as_str() {
@@ -166,6 +217,10 @@ fn apply(event: &mut Event, args: &Value) -> Result<()> {
     }
     if let Some(v) = text(args, "end") {
         event.end = stamp(time(v)?);
+    }
+    if let Some(shift) = args.get("shift").filter(|s| s.is_object()) {
+        let (start, end) = dragged(time(&event.start)?, time(&event.end)?, shift)?;
+        (event.start, event.end) = (stamp(start), stamp(end));
     }
     if let Some(v) = args["all_day"].as_bool() {
         event.all_day = v;
@@ -397,15 +452,30 @@ fn whole(store: &Store, shown: &Event, with_held: bool) -> Result<Option<(Vec<Gu
         None => Value::Null,
     };
     let waiting = store.waiting()?;
+    // What waits to be sent to the series from any of its dates kept here, in the order it was
+    // made: a second date opened offline shows, and builds on, what the first one changed.
+    let calendar = shown.key.rsplit_once('|').map(|k| k.0);
+    let of_series = |q: &&crate::store::Queued| {
+        q.key == shown.key
+            || (q.key.rsplit_once('|').map(|k| k.0) == calendar
+                && q.body["event"]["series"].as_str() == shown.series.as_deref()
+                && q.body["series"].is_object())
+    };
     let changes = waiting
         .iter()
-        .filter(|q| q.key == shown.key)
-        .flat_map(|q| [&q.body["series"], &q.body["delta"]])
-        .chain([&held]);
-    for change in changes.filter(|c| c.is_object()) {
+        .filter(of_series)
+        .flat_map(|q| {
+            let delta = (q.key == shown.key).then_some(&q.body["delta"]);
+            [
+                (&q.body["series"], q.body["event"]["description"].as_str()),
+                (delta.unwrap_or(&Value::Null), None),
+            ]
+        })
+        .chain([(&held, Some(shown.description.as_str()))]);
+    for (change, wrote) in changes.filter(|c| c.0.is_object()) {
         change_guests(&mut guests, change);
         if change["notes"] == true {
-            notes.clone_from(&shown.description);
+            notes = wrote.unwrap_or(&shown.description).to_string();
         }
     }
     Ok(Some((guests, notes)))
@@ -508,29 +578,32 @@ fn update(dir: &Path, args: &Value) -> Result<Value> {
     }
     if !shown.mine {
         // A guest may do one thing to someone else's event: invite more people, when the organiser allows it.
+        // Measured against the event as the provider has it, not as it stands with what she
+        // typed and has not sent: taking back a guest she just put in is hers to do.
+        let was = base.as_ref().unwrap_or(&shown);
         let had = |email: &str| {
-            shown
-                .guests
+            was.guests
                 .iter()
                 .any(|g| g.email.eq_ignore_ascii_case(email))
         };
-        let only_adds = differ(&shown, &event) == ["guests"]
-            && shown.guests.iter().all(|g| {
+        let only_adds = differ(was, &event) == ["guests"]
+            && was.guests.iter().all(|g| {
                 event
                     .guests
                     .iter()
                     .any(|n| n.email.eq_ignore_ascii_case(&g.email) && n.optional == g.optional)
             })
             && event.guests.iter().any(|g| !had(&g.email));
+        let taken_back = held.is_some() && series.is_null() && differ(was, &event).is_empty();
         // Under "All events" the one invited may already be on this date alone: new to the series.
         let adds_to_series = series_adds && differ(&shown, &event).iter().all(|c| c == "guests");
-        if !only_adds && !adds_to_series {
+        if !only_adds && !adds_to_series && !taken_back {
             return Err(CalError::new(
                 "not_yours",
                 "Only the organiser can change this event.",
             ));
         }
-        if !shown.guests_can_invite {
+        if !shown.guests_can_invite && !taken_back {
             return Err(CalError::new(
                 "not_yours",
                 "The organiser has not allowed guests to invite others.",
@@ -977,6 +1050,14 @@ async fn run_one(
                 store.set_setting("default", &format!("{account}|{id}"))?;
             }
             Ok(json!({ "calendars": store.calendars()? }))
+        }
+        "calendar.shift" => {
+            let (start, end) = dragged(
+                time(need(args, "start")?)?,
+                time(need(args, "end")?)?,
+                &args["shift"],
+            )?;
+            Ok(json!({ "start": stamp(start), "end": stamp(end) }))
         }
         "calendar.events" => {
             let (from, to) = (

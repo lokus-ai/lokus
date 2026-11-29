@@ -128,9 +128,10 @@ function Text({ value, placeholder, onCommit, onRest, className, focus, grow, la
 }
 
 /** One property of the event: its icon, then what it is. */
-function Row({ icon, children, top }: { icon?: IconName; children: React.ReactNode; top?: boolean }) {
+/** One row of the panel. `side`: what its tooltips say stands beside it, not over the row below. */
+function Row({ icon, children, top, side }: { icon?: IconName; children: React.ReactNode; top?: boolean; side?: boolean }) {
   return (
-    <div className={`cal-row${top ? " top" : ""}`}>
+    <div className={`cal-row${top ? " top" : ""}`} data-side={side ? "" : undefined}>
       <span className="cal-row-icon">{icon && <Icon name={icon} size={16} />}</span>
       {children}
     </div>
@@ -414,7 +415,7 @@ function Fields(p: Props) {
             </div>
           )}
           {!e.all_day && (
-            <Row icon="globe">
+            <Row icon="globe" side>
               {can ? (
                 <ZonePick value={zoneOf} label={zoneName(zoneOf, start)} at={start} title={own ? `Made in ${e.zone.replace(/_/g, " ")}; the times above are in ${p.zone.replace(/_/g, " ")}` : "The event's time zone"} onChange={(zone) => p.onChange({ zone })} />
               ) : (
@@ -462,7 +463,7 @@ function Fields(p: Props) {
                   <button className="cal-icon" title={copied === g.email ? "Copied" : `Copy ${g.email}`} aria-label={`Copy ${g.email}`} onClick={() => copy(g.email)}>
                     <Icon name={copied === g.email ? "check" : "copy"} size={12} />
                   </button>
-                  {can && (
+                  {(can || (p.scope !== "all" && e.added.includes(g.email))) && (
                     <button className="cal-icon" title="Remove guest" onClick={() => Date.now() - removedAt.current > 500 && ((removedAt.current = Date.now()), guests(e.guests.filter((x) => x.email !== g.email)))}>
                       <Icon name="close" size={12} />
                     </button>
@@ -554,7 +555,7 @@ function Fields(p: Props) {
             {can ? <Text grow live={p.draft} value={e.location} placeholder="Location" onCommit={(location) => p.onChange({ location })} /> : e.location ? <span className="cal-value wrap">{e.location}</span> : <span className="cal-value muted">No location</span>}
           </Row>
           {
-            <Row icon="text" top>
+            <Row icon="text" top side>
               {can && (writing || !e.description || p.draft) ? (
                 <Text key={p.draft ? "d" : writing ? "w" : "e"} grow lines live={p.draft} focus={writing} onRest={() => setWriting(false)} value={p.source ?? e.description} placeholder="Description" onCommit={(description) => (setWriting(false), p.onChange({ description }))} />
               ) : p.rich.length ? (

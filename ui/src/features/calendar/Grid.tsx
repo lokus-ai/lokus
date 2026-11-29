@@ -1,7 +1,7 @@
 /** @part-of ui.calendar */
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type PointerEvent } from "react";
-import type { CalEvent } from "../../bridge/calendar";
-import { addDays, addMinutes, clock, DAY, dateOf, dayLabel, dayStart, MINUTE, minutesInto, place, stamp, weekday } from "./time";
+import { runCalendar, type CalEvent } from "../../bridge/calendar";
+import { addDays, addMinutes, clock, DAY, dateOf, dayLabel, dayStart, MINUTE, minutesInto, place, stamp, wall, weekday } from "./time";
 
 const HOUR = 60;
 const PX = HOUR / 60;
@@ -28,7 +28,8 @@ interface Props {
   onSelect: (key: string) => void;
   /** An empty stretch was dragged out, or something was dropped on it: start a new event there. */
   onNew: (start: string, end: string, guest?: string, allDay?: boolean) => void;
-  onMove: (event: CalEvent, start: string, end: string) => void;
+  /** Moved or made longer by a drag: minutes along the wall clock of `zone`, for the start (the length stays) or for the end. */
+  onMove: (event: CalEvent, shift: { zone: string; start?: number; end?: number }) => void;
 }
 
 interface Drag {
@@ -126,28 +127,51 @@ export function Grid({ days, zone, events, selected, fresh, overlays, zoneLabel,
     const to = at(e);
     if (to.day !== drag.to.day || to.minute !== drag.to.minute) setDrag((held.current = { ...drag, to, moved: true }));
   };
+  /** How far a drag on an event went along the wall clock of `zone`; null when it did not. */
+  const shiftOf = (d: Drag): { zone: string; start?: number; end?: number } | null => {
+    if (d.kind === "move") {
+      const by = (d.to.day - d.from.day) * 24 * 60 + d.to.minute - d.from.minute;
+      return by ? { zone, start: by } : null;
+    }
+    const by = Math.round((wall(when(d.to.day, 0), zone) - wall(Date.parse(d.event!.end), zone)) / MINUTE) + d.to.minute;
+    return by ? { zone, end: by } : null;
+  };
+  // Where a drag puts its event, as Rust works it out: the same answer the save will give, in an hour the clock shows twice too.
+  const [placed, setPlaced] = useState<{ key: string; at: [number, number] } | null>(null);
+  useEffect(() => {
+    if (!drag?.event || !drag.moved) return;
+    const shift = shiftOf(drag);
+    const { key, start, end } = drag.event;
+    if (!shift) return setPlaced({ key, at: [Date.parse(start), Date.parse(end)] });
+    let live = true;
+    void runCalendar<{ start: string; end: string }>("calendar.shift", { start, end, shift }).then((r) => live && setPlaced({ key, at: [Date.parse(r.start), Date.parse(r.end)] }));
+    return () => {
+      live = false;
+    };
+  }, [drag]);
   /** What a drag would make of its event: start and end as instants. */
-  const outcome = (d: Drag): [number, number] => {
+  const outcome = (d: Drag): [number, number] | null => {
     if (d.kind === "new") {
       const [a, b] = d.from.minute <= d.to.minute ? [d.from.minute, d.to.minute] : [d.to.minute, d.from.minute];
       return [when(d.from.day, a), when(d.from.day, b > a ? b : a + 30)];
     }
-    const start = Date.parse(d.event!.start);
-    const end = Date.parse(d.event!.end);
-    if (d.kind === "resize") return [start, Math.max(start + SNAP * MINUTE, when(d.to.day, d.to.minute))];
-    // By the wall clock, as the grid is drawn: an hour down the grid is an hour later on the clock, on a clock-change day too.
-    const shifted = addMinutes(addDays(start, d.to.day - d.from.day, zone), d.to.minute - d.from.minute, zone);
-    return [shifted, shifted + (end - start)];
+    // Until Rust answers for where the pointer is now, the last answer stands.
+    return placed?.key === d.event!.key ? placed.at : null;
   };
   const finish = () => {
     const drag = held.current;
     if (!drag) return;
     held.current = null;
     setDrag(null);
-    const [start, end] = outcome(drag);
-    if (drag.kind === "new") return onNew(stamp(start), stamp(end));
+    setPlaced(null);
+    if (drag.kind === "new") {
+      const [start, end] = outcome(drag)!;
+      return onNew(stamp(start), stamp(end));
+    }
     if (!drag.moved) return onSelect(drag.event!.key);
-    if (start !== Date.parse(drag.event!.start) || end !== Date.parse(drag.event!.end)) onMove(drag.event!, stamp(start), stamp(end));
+    // How far along the wall clock it went; which instant that is, in an hour the clock shows twice too, is Rust's to say.
+    const shift = shiftOf(drag);
+    if (shift) onMove(drag.event!, shift);
   };
 
   /** Arrow keys move between events: up and down through a day, left and right to the nearest in the next day with any. */
