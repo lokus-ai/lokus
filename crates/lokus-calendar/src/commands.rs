@@ -358,11 +358,17 @@ fn held_series(store: &Store, held: &Held) -> Result<Value> {
             .find(|g| g.email.eq_ignore_ascii_case(who))
             .map(|g| g.optional)
     };
-    let now = &held.event.guests;
     let has = |name: &str| held.changed.iter().any(|c| c == name);
     if !has("guests") && !has("description") {
         return Ok(Value::Null);
     }
+    // Only when it changed the guests: its copy of them is otherwise just how they stood then,
+    // and who was invited since is not taken off by it.
+    let now = if has("guests") {
+        &held.event.guests
+    } else {
+        &base.guests
+    };
     Ok(json!({
         "added": now.iter().filter(|g| find(&base.guests, &g.email).is_none()).collect::<Vec<_>>(),
         "removed": base.guests.iter()
