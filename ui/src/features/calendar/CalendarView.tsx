@@ -493,7 +493,7 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   const picked = useRef(selected);
   picked.current = selected;
   /** An event whose Delete was chosen from its menu: deleted as from its panel, once it is the open one. */
-  const toDelete = useRef<string | null>(null);
+  const [toDelete, setToDelete] = useState<string | null>(null);
   const remove = async (notify?: boolean) => {
     if (!current || selected === DRAFT) return select(null);
     // A second click on Delete or on its answer, while the first is at work or waiting for Undo, is the same delete.
@@ -525,11 +525,12 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
     goneAt.current = Date.now();
     select(null);
   };
+  // Asked once, on the draw the choice itself causes, and then forgotten: nothing is left to act on a later draw.
   useEffect(() => {
-    if (!toDelete.current || current?.key !== toDelete.current) return;
-    toDelete.current = null;
-    void remove();
-  });
+    if (!toDelete) return;
+    setToDelete(null);
+    if (current?.key === toDelete) void remove();
+  }, [toDelete]);
   const note = async (shared = false) => {
     if (!current) return;
     try {
@@ -730,8 +731,8 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
       restoreFocus: () => undefined,
       run: (id) => {
         if (id === "copy") return void navigator.clipboard.writeText(e.link).then(() => onNotice("Link copied."), fail);
-        if (id === "delete") toDelete.current = key;
         select(key);
+        if (id === "delete") setToDelete(key);
       },
     });
   };
