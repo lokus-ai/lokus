@@ -133,12 +133,12 @@ div.cal-person { color: var(--fg); }
 .cal-steps { display: inline-flex; }
 
 /* ---- The week. One grid for the day names, the all-day row and the hours, so they line up. ---- */
-.cal-grid { flex: 1; min-height: 0; display: flex; flex-direction: column; --gutter: 56px; }
+.cal-grid { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .cal-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; position: relative; }
 .cal-across { overflow: clip; min-height: 100%; }
 .cal-top { position: sticky; top: 0; z-index: 20; background: var(--bg); box-shadow: 0 1px 0 var(--border); }
 /* The rows hold more days than are seen, the same number either side: they are as much wider than the week, and moved across it as one. The column of hours is moved back by as much, so it stays. */
-.cal-head, .cal-allday, .cal-hours { display: grid; grid-template-columns: var(--gutter) repeat(var(--days), minmax(0, 1fr)); width: calc(var(--gutter) + (100% - var(--gutter)) * var(--days) / var(--seen)); }
+.cal-head, .cal-allday, .cal-hours { display: grid; grid-template-columns: var(--gutter) repeat(var(--days), var(--day)); width: calc(var(--gutter) + var(--days) * var(--day)); }
 /* The rows moved across with two fingers, and the hours moved back, are each kept as one drawn sheet, so moving them draws nothing anew. */
 .cal-head, .cal-allday, .cal-hours, .cal-grid .cal-gutter, .cal-column, .cal-now-week { will-change: transform; }
 .cal-grid .cal-gutter { z-index: 21; background: var(--bg); align-self: stretch; }

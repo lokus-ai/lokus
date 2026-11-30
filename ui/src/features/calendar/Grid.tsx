@@ -78,20 +78,28 @@ const initials = (label: string) =>
     .map((w) => w[0].toUpperCase())
     .join("");
 
+/** How far on the hours' row stands for the places its days have gone round: the one number the row is moved by and a day gone round is moved back by. */
+export const turnedBy = (ring: number, drawn: number, width: number) => (((ring % drawn) + drawn) % drawn) * width;
+
 export function Grid({ days, lead, ring, seen, zone, events, selected, fresh, overlays, zoneLabel, colorOf, onSelect, onMenu, onNew, onBlank, onMove }: Props) {
   const scroll = useRef<HTMLDivElement>(null);
   const hours = useRef<HTMLDivElement>(null);
-  /** A day's width in pixels: how many events fit side by side depends on it. */
+  /** A day's width, in whole pixels: every day stands a whole number of them along and is moved by a whole number, so a day and its name cannot part and no sheet is drawn anew for part of a pixel. The pixels left over widen the column of hours. */
   const [dayWidth, setDayWidth] = useState(160);
+  const [spare, setSpare] = useState(0);
   useLayoutEffect(() => {
-    const el = hours.current;
+    const el = scroll.current;
     if (!el) return;
-    const read = () => setDayWidth((el.clientWidth - GUTTER) / days.length);
+    const read = () => {
+      const day = Math.max(1, Math.floor((el.clientWidth - GUTTER) / seen));
+      setDayWidth(day);
+      setSpare(Math.max(0, el.clientWidth - GUTTER - day * seen));
+    };
     read();
     const watch = new ResizeObserver(read);
     watch.observe(el);
     return () => watch.disconnect();
-  }, [days.length]);
+  }, [seen]);
   const [drag, setDrag] = useState<Drag | null>(null);
   /** The days being dragged across in the all-day row. */
   const [span, setSpan] = useState<{ from: number; to: number } | null>(null);
@@ -125,7 +133,7 @@ export function Grid({ days, lead, ring, seen, zone, events, selected, fresh, ov
 
   const at = (e: { clientX: number; clientY: number }) => {
     const box = hours.current!.getBoundingClientRect();
-    const width = (box.width - GUTTER) / days.length;
+    const width = dayWidth;
     const minute = Math.min(24 * 60, Math.max(0, (e.clientY - box.top) / PX));
     // Only a day that is seen under the pointer can be pointed at: the day itself, or what stands on it at its time (an event, a busy stretch, the "+N" of a full slot).
     // Whatever else is drawn there is no day, without being named here: the hour labels, the days' names and the all-day row, an event's panel, a menu or the list
@@ -134,7 +142,7 @@ export function Grid({ days, lead, ring, seen, zone, events, selected, fresh, ov
     const under = top?.closest<HTMLElement>(".cal-column");
     const stands = under && (top === under || top!.closest(".cal-event, .cal-busy, .cal-more")?.parentElement === under);
     const on = under && stands && !under.inert && hours.current!.contains(under) ? days.indexOf(Number(under.dataset.day)) : -1;
-    const day = on < 0 ? Math.min(days.length - 1, Math.max(0, Math.floor((e.clientX - box.left - GUTTER) / width) - turned)) : on;
+    const day = on < 0 ? Math.min(days.length - 1, Math.max(0, Math.floor((e.clientX - box.left - GUTTER - spare) / width) - turned)) : on;
     return { day, minute: Math.round(minute / SNAP) * SNAP, out: on < 0 };
   };
   /** A minute of a shown day as an instant: by the wall clock, so it is right across a clock change. */
@@ -422,13 +430,13 @@ export function Grid({ days, lead, ring, seen, zone, events, selected, fresh, ov
   };
 
   // The days seen stand between the ones before and after them: the rows are drawn that far to the left, and the column of hours that far back, so it stays where it is.
-  // Among the hours a day stands in the place its number gives it, round and round the places there are, and one that has gone round is moved on by the width of them all: so the first day drawn stands `turned` places in.
+  // Among the hours a day stands in the place its number gives it, round and round the places there are, and one that has gone round is moved on by the width of them all (the same whole pixels the row is moved by): so the first day drawn stands `turned` places in.
   const turned = ((ring % days.length) + days.length) % days.length;
-  const [slidHours, staysHours] = [-1, 1].map((way) => ({ transform: `translateX(${way * (Math.round(lead * dayWidth) + Math.round(turned * dayWidth))}px)` }));
-  const slid = { transform: `translateX(${-Math.round(lead * dayWidth)}px)` };
-  const stays = { transform: `translateX(${Math.round(lead * dayWidth)}px)` };
+  const [slidHours, staysHours] = [-1, 1].map((way) => ({ transform: `translateX(${way * (lead * dayWidth + turnedBy(ring, days.length, dayWidth))}px)` }));
+  const slid = { transform: `translateX(${-lead * dayWidth}px)` };
+  const stays = { transform: `translateX(${lead * dayWidth}px)` };
   return (
-    <div className="cal-grid" role="group" aria-label="Events. Arrow keys move between them, Enter opens one." style={{ "--days": days.length, "--seen": seen } as CSSProperties}>
+    <div className="cal-grid" role="group" aria-label="Events. Arrow keys move between them, Enter opens one." style={{ "--days": days.length, "--day": `${dayWidth}px`, "--gutter": `${GUTTER + spare}px` } as CSSProperties}>
       <div className="cal-scroll" ref={scroll} onDragOver={(e) => e.dataTransfer.types.includes("text/lokus-guest") && e.preventDefault()} onDrop={drop}>
         {/* The rows are wider than what is seen: what is not seen of them is cut off here, so nothing can be scrolled across to it. */}
         <div className="cal-across">
@@ -497,7 +505,7 @@ export function Grid({ days, lead, ring, seen, zone, events, selected, fresh, ov
           {days.map((day, i) => {
             const next = days[i + 1] ?? addDays(day, 1, zone);
             return (
-              <div key={day} data-day={day} inert={i < lead || i >= lead + seen} className={`cal-column${weekend(day) ? " weekend" : ""}`} style={{ gridArea: `1 / ${((turned + i) % days.length) + 2}`, transform: turned + i >= days.length ? `translateX(${days.length}00%)` : undefined }} onPointerDown={(e) => begin("new", e)} onDoubleClick={twice}>
+              <div key={day} data-day={day} inert={i < lead || i >= lead + seen} className={`cal-column${weekend(day) ? " weekend" : ""}`} style={{ gridArea: `1 / ${((turned + i) % days.length) + 2}`, transform: turned + i >= days.length ? `translateX(${days.length * dayWidth}px)` : undefined }} onPointerDown={(e) => begin("new", e)} onDoubleClick={twice}>
                 {overlays.map((o) =>
                   o.times
                     .filter(([s, e]) => Date.parse(s) < next && Date.parse(e) > day)

@@ -6,7 +6,7 @@ import { onCalendarSynced, runCalendar, syncCalendar, type CalBlock, type CalBus
 import { formatKeys } from "../../shell/commands";
 import { Icon } from "../../shell/Icon";
 import { EventPanel, hours, type Scope } from "./EventPanel";
-import { Grid, type Overlay } from "./Grid";
+import { Grid, turnedBy, type Overlay } from "./Grid";
 import { showContextMenu } from "../../shell/contextMenu";
 import { pickMenu } from "./menu";
 import { MiniMonth } from "./MiniMonth";
@@ -373,7 +373,7 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
     // Where each row and its column of hours stand when the days are `x` across. The hours' row stands further on by the places its days have gone round (see Grid).
     const where = (x: number, { width, drawn } = sizes) =>
       rows().flatMap((el) => {
-        const by = x + (el.classList.contains("cal-hours") ? Math.round((((ringNow.current % drawn) + drawn) % drawn) * width) : 0);
+        const by = x + (el.classList.contains("cal-hours") ? turnedBy(ringNow.current, drawn, width) : 0);
         return [{ el, to: -by }, { el: el.querySelector<HTMLElement>(":scope > .cal-gutter")!, to: by }];
       });
     const put = (x: number) => where(x).forEach(({ el, to }) => (el.style.transform = `translateX(${to}px)`));
