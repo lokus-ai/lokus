@@ -150,7 +150,8 @@ div.cal-person { color: var(--fg); }
 .cal-allday { border-top: 1px solid var(--border); align-items: start; }
 .cal-allday .cal-gutter { line-height: 26px; }
 .cal-allday-cell { min-width: 0; min-height: 26px; padding: 3px 8px 3px 1px; display: flex; flex-direction: column; gap: 2px; border-left: 1px solid var(--border); }
-.cal-hours { position: relative; background-image: linear-gradient(to bottom, var(--border) 1px, transparent 1px); background-size: 100% 60px; background-position: 0 -1px; }
+/* The hour lines begin where the first day does: the column of hours has no line behind its numbers. */
+.cal-hours { position: relative; background-image: linear-gradient(to bottom, var(--border) 1px, transparent 1px); background-size: calc(100% - var(--gutter)) 60px; background-position: var(--gutter) -1px; background-repeat: repeat-y; }
 .cal-column { position: relative; min-width: 0; border-left: 1px solid var(--border); touch-action: none; }
 .cal-column.weekend, .cal-allday-cell.weekend { background-color: color-mix(in srgb, var(--fg) calc(2.5% + 2% * var(--cal-dark)), transparent); }
 
