@@ -143,6 +143,33 @@ fn core_run(
     commands::run(&core, &name, args.unwrap_or(Value::Null)).map_err(|e| error_value(&e))
 }
 
+/// Show a file of the open vault in Finder (the file manager elsewhere), selected where the
+/// system can do that. A path outside the vault is refused by the vault itself.
+#[tauri::command(async)]
+fn file_reveal(shell: State<'_, Shell>, path: String, root: Option<String>) -> Result<(), Value> {
+    let core = shell.core().ok_or_else(no_vault)?;
+    if root.is_some_and(|root| core.vault.root() != std::path::Path::new(&root)) {
+        return Err(
+            json!({ "code": "vault_changed", "message": "The workspace changed. Try again in the original workspace." }),
+        );
+    }
+    let file = core.vault.resolve(&path).map_err(|e| error_value(&e))?;
+    #[cfg(target_os = "macos")]
+    let shown = std::process::Command::new("open")
+        .arg("-R")
+        .arg(&file)
+        .status()
+        .map(|_| ());
+    #[cfg(target_os = "windows")]
+    let shown = std::process::Command::new("explorer")
+        .arg(format!("/select,{}", file.display()))
+        .status()
+        .map(|_| ());
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let shown = open::that(file.parent().unwrap_or(&file));
+    shown.map_err(|e| json!({ "code": "no_file_manager", "message": format!("Could not show the file: {e}") }))
+}
+
 #[tauri::command(async)]
 fn vault_open(app: AppHandle, path: String, root: Option<String>) -> Result<Value, Value> {
     open_vault(&app, &path, root.as_deref())
@@ -150,8 +177,8 @@ fn vault_open(app: AppHandle, path: String, root: Option<String>) -> Result<Valu
 
 /// The folder notes are kept in when someone does not want to choose one: Documents, Lokus.
 /// With `open` it is made if need be and opened; without, only its place is told, and whether
-/// it is `free`: not there yet, or holding nothing. A `name` asks for a folder of that name
-/// instead, for a team's workspace.
+/// it is `free`: not there yet, or holding no file (`vault::own`, and no setup page). A `name`
+/// asks for a folder of that name instead, for a team's workspace.
 #[tauri::command(async)]
 fn vault_default(app: AppHandle, open: bool, name: Option<String>) -> Result<Value, Value> {
     // A workspace's name is whatever its owner typed; only what is safe as a folder is kept.
@@ -168,12 +195,12 @@ fn vault_default(app: AppHandle, open: bool, name: Option<String>) -> Result<Val
         .map_err(|e| json!({ "code": "io", "message": format!("Could not find your Documents folder: {e}") }))?
         .join(if named.is_empty() { "Lokus" } else { named });
     if !open {
-        let free = match std::fs::read_dir(&folder) {
-            Ok(inside) => !inside
-                .flatten()
-                .any(|entry| !entry.file_name().to_string_lossy().starts_with('.')),
-            Err(_) => !folder.exists(),
-        };
+        // A folder nobody has open is given to a team only when nothing at all is in it: a
+        // setup page there may have been written in.
+        let free = lokus_core::vault::own(&folder, 1).count == 0
+            && !lokus_core::vault::SETUP_PAGES
+                .iter()
+                .any(|(page, _)| folder.join(page).exists());
         // As the disk spells it, which is how a folder's sync is remembered: "sales" and "Sales"
         // are one folder on a Mac.
         let root = folder.canonicalize().unwrap_or(folder);
@@ -183,6 +210,20 @@ fn vault_default(app: AppHandle, open: bool, name: Option<String>) -> Result<Val
         |e| json!({ "code": "io", "message": format!("Could not make {}: {e}", folder.display()) }),
     )?;
     open_vault(&app, &folder.to_string_lossy(), None)
+}
+
+/// What of the person's own a folder holds, which joining a team in it would give to the
+/// team: every file that is not hidden, notes or not, less the pages the app makes,
+/// untouched. Counted up to a ceiling (`more` says it was reached), with a `mark` that is
+/// the same when asked again only if the folder still holds the same things, and the file's
+/// name when there is one.
+#[tauri::command(async)]
+fn vault_own(root: String) -> Value {
+    let own = lokus_core::vault::own(
+        std::path::Path::new(&root),
+        lokus_core::vault::OWN_FILES_CAP,
+    );
+    json!(own)
 }
 
 /// Make a folder and put it on the workspace list without opening it: a team that arrives
@@ -249,6 +290,7 @@ macro_rules! commands {
     ($($extra:path),*) => {
         tauri::generate_handler![
             core_run,
+            file_reveal,
             calendar::calendar_run,
             calendar::calendar_sync,
             vault_open,
@@ -270,7 +312,7 @@ macro_rules! commands {
             account::account_kept,
             account::account_keep,
             ai::ai_settings,
-            ai::ai_settings_save,
+            ai::ai_settings_change,
             ai::ai_secret_set,
             ai::ai_models,
             ai::ai_connectors,
@@ -302,6 +344,7 @@ macro_rules! commands {
             #[cfg(desktop)]
             menus::menu_enabled,
             vault_default,
+            vault_own,
             vault_make,
             vaults::vault_list,
             vaults::vault_forget,

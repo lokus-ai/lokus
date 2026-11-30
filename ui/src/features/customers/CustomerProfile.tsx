@@ -276,7 +276,7 @@ export default function CustomerProfile({ path, properties, version, onProperty,
         <h3>
           People <span>{people.length}</span>
         </h3>
-        {people.length === 0 && <p className="cust-empty">Nobody yet. A person is a note with “type: person” and “customer: {name}”.</p>}
+        {people.length === 0 && <p className="cust-empty">Nobody yet.</p>}
         {people.map((p) => (
           <button key={p.path} className="cust-item" onClick={() => onOpen(p.path)}>
             <Face name={p.name} icon={typeof p.props.icon === "string" ? p.props.icon : undefined} />
@@ -358,7 +358,7 @@ export default function CustomerProfile({ path, properties, version, onProperty,
             </select>
           )}
         </h3>
-        {rest.length === 0 && <p className="cust-empty">Nothing has happened yet. Notes added to the “{name}” folder appear here.</p>}
+        {rest.length === 0 && <p className="cust-empty">Nothing has happened yet.</p>}
         <Days items={all ? listed : listed.slice(0, RECENT)} onOpen={onOpen} />
         {!all && listed.length > RECENT && (
           <button className="cust-add" onClick={() => setAll(true)}>

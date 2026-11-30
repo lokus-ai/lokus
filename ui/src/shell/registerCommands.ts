@@ -1,6 +1,8 @@
 /** @part-of ui.shell */
+import { flushSync } from "react-dom";
+
 import { closeWindow, isMainWindow, newWindow } from "../bridge/core";
-import { aiSettings, saveAiConfig } from "../bridge/ai";
+import { aiSettings, changeAiConfig } from "../bridge/ai";
 import { identify } from "../bridge/analytics";
 import { runCore } from "../bridge/core";
 import { accountsAvailable, signOut } from "../bridge/auth";
@@ -10,11 +12,20 @@ import { COVERS } from "../features/page-header/Cover";
 import { ICONS } from "../features/page-header/PageHeader";
 import { type Command, isMac, registerCommands } from "./commands";
 import { dismissContextMenu } from "./contextMenu";
+import { setPreference } from "./preferences";
 import {
   app,
   chooseVault,
   closeGraph,
   closeTab,
+  closeTabs,
+  duplicateNote,
+  moveEntry,
+  undoMove,
+  canUndoMove,
+  reopenTab,
+  revealInFinder,
+  stepHistory,
   connectSync,
   createNote,
   deleteEntry,
@@ -41,6 +52,11 @@ import {
 const here = (a: Record<string, unknown>) => typeof a.root !== "string" || a.root === app.get().vault?.root;
 
 const pick = <T,>(items: T[]) => items[Math.floor(Math.random() * items.length)];
+
+const tabInFront = () => {
+  const { view, file, active } = app.get();
+  return view === "graph" ? GRAPH_TAB : view === "calendar" ? CALENDAR_TAB : view === "file" ? file : active;
+};
 
 /** Editor commands need an open note; say so instead of failing silently. */
 function editor(path?: unknown) {
@@ -76,10 +92,72 @@ const heading = (level: number): Command => ({
 });
 
 export function registerAllCommands(): void {
+  // Cmd+Z outside anything typed into takes back the move made last; in a note or a box it is theirs.
+  window.addEventListener("keydown", (e) => {
+    if (!(isMac ? e.metaKey : e.ctrlKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "z" || !canUndoMove()) return;
+    if (e.target instanceof Element && e.target.closest("input, textarea, select, [contenteditable]")) return;
+    e.preventDefault();
+    void undoMove();
+  }, true);
   registerCommands([
-    { id: "palette.commands", title: "Command palette", keys: "Mod-Shift-p", run: () => app.set({ palette: "commands" }) },
-    { id: "palette.notes", title: "Go to note…", keys: "Mod-o", run: () => app.set({ palette: "notes" }) },
-    { id: "search.open", title: "Search in all notes…", keys: "Mod-Shift-f", run: () => app.set({ palette: "search" }) },
+    { id: "palette.commands", title: "Command palette", keys: "Mod-Shift-p", run: () => flushSync(() => app.set({ palette: "commands" })) },
+    { id: "palette.notes", title: "Go to note…", keys: "Mod-o", run: () => flushSync(() => app.set({ palette: "notes" })) },
+    { id: "tab.new", title: "New tab: go to a note…", keys: "Mod-t", run: () => flushSync(() => app.set({ palette: "notes" })) },
+    { id: "tab.reopen", title: "Reopen the tab closed last", run: () => reopenTab() },
+    { id: "tab.closeOthers", title: "Close the other tabs", run: (a) => {
+        const path = typeof a.path === "string" ? a.path : tabInFront();
+        return path && here(a) ? closeTabs(path, "others") : undefined;
+      } },
+    { id: "tab.closeRight", title: "Close the tabs to the right", run: (a) => {
+        const path = typeof a.path === "string" ? a.path : tabInFront();
+        return path && here(a) ? closeTabs(path, "right") : undefined;
+      } },
+    { id: "history.back", title: "Back", keys: "Mod-[", run: () => stepHistory(-1) },
+    { id: "history.forward", title: "Forward", keys: "Mod-]", run: () => stepHistory(1) },
+    { id: "theme.light", title: "Theme: light", run: () => setPreference("theme", "light") },
+    { id: "theme.dark", title: "Theme: dark", run: () => setPreference("theme", "dark") },
+    { id: "theme.system", title: "Theme: match the system", run: () => setPreference("theme", "system") },
+    {
+      id: "note.find",
+      title: "Find in this note…",
+      keys: "Mod-f",
+      run: () => {
+        const { view, settings, active } = app.get();
+        if (view !== "note" || settings || !active) return notify("Open a note to find text in it.");
+        getEditor()?.find();
+      },
+    },
+    {
+      id: "note.move",
+      title: "Move note to a folder…",
+      run: (a) => {
+        const path = typeof a.path === "string" ? a.path : app.get().active;
+        if (!path || !here(a)) return;
+        // Dropped on a folder it goes there; from a menu the folder is chosen from a list.
+        if (typeof a.to === "string") return moveEntry(path, a.to);
+        flushSync(() => app.set({ palette: "move", moving: path }));
+      },
+    },
+    { id: "note.undoMove", title: "Undo the last move", run: () => undoMove() },
+    { id: "note.duplicate", title: "Duplicate note", run: (a) => {
+        const path = typeof a.path === "string" ? a.path : app.get().active;
+        return path && here(a) ? duplicateNote(path) : undefined;
+      } },
+    { id: "note.copyLink", title: "Copy link to note", run: (a) => {
+        const path = typeof a.path === "string" ? a.path : app.get().active;
+        if (!path || !here(a)) return;
+        const name = path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, "");
+        return navigator.clipboard.writeText(`[[${name}]]`).then(() => notify("Link copied"));
+      } },
+    { id: "note.reveal", title: isMac ? "Show in Finder" : "Show in folder", run: (a) => {
+        const { view, file, active } = app.get();
+        const path = typeof a.path === "string" ? a.path : view === "file" ? file : active;
+        return path && here(a) ? revealInFinder(path) : undefined;
+      } },
+    { id: "note.openBeside", title: "Open note in a new tab", hidden: true, run: async (a) => {
+        if (here(a)) await openNote(String(a.path));
+      } },
+    { id: "search.open", title: "Search in all notes…", keys: "Mod-Shift-f", run: () => flushSync(() => app.set({ palette: "search" })) },
     {
       id: "graph.toggle",
       title: "Show or hide the graph",
@@ -249,8 +327,7 @@ export function registerAllCommands(): void {
         return Boolean(waiting);
       } },
     { id: "ai.configure", title: "Change assistant settings", hidden: true, run: async (a) => {
-        const { config } = await aiSettings();
-        await saveAiConfig({ ...config, ...a });
+        await changeAiConfig(a, "", (await aiSettings()).config);
         return (await aiSettings()).config;
       } },
     { id: "ai.settings", title: "Assistant settings", hidden: true, run: () => aiSettings() },

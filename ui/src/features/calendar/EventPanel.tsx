@@ -22,7 +22,8 @@ interface Props {
   zone: string;
   scope: Scope;
   onScope: (scope: Scope) => void;
-  onChange: (fields: Record<string, unknown>) => void;
+  /** Change the event. What it hands back resolves to null when the change was refused. */
+  onChange: (fields: Record<string, unknown>) => unknown;
   onCreate: () => void;
   /** The draft is on its way: it cannot be sent a second time. */
   sending: boolean;
@@ -85,15 +86,16 @@ const PLAIN = { autoCorrect: "off", autoCapitalize: "off", autoComplete: "off", 
 /** Counts the changes the provider or the rules refused. */
 const Refused = createContext(0);
 
-function Text({ value, placeholder, onCommit, onRest, className, focus, grow, label, tip, exact, lines, live }: { exact?: boolean; /** A new event's field: kept as it is typed, so leaving the calendar mid-word loses nothing. */ live?: boolean; /** Notes: Enter is a new line; leaving the field or Mod-Enter keeps what was typed. */ lines?: boolean; onRest?: () => void; value: string; placeholder: string; onCommit: (v: string) => void; className?: string; focus?: boolean; grow?: boolean; label?: string; tip?: string }) {
+function Text({ value, placeholder, onCommit, onRest, className, focus, grow, label, tip, exact, lines, live, time }: { /** A time of day: only what a time is written with can be typed, and one that is no time is never kept. */ time?: boolean; exact?: boolean; /** A new event's field: kept as it is typed, so leaving the calendar mid-word loses nothing. */ live?: boolean; /** Notes: Enter is a new line; leaving the field or Mod-Enter keeps what was typed. */ lines?: boolean; onRest?: () => void; value: string; placeholder: string; onCommit: (v: string) => void; className?: string; focus?: boolean; grow?: boolean; label?: string; tip?: string }) {
   const [text, setText] = useState(value);
   const field = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
   // A change that was refused leaves the event as it was: the field shows that again, not what was typed.
+  // Not the notes: they can be long, so what was typed stays in the field, to be copied or put right.
   const refused = useContext(Refused);
   const dropped = useRef(false);
   /** What a live field held when it was entered: Escape goes back to it. */
   const began = useRef(value);
-  useEffect(() => setText(value), [value, refused]);
+  useEffect(() => setText(value), [value, lines ? 0 : refused]);
   useEffect(() => {
     if (focus) field.current?.focus();
   }, [focus]);
@@ -113,9 +115,21 @@ function Text({ value, placeholder, onCommit, onRest, className, focus, grow, la
     // Said again only when the field does not show all of it.
     "data-cut": tip ? "" : undefined,
     onFocus: () => void (began.current = value),
-    onChange: (e: { target: { value: string } }) => (setText(e.target.value), live && onCommit(e.target.value)),
+    // A time takes digits, ":" and "am"/"pm" (on either clock: "1:30 PM" on a 24-hour one is 13:30), in the order a time has them and no longer than a time is. A key or a paste that would make it anything else is refused whole: nothing is picked out of it, so what is kept is never something other than what was typed.
+    onChange: (e: { target: { value: string } }) => {
+      const typed = time ? e.target.value.trimStart() : e.target.value;
+      if (time && !/^\d{0,2}:?\d{0,2} ?([ap]m?)?$/i.test(typed)) return;
+      setText(typed);
+      if (live) onCommit(typed);
+    },
     // Left as it was, nothing is handed on: an untouched field writes nothing.
-    onBlur: () => (text !== value && !dropped.current ? onCommit(text) : onRest?.(), (dropped.current = false)),
+    onBlur: () => {
+      // What is no time ("2:3", "99:99") is given up: the field shows the time it had, and nothing is changed or sent.
+      if (time) return void (text !== value && !dropped.current && typedClock(text) !== null && onCommit(text), setText(value), (dropped.current = false));
+      if (text !== value && !dropped.current) onCommit(text);
+      else onRest?.();
+      dropped.current = false;
+    },
     onKeyDown: (e: React.KeyboardEvent) => {
       if (e.key === "Enter" && !e.shiftKey && !(lines && !e.metaKey && !e.ctrlKey)) (e.preventDefault(), (e.target as HTMLElement).blur());
       // Escape gives up what was typed in this field and nothing more; pressed again, with no field open, it closes the event.
@@ -128,9 +142,10 @@ function Text({ value, placeholder, onCommit, onRest, className, focus, grow, la
 }
 
 /** One property of the event: its icon, then what it is. */
-function Row({ icon, children, top }: { icon?: IconName; children: React.ReactNode; top?: boolean }) {
+/** One row of the panel. `side`: what its tooltips say stands beside it, not over the row below. */
+function Row({ icon, children, top, side }: { icon?: IconName; children: React.ReactNode; top?: boolean; side?: boolean }) {
   return (
-    <div className={`cal-row${top ? " top" : ""}`}>
+    <div className={`cal-row${top ? " top" : ""}`} data-side={side ? "" : undefined}>
       <span className="cal-row-icon">{icon && <Icon name={icon} size={16} />}</span>
       {children}
     </div>
@@ -377,9 +392,9 @@ function Fields(p: Props) {
               <span className="cal-value">{end - start > DAY ? `All day · ${span(e.start, e.end)}` : "All day"}</span>
             ) : can ? (
               <span className="cal-times">
-                <Text key={`s${e.start}${p.zone}`} exact className="cal-time" label="Starts" value={clock(e.start, p.zone)} placeholder="Start" onCommit={(v) => time("start", v)} />
+                <Text key={`s${e.start}${p.zone}`} exact time className="cal-time" label="Starts" value={clock(e.start, p.zone)} placeholder="Start" onCommit={(v) => time("start", v)} />
                 <Icon name="right" size={14} />
-                <Text key={`e${e.end}${p.zone}`} exact className="cal-time" label="Ends" value={clock(e.end, p.zone)} placeholder="End" onCommit={(v) => time("end", v)} />
+                <Text key={`e${e.end}${p.zone}`} exact time className="cal-time" label="Ends" value={clock(e.end, p.zone)} placeholder="End" onCommit={(v) => time("end", v)} />
                 <small>{span(e.start, e.end)}</small>
               </span>
             ) : (
@@ -414,7 +429,7 @@ function Fields(p: Props) {
             </div>
           )}
           {!e.all_day && (
-            <Row icon="globe">
+            <Row icon="globe" side>
               {can ? (
                 <ZonePick value={zoneOf} label={zoneName(zoneOf, start)} at={start} title={own ? `Made in ${e.zone.replace(/_/g, " ")}; the times above are in ${p.zone.replace(/_/g, " ")}` : "The event's time zone"} onChange={(zone) => p.onChange({ zone })} />
               ) : (
@@ -440,7 +455,7 @@ function Fields(p: Props) {
             const under = [organizer && "Organizer", g.optional && "Optional", g.name && g.email].filter(Boolean).join(" · ");
             return (
               <Fragment key={g.email}>
-                <div className="cal-guest" tabIndex={0} data-side="" title={[g.name, g.email, REPLY[g.reply ?? "needsAction"]].filter(Boolean).join(" · ")}>
+                <div className="cal-guest" tabIndex={0}>
                   <span className="cal-avatar" style={{ "--c": hue(g.email) } as React.CSSProperties}>
                     {initial(g)}
                     {g.reply && g.reply !== "needsAction" && (
@@ -450,8 +465,9 @@ function Fields(p: Props) {
                     )}
                   </span>
                   <span className="cal-guest-name">
-                    <span>{g.name || g.email}</span>
-                    {under && <small>{under}</small>}
+                    {/* The row says it all; a line too long for it is said whole over itself, never over another guest. */}
+                    <span data-cut data-side="in" title={g.name || g.email}>{g.name || g.email}</span>
+                    {under && <small data-cut data-side="in" title={under}>{under}</small>}
                   </span>
                   {g.reply && g.reply !== "needsAction" && <small className="cal-guest-reply">{REPLY[g.reply] ?? g.reply}</small>}
                   {can && !organizer && (
@@ -462,7 +478,7 @@ function Fields(p: Props) {
                   <button className="cal-icon" title={copied === g.email ? "Copied" : `Copy ${g.email}`} aria-label={`Copy ${g.email}`} onClick={() => copy(g.email)}>
                     <Icon name={copied === g.email ? "check" : "copy"} size={12} />
                   </button>
-                  {can && (
+                  {(can || e.added.includes(g.email)) && (
                     <button className="cal-icon" title="Remove guest" onClick={() => Date.now() - removedAt.current > 500 && ((removedAt.current = Date.now()), guests(e.guests.filter((x) => x.email !== g.email)))}>
                       <Icon name="close" size={12} />
                     </button>
@@ -554,9 +570,9 @@ function Fields(p: Props) {
             {can ? <Text grow live={p.draft} value={e.location} placeholder="Location" onCommit={(location) => p.onChange({ location })} /> : e.location ? <span className="cal-value wrap">{e.location}</span> : <span className="cal-value muted">No location</span>}
           </Row>
           {
-            <Row icon="text" top>
+            <Row icon="text" top side>
               {can && (writing || !e.description || p.draft) ? (
-                <Text key={p.draft ? "d" : writing ? "w" : "e"} grow lines live={p.draft} focus={writing} onRest={() => setWriting(false)} value={p.source ?? e.description} placeholder="Description" onCommit={(description) => (setWriting(false), p.onChange({ description }))} />
+                <Text key={p.draft ? "d" : writing ? "w" : "e"} grow lines live={p.draft} focus={writing} onRest={() => setWriting(false)} value={p.source ?? e.description} placeholder="Description" onCommit={(description) => void Promise.resolve(p.onChange({ description })).then((taken) => taken !== null && setWriting(false))} />
               ) : p.rich.length ? (
                 <Rich blocks={p.rich} onEdit={can ? () => setWriting(true) : undefined} />
               ) : (
@@ -672,8 +688,8 @@ function Fields(p: Props) {
           <button className="primary" disabled={p.sending} aria-busy={p.sending} onClick={p.onCreate}>
             {p.sending ? "Sending…" : e.guests.length ? "Send invite" : "Create"} <kbd>{formatKeys("Mod-Enter")}</kbd>
           </button>
-          <button className="cal-button" onClick={p.onClose}>
-            Cancel
+          <button className="cal-button" onClick={p.onDiscard}>
+            Discard
           </button>
         </footer>
       ) : (

@@ -12,7 +12,7 @@ import { Icon } from "../../shell/Icon";
 import { type Command, listCommands, runCommand } from "../../shell/commands";
 import { useStore } from "../../shell/store";
 import { allFiles, app, getEditor, notify, openNote, renderMarkdown } from "../../shell/workspace";
-import { aiSettings, saveAiConfig } from "../../bridge/ai";
+import { aiSettings, onAiSettings, changeAiConfig } from "../../bridge/ai";
 import { type CalEvent, runCalendar } from "../../bridge/calendar";
 import { CALENDAR, calendarDetail } from "./calendarWords";
 import { Logo } from "../connections/logos";
@@ -278,6 +278,10 @@ function Earlier() {
   const shown = (kept ?? []).filter((c) => !q || c.title.toLowerCase().includes(q));
   return (
     <div className="ai ai-history">
+      <button className="ai-history-back" onClick={() => chat.set({ history: false })}>
+        <Icon name="left" size={14} />
+        Back to the chat
+      </button>
       <label className="ai-history-search">
         <Icon name="search" size={14} />
         <input autoFocus placeholder="Search conversations" value={query} spellCheck={false} onChange={(e) => setQuery(e.target.value)} />
@@ -307,25 +311,90 @@ function Earlier() {
  * Allow and Decline; "Auto" lets it carry on by itself. The choice is this person's, on this
  * computer, for every chat and workspace; it is not shared with a team.
  */
-function Mode() {
+/** The saved mode, wherever it was changed: Settings, another window, a command. Null until read. */
+function useAuto(): [boolean | null, (auto: boolean) => void] {
   const [auto, setAuto] = useState<boolean | null>(null);
   useEffect(() => {
-    void aiSettings().then(
-      (s) => setAuto(s.config.auto_approve),
-      () => {},
-    );
+    const read = () =>
+      void aiSettings().then(
+        (s) => setAuto(s.config.auto_approve),
+        () => {},
+      );
+    read();
+    return onAiSettings(read);
   }, []);
+  return [auto, setAuto];
+}
+
+function Mode() {
+  const [auto, setAuto] = useAuto();
+  const [open, setOpen] = useState(false);
+  const pill = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = () => setOpen(false);
+    // Closed from the keyboard, the menu hands the keyboard back to the pill it opened from.
+    const key = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      close();
+      pill.current?.focus();
+    };
+    window.addEventListener("mousedown", close);
+    window.addEventListener("keydown", key);
+    return () => {
+      window.removeEventListener("mousedown", close);
+      window.removeEventListener("keydown", key);
+    };
+  }, [open]);
   if (auto === null) return null;
-  const flip = async () => {
+  const choose = async (next: boolean) => {
+    setOpen(false);
+    pill.current?.focus();
+    // What is saved decides, not what the pill last showed: choosing "Asks first" always leaves it asking.
     const { config } = await aiSettings();
-    await saveAiConfig({ ...config, auto_approve: !auto });
-    setAuto(!auto);
-    notify(!auto ? "Auto: the assistant makes changes without asking" : "The assistant asks before each change");
+    if (config.auto_approve === next) return setAuto(next);
+    await changeAiConfig({ auto_approve: next });
+    setAuto(next);
+    notify(next ? "Auto: the assistant makes changes without asking" : "The assistant asks before each change");
   };
+  // The pill only opens the two choices: letting the assistant work unasked takes a second, deliberate click.
   return (
-    <button className={`ai-mode${auto ? " auto" : ""}`} title={auto ? "Auto: changes are made without asking. Click to be asked first." : "Asks before each change. Click to let it work on its own."} onClick={() => void flip()}>
-      {auto ? "Auto" : "Asks first"}
-    </button>
+    <div className="ai-mode-wrap" onMouseDown={(e) => e.stopPropagation()}>
+      <button ref={pill} className={`ai-mode${auto ? " auto" : ""}`} aria-haspopup="menu" aria-expanded={open} title="How the assistant makes changes" onClick={() => setOpen((o) => !o)}>
+        {auto ? "Auto" : "Asks first"}
+        <Icon name="down" size={12} />
+      </button>
+      {open && (
+        <div
+          className="ai-mode-menu"
+          role="menu"
+          ref={(menu) => {
+            if (menu && !menu.contains(document.activeElement)) menu.querySelector<HTMLElement>("[aria-checked=true]")?.focus();
+          }}
+          onKeyDown={(e) => {
+            if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+            e.preventDefault();
+            const other = e.key === "ArrowDown" ? document.activeElement?.nextElementSibling : document.activeElement?.previousElementSibling;
+            (other as HTMLElement | null)?.focus();
+          }}
+        >
+          <button role="menuitemradio" aria-checked={!auto} onClick={() => void choose(false)}>
+            <span>
+              <b>Asks first</b>
+              <small>You allow each change</small>
+            </span>
+            {!auto && <Icon name="check" size={14} />}
+          </button>
+          <button role="menuitemradio" aria-checked={auto} onClick={() => void choose(true)}>
+            <span>
+              <b>Auto</b>
+              <small>Changes are made without asking</small>
+            </span>
+            {auto && <Icon name="check" size={14} />}
+          </button>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -567,6 +636,7 @@ export function AiPanel() {
   /** Things worth doing right now, read from the customers; offered before the first question. */
   const [nudges, setNudges] = useState<string[]>([]);
   const model = useModel();
+  const [auto] = useAuto();
   const version = useStore(app, (s) => s.version);
   useEffect(() => {
     void loadCustomers("customers").then(
@@ -863,7 +933,7 @@ export function AiPanel() {
           {services.length === 0 && (
             <>
               <Icon name="plug" size={13} />
-              Connect tools
+              <span className="ai-services-word">Connect tools</span>
             </>
           )}
           {services.length > 4 && <small>+{services.length - 4}</small>}
@@ -903,13 +973,15 @@ export function AiPanel() {
     );
   }
   if (items.length === 0) {
+    // Never promise it asks while it is set not to.
+    const asks = auto ? "changes notes without asking" : "asks before it changes anything";
     return (
       <div className="ai ai-start">
         <h2>What do you want to know?</h2>
         <p>
           {services.length
-            ? `It can search your notes and ${services.map(titled).join(", ")}, and asks before it changes anything.`
-            : "It can search and read this vault, and asks before it changes anything."}
+            ? `It can search your notes and ${services.map(titled).join(", ")}, and ${asks}.`
+            : `It can search and read this vault, and ${asks}.`}
         </p>
         {compose}
         <div className="ai-starters">

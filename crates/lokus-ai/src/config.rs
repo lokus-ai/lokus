@@ -112,6 +112,13 @@ pub struct Config {
     pub workspaces: BTreeMap<String, Workspace>,
 }
 
+/// Held while the settings file is read, changed and written, so one change at a time does it.
+static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+    WRITING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// Where connections made with no workspace open wait for the next folder that is opened.
 const WAITING: &str = "-";
 
@@ -151,6 +158,23 @@ pub struct OwnApi {
     /// As `McpServer::keys`.
     #[serde(skip)]
     pub keys: String,
+}
+
+/// What a provider key being kept is for, as the caller says it: never guessed.
+#[derive(Debug, Clone, PartialEq)]
+pub enum KeyFor {
+    /// The provider itself, as connected from the assistant panel or the setup screens.
+    Provider,
+    /// The address shown beside the key field in Settings (empty: the provider's own).
+    Address(String),
+}
+
+/// The provider and address a window was showing when a model or an address was chosen in it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Shown {
+    pub provider: Provider,
+    #[serde(default)]
+    pub base_url: String,
 }
 
 impl Config {
@@ -216,8 +240,65 @@ impl Config {
         seen
     }
 
+    /// Change only the settings named in `change`, on top of the file as it is at that moment:
+    /// whatever is not named stays as saved, however old the window that asked. One change is
+    /// read and written at a time, so two made at once both land. `mcp` and `apis` are the
+    /// workspace `at`'s; the workspaces themselves are not a window's to change.
+    ///
+    /// The provider, its address and the model go together, and that is kept here:
+    /// - A change of provider alone ends the use of the address typed for the one before (so
+    ///   the new one's key is never sent there) and of its model, unless both name their models
+    ///   alike (an OpenAI key and a ChatGPT plan) and no address was in use.
+    /// - A model or an address without a provider was chosen for the provider (and, the model,
+    ///   for the address) the window was showing: `shown` says which. When those are no longer
+    ///   the saved ones, nothing is changed and the window is told ([`AiError::Stale`]).
+    pub fn change(
+        dir: &Path,
+        at: &str,
+        change: serde_json::Map<String, serde_json::Value>,
+        shown: Option<&Shown>,
+    ) -> Result<()> {
+        let _one = one_at_a_time();
+        let failed = |e: serde_json::Error| AiError::Config(e.to_string());
+        let saved = Self::load(dir).seen_from(at);
+        let mut seen = serde_json::to_value(&saved).map_err(failed)?;
+        match change.get("provider") {
+            Some(provider) => {
+                let next: Provider = serde_json::from_value(provider.clone()).map_err(failed)?;
+                let alike = next == saved.provider
+                    || (next != Provider::Anthropic && saved.provider != Provider::Anthropic);
+                if !(alike && saved.base_url.trim().is_empty()) {
+                    seen["model"] = "".into();
+                }
+                seen["base_url"] = "".into();
+            }
+            None if change.contains_key("model") || change.contains_key("base_url") => {
+                let still = shown.is_some_and(|shown| {
+                    shown.provider == saved.provider
+                        && (!change.contains_key("model")
+                            || shown.base_url.trim() == saved.base_url.trim())
+                });
+                if !still {
+                    return Err(AiError::Stale);
+                }
+            }
+            None => {}
+        }
+        for (name, value) in change {
+            if name != "workspaces" {
+                seen[name.as_str()] = value;
+            }
+        }
+        Self::put_now(dir, at, serde_json::from_value(seen).map_err(failed)?)
+    }
+
     /// Save what one workspace sees: the model for the app, the connections for `at` alone.
     pub fn put(dir: &Path, at: &str, seen: Config) -> Result<()> {
+        let _one = one_at_a_time();
+        Self::put_now(dir, at, seen)
+    }
+
+    fn put_now(dir: &Path, at: &str, seen: Config) -> Result<()> {
         let mut now = Self::load(dir);
         let Config { mcp, apis, .. } = seen.clone();
         now = Config {
@@ -242,6 +323,7 @@ impl Config {
     /// stop holding them. Their keys stay where they are, under the name alone: nothing in the
     /// keychain is read, copied or removed. A workspace that has one of that name keeps its own.
     pub fn hand_on(dir: &Path, ids: &[String]) -> Result<()> {
+        let _one = one_at_a_time();
         let mut now = Self::load(dir);
         if ids.is_empty() || (now.mcp.is_empty() && now.apis.is_empty()) {
             return Ok(());
@@ -270,6 +352,7 @@ impl Config {
     /// dropped. The keys are the app's own, made moments ago under the waiting place, so moving
     /// them asks nobody anything.
     pub fn settle(dir: &Path, at: &str) -> Result<()> {
+        let _one = one_at_a_time();
         let mut now = Self::load(dir);
         if at.is_empty() {
             return Ok(());
@@ -359,6 +442,7 @@ impl Config {
     /// (`kind` is `mcp` or `api`): it has its own now, or none. They are removed once no
     /// workspace uses them.
     pub fn let_go(dir: &Path, at: &str, kind: &str, name: &str) -> Result<()> {
+        let _one = one_at_a_time();
         let mut now = Self::load(dir);
         let shared = format!("{kind}:{name}");
         let Some(own) = now.workspaces.get_mut(place(at)) else {
@@ -387,6 +471,7 @@ impl Config {
     /// key's list is in no such order, so a key is never given a model nobody chose. The saved
     /// settings are read again: they may have changed while the provider was answering.
     pub fn adopt_model(dir: &Path, asked: &Config, listed: &[String]) -> Result<()> {
+        let _one = one_at_a_time();
         let mut now = Self::load(dir);
         let same = asked.provider == Provider::ChatGpt && now.provider == asked.provider;
         match listed.first() {
@@ -396,6 +481,66 @@ impl Config {
             }
             _ => Ok(()),
         }
+    }
+
+    /// The settings a new key of `provider` is tried with, from what the caller says it is
+    /// for. A key for the provider itself is tried at the provider's own address and nowhere
+    /// else. A key typed beside an address is tried there, and only while that provider and
+    /// address are still the saved ones: `None` when they are not (changed in another
+    /// window), so nothing is tried and nothing is kept.
+    pub fn to_try(dir: &Path, provider: Provider, key_for: &KeyFor) -> Option<Self> {
+        let base_url = match key_for {
+            KeyFor::Provider => String::new(),
+            KeyFor::Address(shown) => {
+                let saved = Self::load(dir);
+                if saved.provider != provider || saved.base_url.trim() != shown.trim() {
+                    return None;
+                }
+                saved.base_url
+            }
+        };
+        Some(Self {
+            base_url,
+            provider,
+            ..Self::default()
+        })
+    }
+
+    /// Keep a key that passed its check, with `keep`. A key for the provider itself ends the
+    /// use of an address typed earlier (and the model named for it): the address goes first,
+    /// so the kept key is never sent there, and when the key cannot be kept the address,
+    /// model and provider are put back; whatever else was saved meanwhile stays. A key typed beside an address changes no setting.
+    pub fn keep_key(
+        dir: &Path,
+        provider: Provider,
+        key_for: &KeyFor,
+        keep: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
+        // The settings are held only while they are written, never while the keychain asks.
+        let held = one_at_a_time();
+        let before = Self::load(dir);
+        if matches!(key_for, KeyFor::Address(_)) || before.base_url.trim().is_empty() {
+            drop(held);
+            return keep();
+        }
+        let mut now = before.clone();
+        now.base_url.clear();
+        now.model.clear();
+        now.provider = provider;
+        now.save(dir)?;
+        drop(held);
+        keep().inspect_err(|_| {
+            let _one = one_at_a_time();
+            // Only what was changed here goes back, onto the settings as they are by now:
+            // the keychain may have asked for a long while, and other things were saved meanwhile.
+            let mut late = Self::load(dir);
+            if late.base_url.is_empty() && late.model.is_empty() && late.provider == provider {
+                late.base_url = before.base_url;
+                late.model = before.model;
+                late.provider = before.provider;
+                let _ = late.save(dir);
+            }
+        })
     }
 
     pub fn url(&self) -> &str {
@@ -632,6 +777,75 @@ pub fn forget_checked(account: &str) -> Result<()> {
 mod tests {
     use super::*;
 
+    fn custom(dir: &Path) -> Vec<u8> {
+        Config {
+            provider: Provider::OpenAi,
+            base_url: "http://127.0.0.1:9911".into(),
+            model: "their-model".into(),
+            ..Config::default()
+        }
+        .save(dir)
+        .unwrap();
+        std::fs::read(dir.join("ai.json")).unwrap()
+    }
+
+    #[test]
+    fn a_key_that_cannot_be_kept_leaves_the_saved_address_and_model() {
+        let dir = tempfile::tempdir().unwrap();
+        let before = custom(dir.path());
+        let failed = Config::keep_key(dir.path(), Provider::Anthropic, &KeyFor::Provider, || {
+            // The address is gone before the key is kept, so the key cannot be sent there.
+            assert!(Config::load(dir.path()).base_url.is_empty());
+            Err(AiError::Keychain("locked".into()))
+        });
+        assert!(failed.is_err());
+        assert_eq!(std::fs::read(dir.path().join("ai.json")).unwrap(), before);
+    }
+
+    #[test]
+    fn a_key_that_cannot_be_kept_leaves_what_was_saved_while_the_keychain_asked() {
+        let dir = tempfile::tempdir().unwrap();
+        custom(dir.path());
+        let failed = Config::keep_key(dir.path(), Provider::Anthropic, &KeyFor::Provider, || {
+            // Another window turns automatic edits on while the keychain's question is open.
+            let mut other = Config::load(dir.path());
+            other.auto_approve = true;
+            other.save(dir.path()).unwrap();
+            Err(AiError::Keychain("cancelled".into()))
+        });
+        assert!(failed.is_err());
+        let after = Config::load(dir.path());
+        assert!(after.auto_approve);
+        assert_eq!(after.base_url, "http://127.0.0.1:9911");
+        assert_eq!(
+            (after.model.as_str(), after.provider),
+            ("their-model", Provider::OpenAi)
+        );
+    }
+
+    #[test]
+    fn a_key_typed_beside_an_address_never_changes_the_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let before = custom(dir.path());
+        let same = || std::fs::read(dir.path().join("ai.json")).unwrap() == before;
+        // A form left open on another provider, or on an address since changed: not tried.
+        let shown = KeyFor::Address("http://127.0.0.1:9911".into());
+        assert!(Config::to_try(dir.path(), Provider::Anthropic, &shown).is_none());
+        let old = KeyFor::Address("http://old.example".into());
+        assert!(Config::to_try(dir.path(), Provider::OpenAi, &old).is_none());
+        // The saved one: tried there, kept, and no setting touched.
+        let there = Config::to_try(dir.path(), Provider::OpenAi, &shown).unwrap();
+        assert_eq!(there.base_url, "http://127.0.0.1:9911");
+        Config::keep_key(dir.path(), Provider::OpenAi, &shown, || Ok(())).unwrap();
+        assert!(same());
+        // The provider's own key is tried at its own address, and then the address goes.
+        let own = Config::to_try(dir.path(), Provider::OpenAi, &KeyFor::Provider).unwrap();
+        assert!(own.base_url.is_empty());
+        Config::keep_key(dir.path(), Provider::OpenAi, &KeyFor::Provider, || Ok(())).unwrap();
+        let now = Config::load(dir.path());
+        assert!(now.base_url.is_empty() && now.model.is_empty());
+    }
+
     fn server(name: &str, url: &str) -> McpServer {
         McpServer {
             name: name.into(),
@@ -681,6 +895,48 @@ mod tests {
         assert_eq!(oauth_account(&in_b.mcp[1]), "mcp-oauth:github@/w/b");
         // The model is the person's, in every workspace.
         assert_eq!(in_a.model, "n");
+        // A change names only what it changes: a window with an older picture of the rest
+        // (here, of the model and of B's connections) puts none of it back.
+        let change = |text: &str| serde_json::from_str(text).unwrap();
+        let shown = |provider, base_url: &str| Shown {
+            provider,
+            base_url: base_url.into(),
+        };
+        let first = shown(Provider::OpenAi, "");
+        let address = change(r#"{"base_url":"http://x/v1"}"#);
+        Config::change(dir, &b, change(r#"{"auto_approve":true}"#), None).unwrap();
+        Config::change(dir, &b, address, Some(&first)).unwrap();
+        let now = Config::load(dir);
+        assert!(now.auto_approve);
+        assert_eq!(now.base_url, "http://x/v1");
+        assert_eq!(now.model, "n");
+        // A model is chosen for a provider and an address. A window still showing others (or
+        // saying nothing) changes nothing; the provider chosen alone drops the address and
+        // the model that went with the one before.
+        let model = || change(r#"{"model":"m"}"#);
+        let other = shown(Provider::Anthropic, "http://x/v1");
+        for stale in [None, Some(&first), Some(&other)] {
+            let refused = Config::change(dir, &b, model(), stale);
+            assert!(matches!(refused, Err(AiError::Stale)));
+        }
+        assert_eq!(Config::load(dir).model, "n");
+        let here = shown(Provider::OpenAi, "http://x/v1");
+        Config::change(dir, &b, model(), Some(&here)).unwrap();
+        assert_eq!(Config::load(dir).model, "m");
+        Config::change(dir, &b, change(r#"{"provider":"anthropic"}"#), None).unwrap();
+        let now = Config::load(dir);
+        assert_eq!(now.provider, Provider::Anthropic);
+        assert!(now.base_url.is_empty() && now.model.is_empty());
+        // An OpenAI key and a ChatGPT plan name their models alike: the model stays.
+        Config::change(dir, &b, change(r#"{"provider":"openai"}"#), None).unwrap();
+        Config::change(dir, &b, model(), Some(&first)).unwrap();
+        Config::change(dir, &b, change(r#"{"provider":"chatgpt"}"#), None).unwrap();
+        assert_eq!(Config::load(dir).model, "m");
+        let back = change(r#"{"provider":"openai","model":"n"}"#);
+        Config::change(dir, &b, back, None).unwrap();
+        let now = Config::load(dir);
+        assert_eq!(now.seen_from(&b).mcp.len(), 2);
+        assert_eq!(now.seen_from(&a).mcp.len(), 1);
         // B disconnects everything: A still has its own.
         let mut seen = now.seen_from(&b);
         seen.mcp.clear();

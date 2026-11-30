@@ -17,6 +17,8 @@ export interface Task {
   customer: string;
   due: string;
   labels: string[];
+  /** Where its card was dropped in its column; null until someone has placed it by hand. */
+  position: number | null;
 }
 
 export const TASKS_FOLDER = "tasks";
@@ -35,14 +37,12 @@ interface Row {
 
 const word = (value: unknown) => (typeof value === "string" || typeof value === "number" ? String(value) : "");
 
-/** Every task, the most pressing first within whatever order the caller groups them in. */
+/** Every task, in the order Rust says the cards stand in (`tasks.list`). */
 export async function loadTasks(): Promise<Task[]> {
   const root = app.get().vault?.root;
   if (!root) return [];
-  const rows = await runCore<Row[]>("props.rows", { folder: TASKS_FOLDER }, root);
-  return rows
-    .filter((r) => r.props.type === "task")
-    .map((r) => {
+  const rows = await runCore<Row[]>("tasks.list", {}, root);
+  return rows.map((r) => {
       const number = typeof r.props.number === "number" ? r.props.number : 0;
       return {
         path: r.path,
@@ -57,15 +57,10 @@ export async function loadTasks(): Promise<Task[]> {
         customer: word(r.props.customer),
         due: word(r.props.due),
         labels: Array.isArray(r.props.labels) ? r.props.labels.map(String) : [],
+        position: typeof r.props.position === "number" ? r.props.position : null,
       };
-    })
-    .sort((a, b) => weight(a.priority) - weight(b.priority) || a.number - b.number);
+    });
 }
-
-const weight = (priority: string) => {
-  const at = PRIORITIES.indexOf(priority);
-  return at < 0 ? PRIORITIES.length : at;
-};
 
 /** Add a task, or change one named by its key. Resolves to where its note is. */
 export async function recordTask(task: Partial<Omit<Task, "path" | "root" | "expected" | "number" | "labels">> & { labels?: string[]; text?: string }): Promise<string> {
@@ -74,6 +69,20 @@ export async function recordTask(task: Partial<Omit<Task, "path" | "root" | "exp
 }
 
 export type TaskField = "status" | "priority" | "assignee" | "due";
+
+/**
+ * Put a dropped card in `status`, above the card `before` (or last). Which numbers that takes,
+ * and which notes are written for it, is worked out in Rust from the notes as they then are.
+ */
+export async function placeTask(task: Task, status: string, before: Task | null): Promise<void> {
+  const root = task.root;
+  if (app.get().vault?.root !== root) throw new Error("Open the task's workspace before moving it.");
+  if (app.get().sync.role === "viewer") throw new Error("Only editors can change shared tasks.");
+  await save(task.path);
+  if (hasUnsaved(task.path)) throw new Error("Save the task's open tab before moving it.");
+  const moved = task.status !== status;
+  await runCore("tasks.record", { task: { path: task.path, before: before?.path ?? null, ...(moved ? { status, expected: { status: task.expected.status } } : {}) } }, root);
+}
 
 export async function editTask(task: Task, field: TaskField, value: string | null): Promise<void> {
   const root = task.root;

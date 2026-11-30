@@ -1,8 +1,9 @@
 /** @part-of ui.file-tree */
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { type MouseEvent as ReactMouseEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import type { Entry } from "../../bridge/core";
-import { registerCommands, unregisterCommands } from "../../shell/commands";
+import { registerCommands, runCommand, unregisterCommands } from "../../shell/commands";
 import { fileMenu, openMenu } from "../../shell/contextMenu";
 import { Icon } from "../../shell/Icon";
 
@@ -58,6 +59,39 @@ export function FileTree({ root, entries, active, onOpen, onNewNote, onNewFolder
   const tree = useRef<HTMLElement>(null);
   const [reveal, setReveal] = useState<{ path: string } | null>(null);
   const [editing, setEditing] = useState<Editing>(null);
+  // A note being dragged, and the folder under the pointer ("" is the top of the vault).
+  const [drag, setDrag] = useState<{ path: string; over: string | null; x: number; y: number } | null>(null);
+  const dragged = useRef(false);
+
+  /** Drag a note or a file onto a folder to move it there; the click that ends a drag opens nothing. */
+  const startDrag = (down: ReactMouseEvent, entry: Entry) => {
+    if (down.button !== 0) return;
+    const from = { x: down.clientX, y: down.clientY };
+    let state: { path: string; over: string | null; x: number; y: number } | null = null;
+    const move = (e: MouseEvent) => {
+      if (!state && Math.hypot(e.clientX - from.x, e.clientY - from.y) < 6) return;
+      const at = document.elementFromPoint(e.clientX, e.clientY);
+      const row = at?.closest<HTMLElement>(".tree-row[data-path]");
+      // On a folder it goes into it; on a file, beside that file; on the empty part, to the top.
+      const folder = row ? (row.hasAttribute("aria-expanded") ? row.dataset.path! : parentOf(row.dataset.path!)) : tree.current?.contains(at ?? null) ? "" : null;
+      state = { path: entry.path, over: folder === parentOf(entry.path) ? null : folder, x: e.clientX, y: e.clientY };
+      setDrag(state);
+    };
+    const end = (e: MouseEvent | KeyboardEvent) => {
+      if (e instanceof KeyboardEvent && e.key !== "Escape") return;
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", end);
+      window.removeEventListener("keydown", end, true);
+      if (!state) return;
+      dragged.current = true;
+      window.setTimeout(() => (dragged.current = false));
+      setDrag(null);
+      if (e instanceof MouseEvent && state.over !== null) void runCommand("note.move", { path: state.path, to: state.over, root });
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", end);
+    window.addEventListener("keydown", end, true);
+  };
 
   useLayoutEffect(() => {
     if (!reveal) return;
@@ -200,7 +234,7 @@ export function FileTree({ root, entries, active, onOpen, onNewNote, onNewFolder
           return (
             <div key={entry.path}>
               <button
-                className="tree-row"
+                className={`tree-row${drag?.over === entry.path ? " drop" : ""}`}
                 style={indent}
                 aria-expanded={expanded}
                 data-path={entry.path}
@@ -219,10 +253,11 @@ export function FileTree({ root, entries, active, onOpen, onNewNote, onNewFolder
         return (
           <button
             key={entry.path}
-            className={`tree-row${entry.path === active ? " active" : ""}`}
+            className={`tree-row${entry.path === active ? " active" : ""}${drag?.path === entry.path ? " dragged" : ""}`}
             style={indent}
             data-path={entry.path}
-            onClick={() => onOpen(entry.path)}
+            onMouseDown={(e) => startDrag(e, entry)}
+            onClick={() => !dragged.current && onOpen(entry.path)}
             onContextMenu={(e) => menu(e, entry)}
             onKeyDown={(e) => menu(e, entry)}
           >
@@ -235,9 +270,17 @@ export function FileTree({ root, entries, active, onOpen, onNewNote, onNewFolder
   );
 
   return (
-    <nav ref={tree} className="tree" aria-label="Files" tabIndex={-1} onContextMenu={(e) => menu(e, null)}>
+    <nav ref={tree} className={`tree${drag?.over === "" ? " drop" : ""}${drag ? " dragging" : ""}`} aria-label="Files" tabIndex={-1} onContextMenu={(e) => menu(e, null)}>
       {entries.length === 0 && !editing && <p className="tree-empty">This vault is empty. Right-click to add a note.</p>}
       {rows(entries, 0, "")}
+      {/* On the page itself, so the sidebar's edge does not cut it. */}
+      {drag && createPortal(
+        <div className="tree-ghost" style={{ left: drag.x + 12, top: drag.y + 8 }}>
+          {drag.path.slice(drag.path.lastIndexOf("/") + 1).replace(/\.md$/i, "")}
+          {drag.over !== null && <span> → {drag.over || "Top of the vault"}</span>}
+        </div>,
+        document.body,
+      )}
     </nav>
   );
 }

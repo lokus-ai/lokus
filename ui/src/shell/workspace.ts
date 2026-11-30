@@ -22,6 +22,7 @@ import {
   setWindowRoot,
   vaultFileUrl,
   type VaultInfo,
+  revealFile,
 } from "../bridge/core";
 import { openWeb } from "../bridge/updates";
 import { forgetTeam, HOME, keepTeam, moveTeams, relay, syncRename, onSyncEvent, syncConnect, syncDisconnect, syncToken, type Team, teamOf } from "../bridge/sync";
@@ -54,7 +55,9 @@ export interface AppState {
   properties: Record<string, string>;
   /** A note that changed on disk while it had unsaved edits here. */
   conflict: string | null;
-  palette: "commands" | "notes" | "search" | "headings" | "templates" | "trash" | "history" | null;
+  palette: "commands" | "notes" | "search" | "headings" | "templates" | "trash" | "history" | "move" | null;
+  /** The note or file "Move to…" is choosing a folder for. */
+  moving: string | null;
   /** What the main area shows. */
   /** Which tab is showing: a note, or the graph (which sits in `tabs` as `GRAPH_TAB`). */
   view: "note" | "graph" | "calendar" | "file";
@@ -81,6 +84,8 @@ export interface AppState {
   /** Other people with the active note open. */
   peers: Peer[];
   notice: string | null;
+  /** One thing that can be done about the notice, by a named command. */
+  noticeAction: { label: string; command: string } | null;
 }
 
 /** The graph's place in the tab strip, beside the notes. It is not a file. */
@@ -99,6 +104,7 @@ export const app = createStore<AppState>({
   properties: {},
   conflict: null,
   palette: null,
+  moving: null,
   view: "note",
   file: null,
   settings: null,
@@ -115,6 +121,7 @@ export const app = createStore<AppState>({
   team: null,
   peers: [],
   notice: null,
+  noticeAction: null,
 });
 
 // First listener, so every later one already runs against the folder this window shows.
@@ -152,10 +159,26 @@ export function allFiles(entries: Entry[] = app.get().tree, out: string[] = []):
   return out;
 }
 
-/** Web images load as they are; vault images are looked up beside the note, then anywhere. */
-export function resolveImage(src: string): string | null {
+/** A path with its `.` and `..` steps taken, or null when it leaves the vault. */
+function within(path: string): string | null {
+  const out: string[] = [];
+  for (const part of path.split("/")) {
+    if (part === "" || part === ".") continue;
+    if (part !== "..") out.push(part);
+    else if (!out.pop()) return null;
+  }
+  return out.join("/");
+}
+
+/**
+ * Web images load as they are. A vault image is the file beside the note that names it (`from`; the
+ * note in front when not said), then the file at that path from the top (unless the path climbs with
+ * `../`), then the one file that ends with the path. Two files that could be meant are no answer: a wrong picture is worse than none.
+ */
+export function resolveImage(src: string, from?: string | null): string | null {
   if (/^(https?:|data:)/i.test(src)) return src;
-  const { vault, active } = app.get();
+  const { vault } = app.get();
+  const active = from ?? app.get().active;
   if (!vault || /^[a-z]+:/i.test(src)) return null;
   let wanted = src;
   try {
@@ -163,14 +186,20 @@ export function resolveImage(src: string): string | null {
   } catch {
     // keep the raw text
   }
-  wanted = wanted.replace(/^\.\//, "");
   const folder = active?.includes("/") ? active.slice(0, active.lastIndexOf("/") + 1) : "";
+  // `../` steps are walked from the note's folder; a path that climbs out of the vault is no file here.
+  const beside = within(folder + wanted);
+  // A note moved to another folder still says `../` as it did where it was; its picture is then the
+  // file of the vault that ends with the rest of the path. Nothing outside the vault is ever looked at.
+  const fromTop = within(wanted);
+  wanted = fromTop ?? wanted.replace(/^(\.{1,2}\/)+/, "");
   const files = allFiles();
   const lower = wanted.toLowerCase();
+  const ending = files.filter((f) => f.toLowerCase().endsWith(`/${lower}`) || f.toLowerCase() === lower);
   const found =
-    files.find((f) => f === folder + wanted) ??
-    files.find((f) => f === wanted) ??
-    files.find((f) => f.toLowerCase().endsWith(`/${lower}`) || f.toLowerCase() === lower);
+    files.find((f) => f === beside) ??
+    (fromTop === null ? undefined : files.find((f) => f === fromTop)) ??
+    (ending.length === 1 ? ending[0] : undefined);
   return found ? vaultFileUrl(vault.root, found) : null;
 }
 
@@ -213,9 +242,12 @@ export async function saveFile(file: File): Promise<string | null> {
   }
 }
 
-export function notify(message: string): void {
-  app.set({ notice: message });
-  window.setTimeout(() => app.get().notice === message && app.set({ notice: null }), 4000);
+/** Say something in passing; `action` is one command offered beside it (a move's Undo). */
+export function notify(message: string, action: { label: string; command: string } | null = null): void {
+  app.set({ notice: message, noticeAction: action });
+  // Long enough to read: four seconds (eight beside an action), and longer for more words. A click on it takes it away sooner.
+  const shown = Math.max(action ? 8000 : 4000, message.length * 75);
+  window.setTimeout(() => app.get().notice === message && app.set({ notice: null, noticeAction: null }), shown);
 }
 
 function report(e: unknown): void {
@@ -440,7 +472,7 @@ async function share(path: string): Promise<void> {
   const shared = await openShared(path, root);
   if (!shared || sessions.get(path) !== session || app.get().vault?.root !== root) return;
   session.shared = shared;
-  session.state = editor.createSharedState(shared.text, shared.awareness);
+  session.state = editor.createSharedState(shared.text, shared.awareness, path);
   session.saved = shared.text.toString();
   if (app.get().active === path) {
     editor.swap(session.state);
@@ -462,7 +494,7 @@ async function unshareAll(): Promise<void> {
     const text = shared.text.toString();
     closeShared(shared);
     session.shared = undefined;
-    session.state = editor.createState(text);
+    session.state = editor.createState(text, path);
     session.saved = toEditor(note.text);
     Object.assign(session, { eol: note.eol, hash: note.hash });
     setDirty(path, text !== session.saved);
@@ -687,7 +719,7 @@ function putAway(root: string): void {
   if (app.get().vault?.root !== root) return;
   for (const session of sessions.values()) if (session.shared) closeShared(session.shared);
   sessions.clear();
-  app.set({ vault: null, tree: [], tabs: [], view: "note", active: null, dirty: {}, saves: {}, properties: {}, conflict: null, peers: [], settings: null, sync: { status: "off" } });
+  app.set({ vault: null, palette: null, moving: null, tree: [], tabs: [], view: "note", active: null, dirty: {}, saves: {}, properties: {}, conflict: null, peers: [], settings: null, sync: { status: "off" } });
 }
 
 /** Leave or delete the open team workspace: `ask` tells the relay, and when it agrees the workspace goes from this device. */
@@ -812,6 +844,7 @@ export async function resumeSync(byHand = false): Promise<void> {
 
 export async function boot(): Promise<void> {
   watchWidth();
+  watchTrail();
   makeRoomForCalendar();
   watchSync();
   onVaultChanged((paths) => void onDiskChange(paths));
@@ -874,7 +907,8 @@ async function enterVault(vault: VaultInfo): Promise<boolean> {
   }
   for (const session of sessions.values()) if (session.shared) closeShared(session.shared);
   sessions.clear();
-  app.set({ vault, tabs: [], view: "note", active: null, dirty: {}, saves: {}, properties: {}, conflict: null, sync: { status: "off" }, peers: [] });
+  // A box opened for the folder that was on screen (a move, a version, a template) is not left to act on this one.
+  app.set({ vault, palette: null, moving: null, tabs: [], view: "note", active: null, dirty: {}, saves: {}, properties: {}, conflict: null, sync: { status: "off" }, peers: [] });
   await refreshTree();
   await resumeSync();
   return true;
@@ -963,7 +997,9 @@ function show(path: string): void {
   app.set((s) => ({ active: path, view: "note", tabs: s.tabs.includes(path) ? s.tabs : [...s.tabs, path] }));
   syncProperties();
   syncPeers();
-  editor.view.focus();
+  // A note that finishes opening while a palette is up leaves the keyboard in the palette's box:
+  // taken away, the next keys were typed into the note.
+  if (!app.get().palette) editor.view.focus();
   // Behind the graph or a file the page was hidden, and a hidden page cannot take the keyboard.
   if (view !== "note") enterNote();
 }
@@ -1031,7 +1067,7 @@ export async function openNote(path: string): Promise<void> {
       const text = toEditor(note.text);
       const shared = app.get().sync.status === "off" ? null : await openShared(path, root);
       if (app.get().vault?.root !== root) return;
-      const state = shared ? editor.createSharedState(shared.text, shared.awareness) : editor.createState(text);
+      const state = shared ? editor.createSharedState(shared.text, shared.awareness, path) : editor.createState(text, path);
       sessions.set(path, { root, state, saved: text, eol: note.eol, hash: note.hash, shared: shared ?? undefined });
       track("note_opened");
       track("page_opened", { kind: pageKind(path) });
@@ -1076,6 +1112,110 @@ export async function closeTab(path: string): Promise<void> {
     app.set({ view, file });
     leaveNote();
   }
+}
+
+/** Close every other tab, or only those to the right of this one. A note that cannot be saved stays. */
+export async function closeTabs(keep: string, which: "others" | "right"): Promise<void> {
+  const { tabs } = app.get();
+  const at = tabs.indexOf(keep);
+  if (at < 0) return;
+  for (const tab of which === "right" ? tabs.slice(at + 1) : tabs.filter((t) => t !== keep)) {
+    if (tab === GRAPH_TAB) closeGraph();
+    else if (tab === CALENDAR_TAB) closeCalendar();
+    else await closeTab(tab);
+  }
+}
+
+/** Put a tab where another one is, as dragging it there does. */
+export function moveTab(path: string, before: string | null): void {
+  app.set((s) => {
+    if (!s.tabs.includes(path) || path === before) return {};
+    const rest = s.tabs.filter((t) => t !== path);
+    const at = before === null ? -1 : rest.indexOf(before);
+    rest.splice(at < 0 ? rest.length : at, 0, path);
+    return { tabs: rest };
+  });
+}
+
+/** The tab in front, whatever it holds. */
+function front(s: AppState = app.get()): string | null {
+  return s.view === "graph" ? GRAPH_TAB : s.view === "calendar" ? CALENDAR_TAB : s.view === "file" ? s.file : s.active;
+}
+
+/** Where this window has been, for Back and Forward, and the tabs closed in it, for reopening one. */
+const trail = { back: [] as string[], forward: [] as string[], closed: [] as string[], at: null as string | null, stepping: false };
+/** The tab that stood after each closed one, so a reopened tab goes back before it. */
+const closedBefore = new Map<string, string | null>();
+
+function watchTrail(): void {
+  let tabs = app.get().tabs;
+  let root = app.get().vault?.root;
+  app.subscribe(() => {
+    const s = app.get();
+    // Another folder: where this window had been, and the tabs closed in it, were the last folder's notes.
+    if (s.vault?.root !== root) {
+      root = s.vault?.root;
+      tabs = s.tabs;
+      Object.assign(trail, { back: [], forward: [], closed: [], at: front(s) });
+      closedBefore.clear();
+      // The move made last was the last folder's too: nothing here to undo, and nothing again on the way back.
+      forgetMove();
+      return;
+    }
+    if (s.tabs !== tabs) {
+      for (const gone of tabs) {
+        if (s.tabs.includes(gone) || !isNotePath(gone)) continue;
+        trail.closed.push(gone);
+        closedBefore.set(gone, tabs.slice(tabs.indexOf(gone) + 1).find((t) => s.tabs.includes(t)) ?? null);
+      }
+      trail.closed = trail.closed.filter((p) => !s.tabs.includes(p)).slice(-20);
+      tabs = s.tabs;
+    }
+    const now = front(s);
+    if (now === trail.at) return;
+    if (trail.at && !trail.stepping) {
+      trail.back = [...trail.back, trail.at].slice(-50);
+      trail.forward = [];
+    }
+    trail.at = now;
+  });
+}
+
+function reach(tab: string): Promise<void> | void {
+  if (tab === GRAPH_TAB) return showGraph();
+  if (tab === CALENDAR_TAB) return showCalendar();
+  return openNote(tab);
+}
+
+/** Back to what was in front before (`by` -1), or forward again (1). Notes that are gone are skipped. */
+export async function stepHistory(by: 1 | -1): Promise<void> {
+  const from = by < 0 ? trail.back : trail.forward;
+  const to = by < 0 ? trail.forward : trail.back;
+  const files = new Set(allFiles());
+  let next = from.pop();
+  while (next && next !== GRAPH_TAB && next !== CALENDAR_TAB && !files.has(next)) next = from.pop();
+  if (!next) return;
+  const here = front();
+  trail.stepping = true;
+  try {
+    await reach(next);
+  } finally {
+    trail.stepping = false;
+  }
+  if (here && front() !== here) to.push(here);
+}
+
+/** Open the tab closed last again, if its note is still there. */
+export async function reopenTab(): Promise<void> {
+  const files = new Set(allFiles());
+  let last = trail.closed.pop();
+  while (last && !files.has(last)) last = trail.closed.pop();
+  if (!last) return notify("No closed tab to reopen.");
+  await openNote(last);
+  // Back where it stood, when the tab that was after it is still open; at the end otherwise.
+  const before = closedBefore.get(last);
+  closedBefore.delete(last);
+  if (before && app.get().tabs.includes(before)) moveTab(last, before);
 }
 
 /** Go to the tab after the one showing (or before it), wrapping round at the ends. */
@@ -1181,6 +1321,8 @@ function moveOpen(from: string, to: string): void {
     if (!under(path, from)) continue;
     sessions.delete(path);
     sessions.set(moved(path), session);
+    // What the note draws from its own path (its pictures, a first heading that repeats its name) follows now.
+    if (editor) session.state = editor.renamed(path === app.get().active ? editor.view.state : session.state, moved(path));
     if (!saveTimers.has(path)) continue;
     window.clearTimeout(saveTimers.get(path));
     saveTimers.delete(path);
@@ -1211,7 +1353,14 @@ function closeGone(path: string): void {
 
 /** Rename or move a note or a folder; open tabs follow it. */
 export async function renameEntry(from: string, to: string, root?: string): Promise<boolean> {
-  if (from === to) return true;
+  return from === to || (await rename(from, to, root)) !== false;
+}
+
+/**
+ * The rename itself. False when nothing moved; else what the core says an undo is to be given,
+ * null when it offers none. With `only`, nothing moves unless `from` still has that mark.
+ */
+async function rename(from: string, to: string, root?: string, only?: string): Promise<string | null | false> {
   const vault = app.get().vault;
   // A name typed for a file of the folder that was open then is not given to one of another.
   if (!vault || (root !== undefined && vault.root !== root)) return false;
@@ -1223,15 +1372,133 @@ export async function renameEntry(from: string, to: string, root?: string): Prom
       return false;
     }
     // A shared vault renames through sync, which keeps each note's shared document with it.
-    if (!(await syncRename(from, to, vault.root))) await runCore("note.rename", { from, to }, vault.root);
+    const done =
+      (await syncRename(from, to, vault.root, only)) ??
+      (await runCore<{ mark: string | null }>("note.rename", { from, to, only }, vault.root));
     if (app.get().vault !== vault) return false;
+    forgetMove();
     moveOpen(from, to);
     await refreshTree(vault);
-    return app.get().vault === vault;
+    return app.get().vault === vault && done.mark;
   } catch (e) {
-    report(e);
+    // The core's own words for a place it will not write to are not the user's.
+    if (e instanceof Error && e.message.startsWith("path is outside the vault")) {
+      reportError(e, "shown");
+      notify(`“${to.slice(to.lastIndexOf("/") + 1).replace(/\.md$/i, "")}” cannot go there: that place is outside this vault or kept for Lokus's own files.`);
+    } else if (only && e instanceof CoreError && e.code === "conflict") {
+      notify("Not undone: the file is no longer the one that was moved. Nothing was changed.");
+    } else report(e);
     return false;
   }
+}
+
+/** Move a note or a file into a folder ("" is the top of the vault), keeping its name. */
+export async function moveEntry(path: string, folder: string, root?: string): Promise<boolean> {
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  const to = folder ? `${folder}/${name}` : name;
+  if (to === path) return true;
+  if (under(folder, path)) return false;
+  if (allFiles().some((f) => f.toLowerCase() === to.toLowerCase())) {
+    notify(`“${name.replace(/\.md$/i, "")}” is already in ${folder ? `“${folder}”` : "the top of the vault"}.`);
+    return false;
+  }
+  const mark = await rename(path, to, root);
+  if (mark === false) return false;
+  // Undo is offered only when the core says this move can be undone.
+  if (mark) lastMove = { from: path, to, root: app.get().vault?.root ?? "", mark };
+  notify(`Moved to ${folder || "the top of the vault"}`, mark ? { label: "Undo", command: "note.undoMove" } : undefined);
+  return true;
+}
+
+/** The move made last, until it is undone, another file is moved or renamed, or the vault changes. */
+let lastMove: { from: string; to: string; root: string; mark: string } | null = null;
+
+/** The last move can no longer be undone: its offer goes from the notice too. */
+function forgetMove(): void {
+  lastMove = null;
+  if (app.get().noticeAction?.command === "note.undoMove") app.set({ notice: null, noticeAction: null });
+}
+
+/** What the core tells a file or folder by, apart from its path; null when it is not there. */
+async function markOf(path: string, root: string): Promise<string | null> {
+  return runCore<{ mark: string }>("note.mark", { path }, root).then((m) => m.mark, () => null);
+}
+
+/** What is in front with a thing of its own to take back (the calendar's deleted or moved event): Cmd+Z is its, before a moved note's. */
+let undoOwner: (() => boolean) | null = null;
+export function ownUndo(has: (() => boolean) | null): void {
+  undoOwner = has;
+}
+
+export function canUndoMove(): boolean {
+  return !undoOwner?.() && lastMove !== null && lastMove.root === app.get().vault?.root;
+}
+
+/** Put the thing moved last back where it was. Never over something that has taken its place since. */
+export async function undoMove(): Promise<boolean> {
+  const move = lastMove;
+  const vault = app.get().vault;
+  if (!move || !vault || move.root !== vault.root) return false;
+  await refreshTree(vault);
+  if (app.get().vault !== vault || lastMove !== move) return false;
+  const name = move.from.slice(move.from.lastIndexOf("/") + 1).replace(/\.md$/i, "");
+  const home = move.from.includes("/") ? `in “${move.from.slice(0, move.from.lastIndexOf("/"))}”` : "at the top of the vault";
+  const there = (path: string) => {
+    const lower = path.toLowerCase();
+    return [...allFiles(), ...allFolders()].some((f) => f.toLowerCase() === lower);
+  };
+  if (!there(move.to)) {
+    lastMove = null;
+    notify(`“${name}” is no longer where it was moved to, so the move was not undone.`);
+    return false;
+  }
+  if (there(move.from)) {
+    notify(`Not undone: there is now another “${name}” ${home}. Nothing was changed.`);
+    return false;
+  }
+  // The same path is not the same file. Whether it is the one that was moved is the core's to
+  // say, here for the words and again inside the rename itself.
+  if ((await markOf(move.to, move.root)) !== move.mark) {
+    if (lastMove === move) lastMove = null;
+    notify(`Not undone: “${name}” is no longer the one that was moved; it was replaced, or written by another program. Nothing was changed.`);
+    return false;
+  }
+  const back = (await rename(move.to, move.from, move.root, move.mark)) !== false;
+  if (back) notify(`Moved back ${home.replace(/^(in|at) /, "to ")}`);
+  return back;
+}
+
+/** Every folder of the vault, for choosing where a note goes. */
+export function allFolders(entries: Entry[] = app.get().tree, out: string[] = []): string[] {
+  for (const e of entries) {
+    if (e.kind !== "folder") continue;
+    out.push(e.path);
+    allFolders(e.children ?? [], out);
+  }
+  return out;
+}
+
+/** A copy of a note beside it, with the same bytes, opened in its own tab. */
+export async function duplicateNote(path: string): Promise<void> {
+  const root = app.get().vault?.root;
+  if (!root || !isNotePath(path)) return;
+  try {
+    await save(path);
+    const note = await runCore<Note>("note.read", { path }, root);
+    const folder = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+    const copy = uniquePath(folder, `${path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, "")} copy`);
+    await runCore("note.create", { path: copy, text: note.text }, root);
+    if (app.get().vault?.root !== root) return;
+    await refreshTree();
+    await openNote(copy);
+  } catch (e) {
+    report(e);
+  }
+}
+
+/** Show a note or a file in Finder (the file manager elsewhere). */
+export function revealInFinder(path: string): Promise<void> {
+  return revealFile(path, app.get().vault?.root).catch(report);
 }
 
 /** Move a note or a folder to the vault trash; its tabs close. */
@@ -1287,8 +1554,8 @@ export async function createFolder(path: string): Promise<void> {
 }
 
 /** A new note as a database row, optionally with one property set. It is not opened. */
-export async function createRow(folder: string, key?: string, value?: string): Promise<string | null> {
-  const path = uniquePath(folder, "Untitled");
+export async function createRow(folder: string, key?: string, value?: string, name?: string): Promise<string | null> {
+  const path = uniquePath(folder, name?.replace(/[\\/:]/g, "-").replace(/^\.+/, "").trim() || "Untitled");
   const root = app.get().vault?.root;
   try {
     await runCore("note.create", { path, text: "" }, root);
@@ -1359,6 +1626,9 @@ const today = () => {
 /** Where daily notes and templates live. */
 export const DAILY_FOLDER = "Daily";
 export const TEMPLATE_FOLDER = "Templates";
+/** The templates folder as the user spelled it (`templates` is the same folder on a Mac), else the usual name. */
+export const templateFolder = () => allFolders().find((f) => f.toLowerCase() === TEMPLATE_FOLDER.toLowerCase()) ?? TEMPLATE_FOLDER;
+const inTemplates = (path: string) => path.toLowerCase().startsWith(`${TEMPLATE_FOLDER.toLowerCase()}/`);
 
 /** Fill in the few placeholders a template may use. */
 function fillTemplate(text: string, title: string): string {
@@ -1390,12 +1660,12 @@ export async function openDailyNote(): Promise<void> {
   }
 }
 
-export const templates = () => allNotes().filter((p) => p.startsWith(`${TEMPLATE_FOLDER}/`));
+export const templates = () => allNotes().filter(inTemplates);
 
 /** Start a new note with a template's text, beside the note that is open. */
 export async function createFromTemplate(template: string): Promise<void> {
   const active = app.get().active;
-  const folder = active?.includes("/") && !active.startsWith(`${TEMPLATE_FOLDER}/`) ? active.slice(0, active.lastIndexOf("/")) : "";
+  const folder = active?.includes("/") && !inTemplates(active) ? active.slice(0, active.lastIndexOf("/")) : "";
   const path = uniquePath(folder, "Untitled");
   const root = app.get().vault?.root;
   try {
@@ -1490,7 +1760,7 @@ async function onDiskChange(paths: string[]): Promise<void> {
     if (path === app.get().active && editor) {
       editor.replaceText(text);
     } else if (editor) {
-      session.state = editor.createState(text);
+      session.state = editor.createState(text, path);
     }
   }
 }
@@ -1506,7 +1776,7 @@ export async function reloadFromDisk(path: string): Promise<void> {
   const text = toEditor(note.text);
   Object.assign(session, { saved: text, eol: note.eol, hash: note.hash });
   if (path === app.get().active) editor.replaceText(text);
-  else session.state = editor.createState(text);
+  else session.state = editor.createState(text, path);
   setDirty(path, false);
   app.set({ conflict: null });
 }

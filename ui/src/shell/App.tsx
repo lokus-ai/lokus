@@ -37,7 +37,7 @@ import {
   GRAPH_TAB,
   notify,
   showCalendar,
-  isNotePath, openNote,
+  isNotePath, moveTab, openNote,
   reloadFromDisk,
   renameEntry,
   resolveImage,
@@ -151,10 +151,10 @@ function Sidebar() {
           <kbd>{formatKeys("Mod-n")}</kbd>
         </button>
       </div>
-      <div className="sidebar-actions">
-        <button onClick={() => void runCommand("tree.collapseAll")}>
-          <Icon name="collapse" />
-          <span>Collapse all folders</span>
+      <div className="sidebar-files">
+        <span>Files</span>
+        <button title="Collapse all folders" aria-label="Collapse all folders" onClick={() => void runCommand("tree.collapseAll")}>
+          <Icon name="collapse" size={14} />
         </button>
       </div>
       <div className="sidebar-scroll">
@@ -239,6 +239,32 @@ function AccountBar({ act }: { act(id: string): void }) {
   );
 }
 
+/** Drag a tab along the strip: it takes the place of each tab the pointer crosses. */
+function dragTab(down: MouseEvent, path: string): void {
+  let moved = false;
+  const move = (e: MouseEvent) => {
+    if (!moved && Math.abs(e.clientX - down.clientX) < 6) return;
+    moved = true;
+    document.body.classList.add("dragging-tab");
+    const over = document.elementFromPoint(e.clientX, down.clientY)?.closest<HTMLElement>(".tab[data-tab]");
+    const target = over?.dataset.tab;
+    if (!over || !target || target === path) return;
+    const { tabs } = app.get();
+    const box = over.getBoundingClientRect();
+    // Only past the middle of a neighbour, so two tabs of different widths do not swap back and forth.
+    const after = tabs.indexOf(target) > tabs.indexOf(path);
+    if (after ? e.clientX < box.left + box.width / 2 : e.clientX > box.left + box.width / 2) return;
+    moveTab(path, after ? (tabs[tabs.indexOf(target) + 1] ?? null) : target);
+  };
+  const up = () => {
+    document.body.classList.remove("dragging-tab");
+    window.removeEventListener("mousemove", move);
+    window.removeEventListener("mouseup", up);
+  };
+  window.addEventListener("mousemove", move);
+  window.addEventListener("mouseup", up);
+}
+
 function Tabs() {
   const tabs = useStore(app, (s) => s.tabs);
   const active = useStore(app, (s) => s.active);
@@ -252,57 +278,102 @@ function Tabs() {
   // A page's own icon is only known while it is the open note, so each tab remembers the last one seen.
   const icons = useRef<Record<string, string | undefined>>({});
   if (active) icons.current[active] = icon;
+  const strip = useRef<HTMLDivElement>(null);
+  const shown = view === "graph" ? GRAPH_TAB : view === "calendar" ? CALENDAR_TAB : view === "file" ? file : active;
+  // The tab in front is never scrolled out of sight.
+  useEffect(() => {
+    // An end with tabs off it is marked, so the strip fades there.
+    const ends = () => {
+      const el = strip.current;
+      if (!el) return;
+      el.classList.toggle("more-left", el.scrollLeft > 1);
+      el.classList.toggle("more-right", el.scrollLeft + el.clientWidth < el.scrollWidth - 1);
+    };
+    const show = () => {
+      strip.current?.querySelector(".tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      ends();
+    };
+    show();
+    strip.current?.addEventListener("scroll", ends, { passive: true });
+    const el = strip.current;
+    // A narrower window keeps it in sight too.
+    const watch = new ResizeObserver(show);
+    if (strip.current) watch.observe(strip.current);
+    return () => {
+      watch.disconnect();
+      el?.removeEventListener("scroll", ends);
+    };
+  }, [shown, tabs.length]);
   return (
     <div className={`tabs${sidebar && !narrow ? "" : " inset"}`} data-tauri-drag-region>
       <button className="tab-toggle" title="Show or hide the sidebar" onClick={() => void runCommand("sidebar.toggle")}>
         <Icon name="sidebar" />
       </button>
-      {tabs.map((path) =>
-        path === GRAPH_TAB ? (
-          <div key={path} className={`tab${view === "graph" ? " active" : ""}`} tabIndex={0} onMouseDown={(e) => e.button === 0 && showGraph()} onContextMenu={(e) => fileMenu(e, path, "tab")} onKeyDown={(e) => fileMenu(e, path, "tab")}>
+      <div className="tab-strip" ref={strip} role="tablist" data-tauri-drag-region onWheel={(e) => { if (!e.deltaX) e.currentTarget.scrollLeft += e.deltaY; }}>
+      {tabs.map((path) => {
+        const special = path === GRAPH_TAB || path === CALENDAR_TAB;
+        const front = path === GRAPH_TAB ? view === "graph" : path === CALENDAR_TAB ? view === "calendar" : (view === "note" && path === active) || (view === "file" && path === file);
+        const name = path === GRAPH_TAB ? "Graph" : path === CALENDAR_TAB ? "Calendar" : tabName(path);
+        const open = () => (path === GRAPH_TAB ? showGraph() : path === CALENDAR_TAB ? showCalendar() : void openNote(path));
+        return (
+        <div
+          key={path}
+          className={`tab${front ? " active" : ""}`}
+          role="tab"
+          aria-selected={front}
+          data-tab={path}
+          // The whole name, and its folder, for a tab too narrow to show it.
+          title={special ? name : path.replace(/\.md$/i, "")}
+          // One stop for the Tab key, on the tab in front; the arrows go along the strip.
+          tabIndex={front || (!tabs.includes(shown ?? "") && path === tabs[0]) ? 0 : -1}
+          onContextMenu={(e) => fileMenu(e, path, "tab")}
+          onKeyDown={(e) => {
+            if (e.target !== e.currentTarget) return;
+            if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+              const next = e.currentTarget[e.key === "ArrowRight" ? "nextElementSibling" : "previousElementSibling"];
+              if (next instanceof HTMLElement) next.focus();
+            } else if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              open();
+            } else fileMenu(e, path, "tab");
+          }}
+          onMouseDown={(e) => {
+            if (e.button !== 0) return;
+            // The click leaves the keyboard in the note, the one on screen or the one coming forward.
+            if (!special && view === "note" && active && isNotePath(path)) e.preventDefault();
+            open();
+            dragTab(e.nativeEvent, path);
+          }}
+        >
+          {path === GRAPH_TAB ? (
             <Icon name="graph" size={14} />
-            <span className="tree-name">Graph</span>
-            <button className="tab-close" title="Close" onMouseDown={(e) => e.stopPropagation()} onClick={closeGraph}>
-              <Icon name="close" size={12} />
-            </button>
-          </div>
-        ) : path === CALENDAR_TAB ? (
-          <div key={path} className={`tab${view === "calendar" ? " active" : ""}`} tabIndex={0} onMouseDown={(e) => e.button === 0 && showCalendar()} onContextMenu={(e) => fileMenu(e, path, "tab")} onKeyDown={(e) => fileMenu(e, path, "tab")}>
+          ) : path === CALENDAR_TAB ? (
             <Icon name="calendar" size={14} />
-            <span className="tree-name">Calendar</span>
-            <button className="tab-close" title="Close" onMouseDown={(e) => e.stopPropagation()} onClick={closeCalendar}>
-              <Icon name="close" size={12} />
-            </button>
-          </div>
-        ) : (
-        <div key={path} className={`tab${(view === "note" && path === active) || (view === "file" && path === file) ? " active" : ""}`} tabIndex={0} onContextMenu={(e) => fileMenu(e, path, "tab")} onKeyDown={(e) => fileMenu(e, path, "tab")} onMouseDown={(e) => {
-          if (e.button !== 0) return;
-          // The click leaves the keyboard in the note, the one on screen or the one coming forward.
-          if (view === "note" && active && isNotePath(path)) e.preventDefault();
-          void openNote(path);
-        }}>
-          {!isNotePath(path) ? (
+          ) : !isNotePath(path) ? (
             <Icon name="file" size={14} />
           ) : isPicture(icons.current[path]) ? (
-            <img className="tab-icon picture" src={resolveImage(icons.current[path]) ?? ""} alt="" />
+            <img className="tab-icon picture" src={resolveImage(icons.current[path], path) ?? ""} alt="" />
           ) : icons.current[path] ? (
             <span className="tab-icon">{icons.current[path]}</span>
           ) : (
             <Icon name="note" size={14} />
           )}
-          <span className="tree-name">{tabName(path)}</span>
+          <span className="tree-name">{name}</span>
           <button
             className={`tab-close${dirty[path] ? " dirty" : ""}`}
             title="Close"
+            aria-label={`Close ${name}`}
+            tabIndex={-1}
             onMouseDown={(e) => e.stopPropagation()}
-            onClick={() => void closeTab(path)}
+            onClick={() => (path === GRAPH_TAB ? closeGraph() : path === CALENDAR_TAB ? closeCalendar() : void closeTab(path))}
           >
             <Icon name="close" size={12} />
           </button>
         </div>
-        ),
-      )}
-      <button className="tab-new" title={`Open a note in a new tab (${formatKeys("Mod-o")})`} onClick={() => void runCommand("palette.notes")}>
+        );
+      })}
+      </div>
+      <button className="tab-new" title={`Open a note in a new tab (${formatKeys("Mod-t")})`} aria-label="New tab" onClick={() => void runCommand("tab.new")}>
         <Icon name="plus" size={14} />
       </button>
       {peers.length > 0 && (
@@ -509,7 +580,7 @@ function Welcome() {
       <button className="primary" onClick={() => void chooseVault()}>
         Open a folder
       </button>
-      {notice && <div className="toast">{notice}</div>}
+      {notice && <div className="toast" title="Click to dismiss" onClick={() => app.set({ notice: null })}>{notice}</div>}
     </div>
   );
 }
@@ -605,6 +676,7 @@ function Workspace() {
   const open = useCallback((path: string) => void openNote(path), []);
   const settings = useStore(app, (s) => s.settings);
   const notice = useStore(app, (s) => s.notice);
+  const noticeAction = useStore(app, (s) => s.noticeAction);
 
   return (
     <div className={`app${narrow ? " narrow" : ""}`} inert={!!settings} style={{ "--sidebar-width": `${sidebarWidth}px` } as CSSProperties}>
@@ -640,7 +712,16 @@ function Workspace() {
       <NoticedDrawer />
       <UpdateCard />
       <WhatsNew />
-      {notice && <div className="toast">{notice}</div>}
+      {notice && (
+        <div className="toast" role="status" title="Click to dismiss" onClick={() => app.set({ notice: null, noticeAction: null })}>
+          {notice}
+          {noticeAction && (
+            <button type="button" onClick={() => void runCommand(noticeAction.command)}>
+              {noticeAction.label}
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

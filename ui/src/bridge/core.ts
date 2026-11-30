@@ -55,6 +55,15 @@ export async function runCore<T = unknown>(name: string, args?: Record<string, u
   }
 }
 
+/** Show a file of this window's vault in Finder (the file manager elsewhere). */
+export async function revealFile(path: string, root?: string): Promise<void> {
+  try {
+    await invoke("file_reveal", { path, root: root ?? windowRoot });
+  } catch (raw) {
+    throw toCoreError(raw);
+  }
+}
+
 export async function openVault(path: string, root?: string): Promise<VaultInfo> {
   try {
     return await invoke<VaultInfo>("vault_open", { path, root });
@@ -86,6 +95,26 @@ export function listVaults(): Promise<VaultInfo[]> {
 /** Make a folder and put it on the workspace list, without opening it. */
 export function makeVault(root: string): Promise<void> {
   return invoke("vault_make", { root });
+}
+
+/**
+ * What of the person's own a folder holds: how many files (`more` when there are more than were
+ * counted), a `mark` that is the same when asked again only if it still holds the same things,
+ * and the file's place in the folder when there is exactly one.
+ */
+export interface Own {
+  count: number;
+  more: boolean;
+  mark: string;
+  only?: string | null;
+}
+
+/**
+ * What joining a team in a folder would give the team: every file in it that is not hidden,
+ * notes or not, less the customers and tasks pages the app makes, untouched. Decided in Rust, the same for every way of joining.
+ */
+export function ownFiles(root: string): Promise<Own> {
+  return invoke<Own>("vault_own", { root });
 }
 
 /** Take a workspace off the list. Its folder stays where it is. */
@@ -199,7 +228,7 @@ export const isMainWindow = () => getCurrentWindow().label === "main";
 /**
  * Where notes go when someone does not pick a folder: Documents, Lokus. With a `name`, a folder
  * of that name in Documents instead, which is where a team's workspace is put. Asked without
- * opening it, `free` says whether it is not there yet or holds nothing.
+ * opening it, `free` says whether it is not there yet or holds nothing of the person's own.
  */
 export async function defaultVault(open: boolean, name?: string): Promise<VaultInfo & { free?: boolean }> {
   try {

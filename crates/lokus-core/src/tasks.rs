@@ -70,6 +70,30 @@ struct Found {
     path: String,
     number: i64,
     title: String,
+    /// The column it is in: its status in small letters, `todo` when it has none.
+    column: String,
+    /// Where its card sits in that column; lower is higher up.
+    place: f64,
+    placed: bool,
+}
+
+/// Where a card nobody has placed sits: by how pressing it is, then by its number. A placed card
+/// keeps the number it was given, which is chosen among these, so placing one card never needs
+/// the others written.
+fn unplaced(priority: &str, number: i64) -> f64 {
+    let weight = PRIORITIES
+        .iter()
+        .position(|p| *p == priority)
+        .unwrap_or(PRIORITIES.len());
+    (weight as i64 * 1_000_000 + number) as f64
+}
+
+fn word(value: Option<&Value>) -> String {
+    match value {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Number(n)) => n.to_string(),
+        _ => String::new(),
+    }
 }
 
 fn stem(path: &str) -> &str {
@@ -77,24 +101,64 @@ fn stem(path: &str) -> &str {
     name.strip_suffix(".md").unwrap_or(name)
 }
 
-/// Every task note directly in the tasks folder.
+/// Where a task's card stands, read from its note's properties: its place, and whether someone
+/// put it there by hand.
+fn standing(props: &serde_json::Map<String, Value>) -> (f64, bool) {
+    let position = props.get("position").and_then(Value::as_f64);
+    let number = props.get("number").and_then(Value::as_i64).unwrap_or(0);
+    let place =
+        position.unwrap_or_else(|| unplaced(&word(props.get("priority")).to_lowercase(), number));
+    (place, position.is_some())
+}
+
+/// The one order cards stand in, for the board and for a drop alike: by place, then by number,
+/// then by path, so cards that share both still have one order everywhere.
+fn in_order(a: (f64, i64, &str), b: (f64, i64, &str)) -> std::cmp::Ordering {
+    a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(b.2))
+}
+
+/// The tasks among a folder's `rows`, in the order their cards stand in.
+pub fn list(rows: Vec<crate::index::Row>) -> Vec<crate::index::Row> {
+    let mut tasks: Vec<((f64, i64), crate::index::Row)> = rows
+        .into_iter()
+        .filter(|row| row.props.get("type").and_then(Value::as_str) == Some("task"))
+        .map(|row| {
+            let number = row.props.get("number").and_then(Value::as_i64).unwrap_or(0);
+            ((standing(&row.props).0, number), row)
+        })
+        .collect();
+    tasks.sort_by(|(a, x), (b, y)| in_order((a.0, a.1, &x.path), (b.0, b.1, &y.path)));
+    tasks.into_iter().map(|(_, row)| row).collect()
+}
+
+/// Every task note directly in the tasks folder, whatever the letter case of its name: the
+/// list shows a folder called "Tasks" too, and a card shown is a card that can be changed.
 fn all(vault: &Vault) -> Result<Vec<Found>> {
-    let prefix = format!("{TASKS}/");
     let mut found = Vec::new();
     for path in vault.notes()? {
-        let Some(rest) = path.strip_prefix(&prefix) else {
+        let Some((folder, rest)) = path.split_once('/') else {
             continue;
         };
-        if rest.contains('/') {
+        if !folder.eq_ignore_ascii_case(TASKS) || rest.contains('/') {
             continue;
         }
         let props = frontmatter::read(&vault.read(&path)?.text);
         if props.get("type").and_then(Value::as_str) != Some("task") {
             continue;
         }
+        let number = props.get("number").and_then(Value::as_i64).unwrap_or(0);
+        let status = word(props.get("status")).to_lowercase();
+        let (place, placed) = standing(&props);
         found.push(Found {
-            number: props.get("number").and_then(Value::as_i64).unwrap_or(0),
+            number,
             title: stem(&path).to_string(),
+            column: if status.is_empty() {
+                "todo".into()
+            } else {
+                status
+            },
+            place,
+            placed,
             path,
         });
     }
@@ -111,10 +175,142 @@ fn number_of(key: &str) -> Option<i64> {
     digits.parse().ok()
 }
 
+/// The numbers that put a card between `rest[at - 1]` and `rest[at]` (`rest` is the column
+/// without it, in order; `own` is where it would sit unplaced). Gives the card's number and the
+/// other cards that must be renumbered, by their index in `rest`.
+///
+/// One number is the rule. Others are written only when the two cards around the gap share
+/// one number (a note edited by hand, two devices placing at once): then the cards sharing it
+/// on one side of the gap, whichever side has fewer, are spread into the room next to them.
+/// When there is no such room (some thirty drops into the very same gap use it up), the
+/// column is numbered afresh.
+fn spread(own: f64, rest: &[f64], at: usize) -> (f64, Vec<(usize, f64)>) {
+    let above = at.checked_sub(1).map(|i| rest[i]);
+    let (a, b) = match (above, rest.get(at).copied()) {
+        (None, None) => return (own, Vec::new()),
+        (None, Some(below)) => return (below - 1.0, Vec::new()),
+        (Some(above), None) => return (above + 1.0, Vec::new()),
+        (Some(above), Some(below)) => (above, below),
+    };
+    let middle = (a + b) / 2.0;
+    if a < middle && middle < b {
+        return (middle, Vec::new());
+    }
+    let down = rest[at..].iter().take_while(|p| **p == b).count();
+    let up = rest[..at].iter().rev().take_while(|p| **p == a).count();
+    // The moved cards, nearest the gap first, and the numbers for the dropped card and them.
+    let (moved, numbers): (Vec<usize>, Vec<f64>) = if down <= up {
+        let step = rest
+            .get(at + down)
+            .map(|next| (next - a) / (down + 2) as f64);
+        (
+            (at..at + down).collect(),
+            (1..=down + 1)
+                .map(|i| a + step.unwrap_or(1.0) * i as f64)
+                .collect(),
+        )
+    } else {
+        let step = (at - up)
+            .checked_sub(1)
+            .map(|before| (b - rest[before]) / (up + 2) as f64);
+        (
+            (at - up..at).rev().collect(),
+            (1..=up + 1)
+                .map(|i| b - step.unwrap_or(1.0) * i as f64)
+                .collect(),
+        )
+    };
+    let mut now: Vec<(f64, bool)> = rest.iter().map(|p| (*p, false)).collect();
+    for (i, n) in moved.iter().zip(&numbers[1..]) {
+        now[*i] = (*n, true);
+    }
+    now.insert(at, (numbers[0], true));
+    if now
+        .windows(2)
+        .all(|w| w[0].0 < w[1].0 || !(w[0].1 || w[1].1))
+    {
+        return (
+            numbers[0],
+            moved
+                .into_iter()
+                .zip(numbers[1..].iter().copied())
+                .collect(),
+        );
+    }
+    let fresh = |i: usize| (i + 1) as f64 * 1024.0;
+    (
+        fresh(at),
+        (0..rest.len())
+            .map(|i| (i, fresh(i + usize::from(i >= at))))
+            .filter(|(i, n)| rest[*i] != *n)
+            .collect(),
+    )
+}
+
+/// Put a card where it was dropped: `task` names it by `path`, the card it was dropped above
+/// by `before` (null for the end of the column), and the column by `status` when it changes
+/// column. The numbers are worked out from the notes as they are now and written, the dropped
+/// card's first. Gives back its number, and each path with the place it got, its own first.
+pub fn place(vault: &Vault, task: &Value) -> Result<(i64, Vec<(String, f64)>)> {
+    let path = task
+        .get("path")
+        .and_then(Value::as_str)
+        .ok_or_else(|| bad("a dropped card is named by its path"))?;
+    let before = match task.get("before") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(before)) if before != path => Some(before.as_str()),
+        Some(_) => return Err(bad("before is the path of another task, or null")),
+    };
+    let mut tasks = all(vault)?;
+    tasks.sort_by(|a, b| in_order((a.place, a.number, &a.path), (b.place, b.number, &b.path)));
+    let own = tasks
+        .iter()
+        .find(|t| t.path == path)
+        .ok_or_else(|| CoreError::NotFound(path.to_string()))?;
+    let column = line(task, "status", 30)?
+        .map(|s| s.to_lowercase())
+        .unwrap_or_else(|| own.column.clone());
+    let rest: Vec<&Found> = tasks
+        .iter()
+        .filter(|t| t.column == column && t.path != path)
+        .collect();
+    let at = match before {
+        None => rest.len(),
+        Some(before) => rest
+            .iter()
+            .position(|t| t.path == before)
+            .ok_or_else(|| bad("the card it was dropped above has moved; drop it again"))?,
+    };
+    let places: Vec<f64> = rest.iter().map(|t| t.place).collect();
+    let unplaced_own = if own.placed {
+        let note = frontmatter::read(&vault.read(path)?.text);
+        unplaced(&word(note.get("priority")).to_lowercase(), own.number)
+    } else {
+        own.place
+    };
+    let (position, others) = spread(unplaced_own, &places, at);
+    let mut dropped = task.clone();
+    if let Some(fields) = dropped.as_object_mut() {
+        fields.remove("before");
+        fields.insert("position".into(), json!(position));
+    }
+    let (path, number) = record(vault, &dropped)?;
+    let mut written = vec![(path, position)];
+    for (i, position) in others {
+        record(
+            vault,
+            &json!({ "path": rest[i].path, "position": position }),
+        )?;
+        written.push((rest[i].path.clone(), position));
+    }
+    Ok((number, written))
+}
+
 /// Add or update one task. Gives back its path and its number.
 ///
 /// `task` may carry: `key` (an existing task's number, to update exactly that one), `title`,
 /// `status`, `priority`, `assignee`, `customer`, `due` (YYYY-MM-DD), `labels` (a list of words),
+/// `position` (a number: where its card was dropped in its column),
 /// `link` and `text` (what the task is about, used when the note is first made). Without `key`,
 /// a task with the same title is updated rather than made twice.
 pub fn record(vault: &Vault, task: &Value) -> Result<(String, i64)> {
@@ -222,6 +418,15 @@ pub fn record(vault: &Vault, task: &Value) -> Result<(String, i64)> {
     if let Some(labels) = labels {
         props.push(("labels", json!(labels)));
     }
+    // Where the card sits in its column once someone has dragged it there; lower is higher up.
+    match task.get("position") {
+        None => {}
+        Some(Value::Null) => props.push(("position", Value::Null)),
+        Some(Value::Number(at)) if at.as_f64().is_some_and(f64::is_finite) => {
+            props.push(("position", json!(at)));
+        }
+        Some(_) => return Err(bad("position is a number")),
+    }
 
     match wanted {
         Some(found) => {
@@ -317,6 +522,114 @@ mod tests {
         let saved = v.read(&path).unwrap();
         record(&v, &json!({"path":path, "priority":null, "due":null})).unwrap();
         assert_eq!(v.read(&path).unwrap().hash, saved.hash);
+    }
+
+    #[test]
+    fn a_drop_writes_one_number_and_a_tie_moves_only_the_fewer_tied_cards() {
+        // Room in the gap, or an end of the column: the dropped card's number alone.
+        assert_eq!(spread(9.0, &[], 0), (9.0, vec![]));
+        assert_eq!(spread(9.0, &[4.0, 6.0], 0), (3.0, vec![]));
+        assert_eq!(spread(9.0, &[4.0, 6.0], 2), (7.0, vec![]));
+        assert_eq!(spread(9.0, &[4.0, 6.0], 1), (5.0, vec![]));
+        // Three cards share 5 and a neighbour sits a hair after them: dropped after the first,
+        // the one tied card above moves (not the two below), and the close neighbour stays.
+        let rest = [1.0, 5.0, 5.0, 5.0, 5.0 + 1.0 / 1024.0, 9.0];
+        let (own, others) = spread(0.0, &rest, 2);
+        assert_eq!((others.len(), others[0].0), (1, 1));
+        assert!(1.0 < others[0].1 && others[0].1 < own && own < 5.0);
+        // Dropped before the last of them, that one card moves into the room up to the neighbour.
+        let (own, others) = spread(0.0, &rest, 3);
+        assert_eq!(others.len(), 1);
+        assert!(5.0 < own && own < others[0].1 && others[0].1 < rest[4]);
+        // No room left between two neighbouring numbers: the column is numbered afresh.
+        let next = f64::from_bits(1.0f64.to_bits() + 1);
+        assert_eq!(
+            spread(0.0, &[1.0, next, f64::from_bits(next.to_bits() + 1)], 1),
+            (2048.0, vec![(0, 1024.0), (1, 3072.0), (2, 4096.0)])
+        );
+    }
+
+    #[test]
+    fn tied_cards_stand_in_one_order_for_the_board_and_for_a_drop() {
+        let (dir, vault) = vault();
+        std::fs::create_dir_all(dir.path().join("tasks")).unwrap();
+        for name in ["a", "B", "c", "x"] {
+            let text = "---\ntype: task\nnumber: 50\nstatus: review\nposition: 5\n---\n";
+            vault
+                .write(&format!("tasks/{name}.md"), text, Eol::Lf, None)
+                .unwrap();
+        }
+        let board = |vault: &Vault| -> Vec<String> {
+            let rows = vault
+                .notes()
+                .unwrap()
+                .into_iter()
+                .map(|path| crate::index::Row {
+                    props: props(vault, &path),
+                    title: String::new(),
+                    path,
+                })
+                .collect();
+            list(rows).into_iter().map(|row| row.path).collect()
+        };
+        // The folder lists a before B; the cards stand B, a, c, x. Dropped above `a`, x lands
+        // between B and a, where the board showed the gap.
+        assert_eq!(
+            board(&vault),
+            ["tasks/B.md", "tasks/a.md", "tasks/c.md", "tasks/x.md"]
+        );
+        place(
+            &vault,
+            &json!({ "path": "tasks/x.md", "before": "tasks/a.md" }),
+        )
+        .unwrap();
+        assert_eq!(
+            board(&vault),
+            ["tasks/B.md", "tasks/x.md", "tasks/a.md", "tasks/c.md"]
+        );
+    }
+
+    #[test]
+    fn a_dropped_card_is_placed_from_the_notes_and_keeps_its_status_text() {
+        let (_dir, vault) = vault();
+        for (title, status) in [
+            ("One", "In Progress"),
+            ("Two", "in progress"),
+            ("Three", "todo"),
+        ] {
+            record(&vault, &json!({ "title": title, "priority": "low" })).unwrap();
+            let path = format!("tasks/{title}.md");
+            let note = vault.read(&path).unwrap();
+            let text = note
+                .text
+                .replace("status: todo", &format!("status: {status}"));
+            vault
+                .write(&path, &text, Eol::Lf, Some(&note.hash))
+                .unwrap();
+        }
+        // Reordered inside its column: one note written, the status left as it was typed.
+        let (_, written) = place(
+            &vault,
+            &json!({ "path": "tasks/Two.md", "before": "tasks/One.md" }),
+        )
+        .unwrap();
+        assert_eq!(written.len(), 1);
+        assert!(props(&vault, "tasks/Two.md")["position"].as_f64().unwrap() < 3_000_001.0);
+        assert!(props(&vault, "tasks/One.md").get("position").is_none());
+        assert_eq!(props(&vault, "tasks/One.md")["status"], "In Progress");
+        // Dropped at the end of another column, with the status it was read with.
+        place(
+            &vault,
+            &json!({ "path": "tasks/One.md", "before": null, "status": "todo", "expected": { "status": "In Progress" } }),
+        )
+        .unwrap();
+        assert_eq!(props(&vault, "tasks/One.md")["status"], "todo");
+        assert_eq!(props(&vault, "tasks/One.md")["position"], 3_000_004.0);
+        assert!(place(
+            &vault,
+            &json!({ "path": "tasks/One.md", "before": "tasks/Two.md" })
+        )
+        .is_err());
     }
 
     #[test]

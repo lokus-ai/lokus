@@ -6,7 +6,9 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use lokus_ai::config::{api_account, has_key, key_account, mcp_account, secret, set_secret};
+use lokus_ai::config::{
+    api_account, has_key, key_account, mcp_account, secret, set_secret, KeyFor,
+};
 use lokus_ai::{AiError, AppRunner, Approver, Config, McpServer, Provider, Request};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
@@ -135,15 +137,6 @@ fn plugin_servers(core: Option<&lokus_core::Core>) -> Vec<McpServer> {
         .collect()
 }
 
-/// What the window sends back: the settings it was shown, and the workspace they were for.
-#[derive(serde::Deserialize)]
-pub struct Seen {
-    #[serde(default)]
-    root: String,
-    #[serde(flatten)]
-    config: Config,
-}
-
 /// Settings as the window may see them: which keys exist, never the keys. The connections are
 /// the open workspace's; `config.root` says which, and comes back with every change.
 #[tauri::command(async)]
@@ -176,24 +169,39 @@ pub fn ai_settings(app: AppHandle) -> Result<Value, Value> {
     }))
 }
 
+/// Change the settings named in `change` and nothing else; `root` is the workspace whose
+/// connections they are, when connections are among them. `shown` is the provider and address
+/// the window was showing: a model or an address chosen for others is not saved, and every
+/// window is told to show what is.
 #[tauri::command(async)]
-pub fn ai_settings_save(app: AppHandle, config: Seen) -> Result<(), Value> {
-    Config::put(&config_dir(&app)?, &id_at(&config.root)?, config.config).map_err(|e| e.body())
+pub fn ai_settings_change(
+    app: AppHandle,
+    root: String,
+    change: serde_json::Map<String, Value>,
+    shown: Option<lokus_ai::config::Shown>,
+) -> Result<(), Value> {
+    let done = Config::change(&config_dir(&app)?, &id_at(&root)?, change, shown.as_ref());
+    // Every window shows the saved settings, whichever of them changed them.
+    let _ = app.emit("ai:settings", json!({}));
+    done.map_err(|e| e.body())
 }
 
 /// Store or (with an empty value) remove a provider key, or the key of one of the
-/// workspace `root`'s connections.
-#[tauri::command(async)]
-pub fn ai_secret_set(
+/// workspace `root`'s connections. A provider key is tried on the provider first: one it
+/// refuses, or one that cannot be tried because the provider is out of reach, is not kept.
+#[tauri::command]
+pub async fn ai_secret_set(
     app: AppHandle,
     kind: String,
     name: String,
     value: String,
     root: String,
-) -> Result<(), Value> {
-    let account = match (kind.as_str(), name.as_str()) {
-        ("provider", "anthropic") => key_account(Provider::Anthropic),
-        ("provider", "openai") => key_account(Provider::OpenAi),
+    quick: bool,
+    address: String,
+) -> Result<Value, Value> {
+    let (provider, called) = match (kind.as_str(), name.as_str()) {
+        ("provider", "anthropic") => (Provider::Anthropic, "Claude"),
+        ("provider", "openai") => (Provider::OpenAi, "OpenAI"),
         ("mcp" | "api", name) if !name.is_empty() => {
             return lokus_ai::config::set_key(
                 &config_dir(&app)?,
@@ -202,11 +210,69 @@ pub fn ai_secret_set(
                 name,
                 value.trim(),
             )
+            .map(|()| json!({ "checked": true }))
             .map_err(|e| e.body())
         }
         _ => return Err(fail("bad_args", "unknown secret")),
     };
-    set_secret(&account, value.trim()).map_err(|e| e.body())
+    let key = value.trim();
+    // The caller says what the key is for: the provider itself (`quick`), or the address
+    // shown beside the key field in Settings.
+    let key_for = if quick {
+        KeyFor::Provider
+    } else {
+        KeyFor::Address(address)
+    };
+    let dir = config_dir(&app)?;
+    let mut checked = true;
+    if !key.is_empty() {
+        let Some(config) = Config::to_try(&dir, provider, &key_for) else {
+            let _ = app.emit("ai:settings", json!({}));
+            return Err(fail(
+                "stale",
+                "The assistant's settings were changed in another window, so the key was not saved. Check them here and save it again.",
+            ));
+        };
+        // A key for a typed address is that service's, whatever it is: never named as OpenAI.
+        let (called, refuser) = if config.base_url.trim().is_empty() {
+            (called, called)
+        } else {
+            ("the service at that address", "The service at that address")
+        };
+        match lokus_ai::provider::models(&reqwest_client(), &config, key).await {
+            Err(AiError::BadKey) => {
+                return Err(fail(
+                    "bad_key",
+                    format!("{refuser} refused this key, so it was not saved. Check it and paste it again."),
+                ))
+            }
+            // A service at a typed address that has no list of models (some local and proxy
+            // servers) cannot confirm a key: it is kept, and the window says it was not checked.
+            Err(AiError::NotThere(_)) if !config.base_url.trim().is_empty() => checked = false,
+            // Otherwise only a key the service has confirmed is kept: any other answer leaves the saved key as it was.
+            Err(_) => {
+                return Err(fail(
+                    "network",
+                    format!("Lokus could not reach {called} to check this key, so it was not saved. Check your connection and try again."),
+                ))
+            }
+            Ok(_) => {}
+        }
+        let kept = Config::keep_key(&dir, provider, &key_for, || {
+            set_secret(&key_account(provider), key)
+        });
+        let _ = app.emit("ai:settings", json!({}));
+        return kept.map(|()| json!({ "checked": checked })).map_err(|e| match e {
+            AiError::Keychain(_) => fail(
+                "keychain",
+                "This computer's keychain would not keep the key, so nothing was changed. Unlock the keychain and save it again.",
+            ),
+            e => e.body(),
+        });
+    }
+    set_secret(&key_account(provider), key)
+        .map(|()| json!({ "checked": checked }))
+        .map_err(|e| e.body())
 }
 
 #[tauri::command]

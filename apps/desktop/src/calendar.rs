@@ -55,6 +55,28 @@ pub fn tools(app: &AppHandle) -> Option<lokus_ai::Local> {
     Some(local)
 }
 
+/// "24-hour time" in the Mac's Date & Time settings, read once: true or false when it is set
+/// there, nothing when the language's own habit applies.
+fn hours24() -> Option<bool> {
+    static SET: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    *SET.get_or_init(|| {
+        let set = |key: &str| {
+            cfg!(target_os = "macos")
+                && std::process::Command::new("defaults")
+                    .args(["read", "-g", key])
+                    .output()
+                    .is_ok_and(|o| o.status.success() && o.stdout.starts_with(b"1"))
+        };
+        if set("AppleICUForce24HourTime") {
+            Some(true)
+        } else if set("AppleICUForce12HourTime") {
+            Some(false)
+        } else {
+            None
+        }
+    })
+}
+
 #[tauri::command]
 pub async fn calendar_run(
     app: AppHandle,
@@ -80,6 +102,13 @@ pub async fn calendar_run(
         &open,
     )
     .await;
+    // The Mac's own choice of 12 or 24 hours goes with the status: the web view's locale does not carry it.
+    let done = done.map(|mut v| {
+        if name == "calendar.status" {
+            v["hours24"] = json!(hours24());
+        }
+        v
+    });
     // Every window shows the same events and the same count of what waits.
     if done.is_ok()
         && lokus_calendar::COMMANDS

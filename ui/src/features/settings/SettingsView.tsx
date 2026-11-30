@@ -1,7 +1,7 @@
 /** @part-of ui.settings */
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { type AiConfig, type AiSettings, aiSettings, chatgptLogin, chatgptLogout, saveAiConfig, setAiSecret } from "../../bridge/ai";
+import { type AiConfig, type AiSettings, aiSettings, chatgptLogin, chatgptLogout, onAiSettings, changeAiConfig, setAiSecret } from "../../bridge/ai";
 import { analyticsEnabled, chatSharingEnabled, setAnalyticsEnabled, setChatSharing, track } from "../../bridge/analytics";
 import { type InstalledPlugin, pickFolder, type PluginManifest, runCore } from "../../bridge/core";
 import { Icon, type IconName } from "../../shell/Icon";
@@ -25,23 +25,39 @@ function Assistant() {
   const [key, setKey] = useState("");
   const [note, setNote] = useState<string | null>(null);
   const [signingIn, setSigningIn] = useState(false);
+  const [unchecked, setUnchecked] = useState(false);
 
   const reload = useCallback(() => aiSettings().then(setSettings, (e) => setNote(message(e))), []);
-  useEffect(() => void reload(), [reload]);
+  // The form shows what is saved, also after another window or the assistant panel changed it.
+  // Its own saves are already on screen, so they do not read it back over what is being typed.
+  const saving = useRef(0);
+  useEffect(() => {
+    void reload();
+    return onAiSettings(() => saving.current === 0 && void reload());
+  }, [reload]);
   if (!settings) return <p className="settings-hint">{note ?? "Loading…"}</p>;
 
   const { config } = settings;
   const hasKey = settings.keys[config.provider];
   const save = async (patch: Partial<AiConfig>) => {
     setNote(null);
-    const next = { ...config, ...patch };
-    setSettings({ ...settings, config: next });
-    await saveAiConfig(next).catch((e) => setNote(message(e)));
+    setSettings({ ...settings, config: { ...config, ...patch } });
+    saving.current += 1;
+    // Only what was changed here is sent, with the provider and address this form was showing:
+    // the rest of the form may be older than what is saved. A refused change shows what is saved.
+    await changeAiConfig(patch, "", config)
+      .then(() => patch.provider && reload())
+      .catch((e) => (setNote(message(e)), reload()))
+      .finally(() => (saving.current -= 1));
   };
   const saveKey = async (value: string) => {
     setNote(null);
-    await setAiSecret("provider", config.provider, value).then(
-      () => setKey(""),
+    setUnchecked(false);
+    await setAiSecret("provider", config.provider, value, "", { address: config.base_url }).then(
+      (kept) => {
+        setKey("");
+        setUnchecked(!kept.checked);
+      },
       (e) => setNote(message(e)),
     );
     await reload();
@@ -54,14 +70,14 @@ function Assistant() {
     await reload();
   };
   return (
-    <Section title="Assistant" hint="Bring your own key. It is stored in this computer's keychain and requests go straight from Lokus to the provider. Pick the model in the chat box.">
+    <Section title="Assistant" hint="Your key stays in this computer’s keychain.">
       <Row label="Provider">
         {/* A ChatGPT plan and an OpenAI key name their models alike, so the model stays across that switch.
             The address was typed for one provider: it is dropped, so another's key is never sent there. */}
-        <Choice value={config.provider} options={PROVIDERS} onChange={(provider) => provider !== config.provider && void save({ provider, base_url: "", model: provider !== "anthropic" && config.provider !== "anthropic" && !config.base_url ? config.model : "" })} />
+        <Choice value={config.provider} options={PROVIDERS} onChange={(provider) => provider !== config.provider && void save({ provider })} />
       </Row>
       {config.provider === "chatgpt" ? (
-        <Row label="ChatGPT account" hint={hasKey ? "Signed in. Requests use your ChatGPT plan." : "Uses your own ChatGPT Plus or Pro plan. No API key."}>
+        <Row label="ChatGPT account" hint={hasKey ? "Signed in with your ChatGPT plan." : "Uses your own ChatGPT Plus or Pro plan."}>
           {hasKey ? (
             <button className="settings-button" onClick={() => void chatgptLogout().then(reload)}>
               Sign out
@@ -73,7 +89,7 @@ function Assistant() {
           )}
         </Row>
       ) : (
-      <Row label="API key" hint={hasKey ? "A key is saved. Paste a new one to replace it." : "No key yet."}>
+      <Row label="API key" hint={hasKey ? "A key is saved; paste a new one to replace it." : "No key yet."}>
           <input type="password" value={key} placeholder={hasKey ? "••••••••••••" : "Paste your key"} onChange={(e) => setKey(e.target.value)} autoComplete="off" />
           <button className="settings-button" disabled={!key.trim()} onClick={() => void saveKey(key)}>
             Save
@@ -90,11 +106,12 @@ function Assistant() {
           <input value={config.base_url} placeholder="https://api.openai.com/v1" onChange={(e) => void save({ base_url: e.target.value })} />
         </Row>
       )}
-      <Row label="Change notes without asking" hint="Off: every edit, new note and action in a connected service waits for you to allow it. Anything that emails people always asks.">
+      <Row label="Change notes without asking" hint="Off: every change waits for you to allow it.">
         <Toggle on={config.auto_approve} onChange={(auto_approve) => void save({ auto_approve })} label="Change notes without asking" />
       </Row>
 
       {note && <p className="settings-hint error">{note}</p>}
+      {unchecked && !note && <p className="settings-hint">Key saved. This service has no list of models, so it could not be checked.</p>}
       <WatchSettings />
     </Section>
   );

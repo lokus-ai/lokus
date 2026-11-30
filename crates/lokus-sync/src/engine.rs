@@ -530,6 +530,21 @@ impl Engine {
         }
         Ok(())
     }
+    /// `rename`, but only if `from` is still the thing that had this mark (`Vault::still`).
+    /// Gives the mark the thing has in its new place, by which the move can be undone; none
+    /// when it cannot be told from another, and then no Undo is offered.
+    pub fn rename_only(
+        &mut self,
+        from: &str,
+        to: &str,
+        only: Option<&str>,
+    ) -> Result<Option<String>> {
+        if let Some(mark) = only {
+            self.vault.still(from, mark)?;
+        }
+        self.rename(from, to)?;
+        Ok(self.vault.mark(to).ok())
+    }
 
     /// The app renamed a note, or a folder of them. The move on disk and the change to which
     /// document is where are made together, here, so that a scan never meets the move half

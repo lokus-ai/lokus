@@ -17,6 +17,7 @@ import {
   type Kind,
   kindOf,
   KINDS,
+  folderOf,
   label,
   loadCustomers,
   loadSchema,
@@ -36,7 +37,7 @@ interface Props {
   version: number;
   onOpen(path: string): void;
   /** Create a note in the folder with one property set; resolves to its path. */
-  onNew(folder: string, key?: string, value?: string): Promise<string | null>;
+  onNew(folder: string, key?: string, value?: string, name?: string): Promise<string | null>;
   /** Move a note, or a folder and everything in it, to the trash. */
   onDelete(path: string): Promise<boolean>;
 }
@@ -78,6 +79,9 @@ export default function CustomersList({ folder, version, onOpen, onNew, onDelete
   const [editing, setEditing] = useState<{ path: string; key: string } | null>(null);
   const [fresh, setFresh] = useState({ name: "", kind: "text" as Kind });
   const [tick, setTick] = useState(0);
+  /** The name being typed for a new customer; null when nobody is adding one. */
+  const [naming, setNaming] = useState<string | null>(null);
+  const [tooLong, setTooLong] = useState(false);
 
   useLayoutEffect(() => {
     const panel = addMenu.current;
@@ -261,10 +265,51 @@ export default function CustomersList({ folder, version, onOpen, onNew, onDelete
     ], { args: { path: c.path }, element: (e.currentTarget as HTMLElement).closest("tr") ?? undefined });
   };
   const create = async () => {
+    const name = naming?.trim();
+    // A file's name holds 255 bytes: a longer one stays in the box to be shortened.
+    if (name && new TextEncoder().encode(name).length > 240) return setTooLong(true);
+    setNaming(null);
+    if (!name) return;
     track("action", { feature: "customers", action: "created" });
-    const path = await onNew(folder, "type", "customer");
-    if (path) onOpen(path);
+    // The folder as it is spelled on disk, so the new note lands beside the others.
+    const home = everyone[0] ? folderOf(everyone[0].path) : folder;
+    const path = await onNew(home, "type", "customer", name);
+    if (path) {
+      setTick((n) => n + 1);
+      onOpen(path);
+    }
   };
+  const newCustomer = naming === null ? (
+    <button className="custs-new" onClick={() => setNaming("")}>
+      <Icon name="plus" size={14} />
+      New customer
+    </button>
+  ) : (
+    <>
+      {tooLong && <span className="task-error" role="alert">That name is too long. Shorten it.</span>}
+      <input
+        className="cust-input custs-name"
+        autoFocus
+        aria-label="Name of the new customer"
+        placeholder="Customer name, then Enter"
+        value={naming}
+        spellCheck={false}
+        aria-invalid={tooLong}
+        onChange={(e) => {
+          setTooLong(false);
+          setNaming(e.target.value);
+        }}
+        onBlur={() => void create()}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") e.currentTarget.blur();
+          if (e.key === "Escape") {
+            setTooLong(false);
+            setNaming(null);
+          }
+        }}
+      />
+    </>
+  );
   const sortBy = (key: string, down: boolean) => {
     track("action", { feature: "customers", action: "sorted" });
     setSort({ key, down });
@@ -395,10 +440,7 @@ export default function CustomersList({ folder, version, onOpen, onNew, onDelete
             <Icon name="search" size={14} />
             <input placeholder="Find a customer" value={query} spellCheck={false} onChange={(e) => setQuery(e.target.value)} />
           </label>
-          <button className="custs-new" onClick={() => void create()}>
-            <Icon name="plus" size={14} />
-            New customer
-          </button>
+          {newCustomer}
         </header>
       )}
 
@@ -410,9 +452,7 @@ export default function CustomersList({ folder, version, onOpen, onNew, onDelete
       ) : all.length === 0 ? (
         <div className="custs-empty">
           <p>No customers yet</p>
-          <span>
-            A customer is a note in “{folder || "this vault"}” with the property <code>type: customer</code>. Add one to start.
-          </span>
+          <span>Add the first one and it shows up here.</span>
         </div>
       ) : view === "waiting" ? (
         <div className="custs-waiting">

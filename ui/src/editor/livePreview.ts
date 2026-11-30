@@ -1,8 +1,8 @@
 /** @part-of ui.editor */
 import { openMenu } from "../shell/contextMenu";
 import { syntaxTree } from "@codemirror/language";
-import { type EditorState, type Range, StateField } from "@codemirror/state";
-import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view";
+import { type EditorState, Facet, type Range, StateField } from "@codemirror/state";
+import { Decoration, type DecorationSet, EditorView, keymap, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view";
 
 import { readFrontmatter } from "./markdownCommands";
 
@@ -13,6 +13,26 @@ import { readFrontmatter } from "./markdownCommands";
  */
 
 const hide = Decoration.replace({});
+
+/**
+ * The file a note's text is from (its path in the vault), kept in the note's own state: what is drawn
+ * from it (which pictures, whether the first heading repeats the name) is right for a note in a tab
+ * behind another, and changes the moment the note is renamed or moved.
+ */
+export const notePath = Facet.define<string, string | null>({ combine: (values) => values[0] ?? null });
+const titleOf = (state: EditorState) => state.facet(notePath)?.replace(/^.*\//, "").replace(/\.md$/i, "") ?? null;
+
+/** The first heading when it only repeats the note's name: folded away until the caret is put on it. */
+function titleTwin(state: EditorState): { from: number; to: number } | null {
+  const title = titleOf(state);
+  if (!title || state.readOnly) return null;
+  const line = state.doc.lineAt(Math.min(readFrontmatter(state.sliceDoc(0, 20_000)).end, state.doc.length));
+  for (let n = line.number; n <= state.doc.lines; n++) {
+    const at = state.doc.line(n);
+    if (at.text.trim()) return sameTitle(at.text, title) ? at : null;
+  }
+  return null;
+}
 
 /** Does any selection range touch [from, to]? */
 function touches(state: EditorState, from: number, to: number): boolean {
@@ -74,22 +94,62 @@ class Rule extends WidgetType {
 }
 const rule = Decoration.replace({ widget: new Rule() });
 
+/** Where a picture would be, when no single file in the workspace is the one the note names. */
+class NoPicture extends WidgetType {
+  constructor(readonly path: string) {
+    super();
+  }
+
+  eq(other: NoPicture) {
+    return other.path === this.path;
+  }
+
+  toDOM() {
+    const box = document.createElement("span");
+    box.className = "cm-picture-missing";
+    box.title = "No single picture in this workspace has this path. Click to edit the link.";
+    box.textContent = `Picture not found: ${this.path}`;
+    return box;
+  }
+}
+
 class Picture extends WidgetType {
   constructor(
     readonly url: string,
     readonly alt: string,
+    /** The address as the note has it, which is what "Copy picture address" gives. */
+    readonly written: string,
   ) {
     super();
   }
   eq(other: Picture) {
-    return other.url === this.url && other.alt === this.alt;
+    return other.url === this.url && other.alt === this.alt && other.written === this.written;
   }
-  toDOM() {
+  toDOM(view: EditorView) {
     const img = document.createElement("img");
     img.className = "cm-image";
     img.src = this.url;
     img.alt = this.alt;
     img.draggable = false;
+    const edit = () => {
+      view.dispatch({ selection: { anchor: view.posAtDOM(img) } });
+      view.focus();
+    };
+    // A click looks at the picture and leaves the caret where it was; a double click (or the
+    // arrow keys) puts the caret on it, which is what shows its Markdown.
+    img.addEventListener("mousedown", (e) => {
+      // The right button leaves the caret alone too, so the picture's own menu opens.
+      e.preventDefault();
+      if (e.button === 0 && e.detail === 2 && !view.state.readOnly) edit();
+    });
+    img.addEventListener("contextmenu", (e) => {
+      if (view.state.readOnly) return;
+      const at = view.posAtDOM(img);
+      openMenu(e, this.alt || "Picture", [
+        { id: "editor.select", label: "Edit picture link" },
+        { id: "clipboard.copy", label: "Copy picture address" },
+      ], { element: img, args: { anchor: at, text: this.written }, valid: () => img.isConnected, focus: () => view.focus() });
+    });
     return img;
   }
 }
@@ -119,7 +179,11 @@ function build(view: EditorView, hooks: PreviewHooks): DecorationSet {
 
         if (name.startsWith("ATXHeading")) {
           const level = name.slice(-1);
-          out.push(Decoration.line({ class: `cm-heading cm-h${level}` }).range(state.doc.lineAt(node.from).from));
+          const line = state.doc.lineAt(node.from);
+          // The page already shows its name above the note. A first heading that only repeats it
+          // is folded away until the caret is put on it.
+          const twin = level === "1" && titleTwin(state)?.from === line.from && !touches(state, line.from, line.to);
+          out.push(Decoration.line({ class: `cm-heading cm-h${level}${twin ? " cm-title-twin" : ""}` }).range(line.from));
           return;
         }
         if (name === "HeaderMark") {
@@ -129,6 +193,19 @@ function build(view: EditorView, hooks: PreviewHooks): DecorationSet {
             out.push(hide.range(node.from, node.to + (end ? end[0].length : 0)));
           }
           return;
+        }
+        // HTML is not run in a note. It is shown as what it is: source, in the code face.
+        if (name === "HTMLBlock") {
+          for (let pos = node.from; pos <= node.to; ) {
+            const line = state.doc.lineAt(pos);
+            out.push(Decoration.line({ class: "cm-html" }).range(line.from));
+            pos = line.to + 1;
+          }
+          return false;
+        }
+        if (name === "HTMLTag" && node.to > node.from) {
+          out.push(Decoration.mark({ class: "cm-html-tag" }).range(node.from, node.to));
+          return false;
         }
         if (name === "Blockquote") {
           for (let pos = node.from; pos <= node.to; ) {
@@ -185,18 +262,27 @@ function build(view: EditorView, hooks: PreviewHooks): DecorationSet {
           if (checked) out.push(Decoration.line({ class: "cm-task-done" }).range(line.from));
           const markStart = line.from + (/^\s*/.exec(line.text)?.[0].length ?? 0);
           if (!touches(state, markStart, node.to)) {
-            out.push(Decoration.replace({ widget: new Checkbox(checked, node.from) }).range(node.from, node.to));
+            // The space after the box goes with it, so a done task's line starts at its first word.
+            const gap = state.sliceDoc(node.to, node.to + 1) === " " && node.to < line.to ? 1 : 0;
+            out.push(Decoration.replace({ widget: new Checkbox(checked, node.from) }).range(node.from, node.to + gap));
           }
           return;
         }
         if (name === "Image") {
           // The file is the one the Markdown names, so a name with brackets or spaces in it is still found.
           const named = node.node.getChild("URL");
-          const url = named ? hooks.resolveImage(address(state, named)) : null;
+          const url = named ? hooks.resolveImage(address(state, named), state.facet(notePath)) : null;
+          // No picture, or more than one it could be: a marked box with the path as written; nothing is guessed.
+          if (named && !url && !touches(state, node.from, node.to) && !state.sliceDoc(node.from, node.to).includes("\n")) {
+            out.push(Decoration.replace({ widget: new NoPicture(address(state, named)) }).range(node.from, node.to));
+          }
           // A picture written over two lines stays as text: a line break cannot be folded away here.
-          if (named && url && !touches(state, node.from, node.to) && !state.sliceDoc(node.from, node.to).includes("\n")) {
+          if (named && url && !state.sliceDoc(node.from, node.to).includes("\n")) {
             const text = state.sliceDoc(node.from, named.from);
-            out.push(Decoration.replace({ widget: new Picture(url, text.slice(2, text.lastIndexOf("]("))) }).range(node.from, node.to));
+            const widget = new Picture(url, text.slice(2, text.lastIndexOf("](")), address(state, named));
+            // With the caret in it the Markdown shows and the picture stays under it, so what follows
+            // moves by one line of text, not by the height of the picture.
+            out.push(touches(state, node.from, node.to) ? Decoration.widget({ widget, side: 1 }).range(node.to) : Decoration.replace({ widget }).range(node.from, node.to));
           }
           return false;
         }
@@ -234,9 +320,9 @@ function build(view: EditorView, hooks: PreviewHooks): DecorationSet {
       if (inCode(start)) continue;
       const target = m[2].trim();
       if (m[1] && IMAGE_FILE.test(target)) {
-        const url = hooks.resolveImage(target);
+        const url = hooks.resolveImage(target, state.facet(notePath));
         if (url && !touches(state, start, end)) {
-          out.push(Decoration.replace({ widget: new Picture(url, m[3] ?? target) }).range(start, end));
+          out.push(Decoration.replace({ widget: new Picture(url, m[3] ?? target, target) }).range(start, end));
         }
         continue;
       }
@@ -270,7 +356,7 @@ const inline = (hooks: PreviewHooks) =>
         this.decorations = build(view, hooks);
       }
       update(u: ViewUpdate) {
-        if (u.docChanged || u.viewportChanged || u.selectionSet || syntaxTree(u.startState) !== syntaxTree(u.state)) {
+        if (u.docChanged || u.viewportChanged || u.selectionSet || syntaxTree(u.startState) !== syntaxTree(u.state) || u.startState.facet(notePath) !== u.state.facet(notePath)) {
           this.decorations = build(u.view, hooks);
         }
       }
@@ -841,10 +927,29 @@ function linkClicks(open: (target: string, newTab: boolean) => void) {
   });
 }
 
+/** Up from the first line under a folded heading goes onto the heading, which opens it; it is a line with no height otherwise. */
+function intoTwin(view: EditorView): boolean {
+  const { state } = view;
+  const twin = titleTwin(state);
+  const { main } = state.selection;
+  if (!twin || !main.empty || main.head <= twin.to) return false;
+  // A row above that is still under the heading is an ordinary step up.
+  const up = view.moveVertically(main, false).head;
+  if (up !== main.head && up > twin.to) return false;
+  view.dispatch({ selection: { anchor: twin.to }, scrollIntoView: true });
+  return true;
+}
+
+/** Whether a heading line says only what the note is called. */
+export function sameTitle(line: string, title: string | null | undefined): boolean {
+  return Boolean(title) && /^#\s/.test(line) && line.replace(/^#\s+/, "").replace(/\s+#*\s*$/, "").trim().toLowerCase() === title!.trim().toLowerCase();
+}
+
 export interface PreviewHooks {
   /** Follow a link to a note; `newTab` when the person asked for it to open beside this one. */
   openLink(target: string, newTab?: boolean): void;
-  resolveImage(src: string): string | null;
+  /** The picture a note names; `from` is the note's own path, null where there is no note. */
+  resolveImage(src: string, from: string | null): string | null;
   /** Text of the note a link points at, or null if there is none. Leave out to turn embeds off. */
   loadNote?(target: string): Promise<string | null>;
   /** Show markdown read-only inside `parent`. */
@@ -853,5 +958,5 @@ export interface PreviewHooks {
 }
 
 export function livePreview(hooks: PreviewHooks) {
-  return [blocks(hooks), inline(hooks), linkClicks(hooks.openLink)];
+  return [blocks(hooks), inline(hooks), linkClicks(hooks.openLink), keymap.of([{ key: "ArrowUp", run: intoTwin }])];
 }

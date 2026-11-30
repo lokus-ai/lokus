@@ -103,9 +103,29 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
 }
 
 export const aiSettings = () => call<AiSettings>("ai_settings");
-export const saveAiConfig = (config: AiConfig) => call<void>("ai_settings_save", { config });
+/**
+ * Change the settings named in `change` and nothing else: Rust lays them over the file as it is saved at that moment.
+ * `root` is the workspace whose connections (`mcp`, `apis`) are being changed. A model or an address is chosen for the
+ * provider (and address) on screen: `shown` says which, and Rust refuses (`stale`) when those are no longer the saved ones.
+ * A provider is sent alone: Rust drops the address and the model that went with the one before.
+ */
+export const changeAiConfig = (change: Partial<AiConfig>, root = "", shown?: Pick<AiConfig, "provider" | "base_url">) =>
+  call<void>("ai_settings_change", { root, change, shown: shown && { provider: shown.provider, base_url: shown.base_url } });
 /** Store a provider key, or a key of one of the workspace `root`'s connections, in the keychain; an empty value removes it. */
-export const setAiSecret = (kind: "provider" | "mcp" | "api", name: string, value: string, root = "") => call<void>("ai_secret_set", { kind, name, value, root });
+/**
+ * Keep a key. A provider key says what it is for: `quick` is the provider itself (the address
+ * typed in Settings, if any, stops being used); otherwise `address` is the one shown beside the
+ * key field, and the key is kept only while that is still what is saved. `checked` is false for
+ * a key kept without being tried: the service at a typed address had no list of models to ask.
+ */
+export const setAiSecret = (
+  kind: "provider" | "mcp" | "api",
+  name: string,
+  value: string,
+  root = "",
+  key: { quick: true } | { address: string } = { address: "" },
+) =>
+  call<{ checked: boolean }>("ai_secret_set", { kind, name, value, root, quick: "quick" in key, address: "address" in key ? key.address : "" });
 export const aiModels = () => call<string[]>("ai_models");
 // A connection belongs to one workspace: `root` is the folder of the one it is made, checked or removed in.
 export const checkMcp = (root: string, server: McpServer, token?: string) => call<{ name: string; description: string; asks: boolean }[]>("ai_mcp_check", { server, token, root });
@@ -182,6 +202,12 @@ export function onAiAct(handler: (chat: string, id: string, name: string, input:
   const stop = listen<{ chat: string; id: string; name: string; input: Record<string, unknown> }>("ai:act", ({ payload }) =>
     handler(payload.chat, payload.id, payload.name, payload.input),
   );
+  return () => void stop.then((off) => off());
+}
+
+/** The assistant's settings were saved, in this window or another. */
+export function onAiSettings(handler: () => void): () => void {
+  const stop = listen("ai:settings", () => handler());
   return () => void stop.then((off) => off());
 }
 

@@ -310,7 +310,7 @@ export function UpdateSettings() {
         )}
       </Row>
       <Row label="What’s new" hint="Everything we have shipped and announced, newest first.">
-        <button className="settings-button" onClick={() => { app.set({ settings: null }); readNews("all"); }}>
+        <button className="settings-button" onClick={() => { app.set({ settings: null }); readNews("all", () => app.set({ settings: "updates" })); }}>
           See what’s new
         </button>
       </Row>

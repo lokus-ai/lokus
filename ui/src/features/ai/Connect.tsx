@@ -1,7 +1,7 @@
 /** @part-of ui.ai */
 import { useCallback, useEffect, useState } from "react";
 
-import { aiSettings, chatgptLogin, saveAiConfig, setAiSecret } from "../../bridge/ai";
+import { aiSettings, chatgptLogin, changeAiConfig, setAiSecret } from "../../bridge/ai";
 import { track } from "../../bridge/analytics";
 import { useStore } from "../../shell/store";
 import { app } from "../../shell/workspace";
@@ -19,7 +19,7 @@ export function useModel(): { ready: boolean | null; recheck(): void } {
       async (s) => {
         if (s.keys[s.config.provider]) return setReady(true);
         if (s.keys.chatgpt) {
-          await saveAiConfig({ ...s.config, provider: "chatgpt", model: "", base_url: "" }).catch(() => {});
+          await changeAiConfig({ provider: "chatgpt", model: "" }).catch(() => {});
           return setReady(true);
         }
         setReady(false);
@@ -43,18 +43,14 @@ export function ConnectModel({ onDone, from }: { onDone(): void; from: "panel" |
   const [problem, setProblem] = useState("");
   const [keyFor, setKeyFor] = useState<keyof typeof KEYS | "">("");
   const [key, setKey] = useState("");
-  const connect = async (provider: "chatgpt" | keyof typeof KEYS, prove: () => Promise<void>) => {
+  const connect = async (provider: "chatgpt" | keyof typeof KEYS, prove: () => Promise<unknown>) => {
     setProblem("");
     setWaiting(true);
     try {
       await prove();
-      const { config } = await aiSettings();
-      // The address was typed for another provider: this key or sign-in is never sent there.
-      // A ChatGPT plan and an OpenAI key name their models alike, so the model stays across
-      // that switch, as it does in Settings. Connecting the same provider again keeps it too.
-      const alike = provider === config.provider || (provider !== "anthropic" && config.provider !== "anthropic");
-      const model = alike && !config.base_url ? config.model : "";
-      await saveAiConfig({ ...config, provider, model, base_url: "" });
+      // The provider alone: Rust drops an address typed for another one (this key or sign-in is
+      // never sent there) and keeps the model only where the two name their models alike.
+      await changeAiConfig({ provider });
       track("connection_added", { service: provider, from });
       onDone();
     } catch (e) {
@@ -75,12 +71,12 @@ export function ConnectModel({ onDone, from }: { onDone(): void; from: "panel" |
           onKeyDown={(e) => e.key === "Enter" && e.stopPropagation()}
           onSubmit={(e) => {
             e.preventDefault();
-            if (key.trim()) void connect(keyFor, () => setAiSecret("provider", keyFor, key.trim()));
+            if (key.trim()) void connect(keyFor, () => setAiSecret("provider", keyFor, key.trim(), "", { quick: true }));
           }}
         >
           <div className="segmented">
             {(Object.keys(KEYS) as (keyof typeof KEYS)[]).map((k) => (
-              <button type="button" key={k} className={k === keyFor ? "active" : ""} onClick={() => setKeyFor(k)}>
+              <button type="button" key={k} className={k === keyFor ? "active" : ""} onClick={(e) => { setKeyFor(k); e.currentTarget.closest("form")?.querySelector("input")?.focus(); }}>
                 {KEYS[k]}
               </button>
             ))}

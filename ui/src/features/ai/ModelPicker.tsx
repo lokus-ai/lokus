@@ -1,10 +1,10 @@
 /** @part-of ui.ai */
 import { useEffect, useState } from "react";
 
-import { aiModels, type AiSettings, aiSettings, saveAiConfig } from "../../bridge/ai";
+import { aiModels, type AiSettings, aiSettings, changeAiConfig, onAiSettings } from "../../bridge/ai";
 import { Icon } from "../../shell/Icon";
 import { useStore } from "../../shell/store";
-import { app } from "../../shell/workspace";
+import { app, notify } from "../../shell/workspace";
 
 const PROVIDERS = { anthropic: "Claude", openai: "OpenAI-compatible", chatgpt: "ChatGPT plan" } as const;
 /** What an empty model setting means for each provider. */
@@ -25,6 +25,22 @@ export function ModelPicker() {
     setModels(null);
     void aiSettings().then(setSettings, () => setSettings(null));
   }, [settingsOpen]);
+  // Another window changed the provider, the address or the model: a list made for the old ones goes.
+  useEffect(
+    () =>
+      onAiSettings(() => {
+        void aiSettings().then((now) => {
+          setSettings((was) => {
+            if (was && (was.config.provider !== now.config.provider || was.config.base_url !== now.config.base_url)) {
+              setModels(null);
+              setOpen(false);
+            }
+            return now;
+          });
+        }, () => {});
+      }),
+    [],
+  );
   // A ChatGPT plan with no model takes the first one the plan recommends. Listing them is what
   // chooses and saves it (in Rust); here it is only read back and shown.
   useEffect(() => {
@@ -67,11 +83,16 @@ export function ModelPicker() {
       });
     }
   };
+  // The model was chosen for the provider and address this list was made for. When those are
+  // no longer the saved ones Rust keeps what is saved, and the picker shows that again.
   const choose = (model: string) => {
-    const next = { ...config, model };
-    setSettings({ ...settings, config: next });
+    setSettings({ ...settings, config: { ...config, model } });
     setOpen(false);
-    void saveAiConfig(next);
+    void changeAiConfig({ model }, "", config).catch((e) => {
+      notify(e instanceof Error ? e.message : String(e));
+      setModels(null);
+      void aiSettings().then(setSettings, () => setSettings(null));
+    });
   };
 
   const wanted = filter.trim();
