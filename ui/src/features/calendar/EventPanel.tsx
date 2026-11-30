@@ -9,7 +9,7 @@ import { pickMenu } from "./menu";
 import { MiniMonth } from "./MiniMonth";
 import { Pick } from "./Pick";
 import { ZonePick } from "./ZonePick";
-import { addDays, addMinutes, clock, DAY, dateOf, dayStart, instant, minuteOfDay, notOfTime, offsetName, repeatChoices, span, stamp, typedClock } from "./time";
+import { addDays, addMinutes, clock, DAY, dateOf, dayStart, instant, minuteOfDay, offsetName, repeatChoices, span, stamp, typedClock } from "./time";
 
 export type Scope = "this" | "all";
 
@@ -113,10 +113,9 @@ function Text({ value, placeholder, onCommit, onRest, className, focus, grow, la
     // Said again only when the field does not show all of it.
     "data-cut": tip ? "" : undefined,
     onFocus: () => void (began.current = value),
-    // A time takes digits and ":", and "am"/"pm" where the clock is a 12-hour one; nothing else gets in, typed or pasted, and no more than a time is long.
+    // A time takes digits, ":" and "am"/"pm" (on either clock: "1:30 PM" on a 24-hour one is 13:30), in the order a time has them and no longer than a time is. A key or a paste that would make it anything else is refused whole: nothing is picked out of it, so what is kept is never something other than what was typed.
     onChange: (e: { target: { value: string } }) => {
-      const typed = time ? e.target.value.replace(notOfTime(), "").slice(0, 8) : e.target.value;
-      // And only in the order a time has them: a key that would break it ("2:3a0", "1::") does nothing.
+      const typed = time ? e.target.value.trimStart() : e.target.value;
       if (time && !/^\d{0,2}:?\d{0,2} ?([ap]m?)?$/i.test(typed)) return;
       setText(typed);
       if (live) onCommit(typed);
