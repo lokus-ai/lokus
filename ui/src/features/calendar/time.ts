@@ -346,12 +346,13 @@ export function span(start: string | number, end: string | number): string {
   return h && m ? `${h}h ${m}m` : h ? `${h}h` : `${m}m`;
 }
 
-/** A typed time ("9", "9:30", "2pm", "14.15") as minutes since midnight; null when it is none. */
+/** A typed time ("9", "9:30", "2pm", "14.15") as minutes since midnight; null when it is none, or says two things at once ("13:30 am", "0 pm"). */
 export function typedClock(text: string): number | null {
   const m = text.trim().toLowerCase().match(/^(\d{1,2})(?:[:.]?(\d{2}))?\s*(a|am|p|pm)?$/);
   if (!m) return null;
   let h = Number(m[1]);
   const min = Number(m[2] ?? 0);
+  if (m[3] && (h < 1 || h > 12)) return null;
   if (m[3]?.startsWith("p") && h < 12) h += 12;
   if (m[3]?.startsWith("a") && h === 12) h = 0;
   return h > 23 || min > 59 ? null : h * 60 + min;
