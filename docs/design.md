@@ -169,8 +169,13 @@ Small things that make it a daily driver, all plain commands over plain files:
   (`write_atomic`), whichever part asked for it: a save, a database cell, a restored version,
   an edit from another device. So the note typed into since the move still goes back; a note
   trashed and made again under the name, or a file put there by another program, is refused in
-  words. On Linux the time a file was made cannot be set, so there a note written since the move
-  is refused too. The label carried while dragging is drawn on the page,
+  words. Undo is offered only when it can work: the move itself gives back the mark
+  (`note.rename` returns `mark`), and gives none where a file's made-time cannot be read or is
+  kept only to the second or the hundredth (FAT, exFAT, some shares); the notice then says
+  "Moved to X" with no Undo and Cmd+Z does nothing. Carrying the time is one more system call on
+  the new file before it takes the name, never a reason for a save to fail: where the system
+  cannot set it (Linux) or refuses, the save goes on as before, and a note written since the
+  move is then refused by Undo, in words. The label carried while dragging is drawn on the page,
   not inside the sidebar. A move to a place Lokus will not write to is refused in plain words.
 - **Tabs:** a tab is never narrower than its name can be read in (136 px); more tabs than fit
   scroll sideways and the open one is kept in view. The full name is the tab's tooltip. A tab is
