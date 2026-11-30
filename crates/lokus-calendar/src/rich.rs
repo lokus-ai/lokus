@@ -165,14 +165,17 @@ fn bare(html_text: &str) -> bool {
                 .find(|c: char| !c.is_ascii_alphanumeric() && c != '-')
                 .unwrap_or(inner.len()),
         );
-        let link = name == "a"
-            && inner.len() == tag.len()
-            && held(more, "href").is_some_and(|(at, value)| {
-                more[..at.start].trim().is_empty()
-                    && more.get(at.end..).is_some_and(|m| m.trim().is_empty())
-                    && !value.contains(['<', '>'])
-            });
-        if !SAID.contains(&name) || !(link || matches!(more.trim(), "" | "/")) {
+        // The one attribute a tag may carry: a link its address, anything its direction.
+        let only = |attr: &str| {
+            inner.len() == tag.len()
+                && held(more, attr).is_some_and(|(at, value)| {
+                    more[..at.start].trim().is_empty()
+                        && more.get(at.end..).is_some_and(|m| m.trim().is_empty())
+                        && !value.contains(['<', '>'])
+                })
+        };
+        let plain = matches!(more.trim(), "" | "/") || only("dir") || (name == "a" && only("href"));
+        if !SAID.contains(&name) || !plain {
             return false;
         }
         at = end + 1;
@@ -1357,6 +1360,13 @@ mod tests {
         )
         .is_err());
         assert!(super::kept("<p>See the <a href='https://x.test/d>doc</a></p>", "See x").is_err());
+
+        // Google Docs puts a direction on nearly every paragraph; it is no reason to refuse.
+        assert_eq!(
+            kept("<p dir=\"ltr\">a</p><p dir=\"ltr\">b</p>", "Xa\n\nb"),
+            "<p>Xa</p><p dir=\"ltr\">b</p>"
+        );
+        assert!(super::kept("<p dir=\"ltr\" style=\"color:red\">a</p>", "Xa").is_err());
 
         // Every piece written anew still reads the same.
         let all = kept(was, &format!("{shown}\n\nmore"));

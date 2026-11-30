@@ -711,3 +711,12 @@ the original decision dates, not the date of this backfill. The rows above remai
 - **Decided by:** The parent session, for the owner, 2026-11-29: "That is six findings in this matcher across four rounds, and it is holding back the owner's scroll, hour lines, time field and click fixes. Decision (mine): split it." and, shown the byte-for-byte result, "Option 2. … unchanged parts keep their HTML by position as on `next`; the changed part is rewritten only if every tag in it is one Lokus writes itself with no attributes except a link's address; anything else is refused in plain words, 0 requests." Devin's own defaults, easy to overturn: `div`, `strong`, `em`, `strike`, `del`, a bare `span` and `html-blob` count as tags Lokus writes, because it reads them as the paragraph, bold, italic and struck it writes; a paragraph with `dir="ltr"` on it is refused like any other attribute.
 - **PR:** #645, into `next`.
 - **Reversal:** Revert commit `dda12a2`; the matcher comes back as it was at `c5400c1`. Nothing is stored that needs removing.
+
+### Calendar notes: a paragraph's direction (`dir`) is no reason to refuse a change (after the report on `39f5e18`)
+
+- **Date:** 2026-11-30
+- **Change:** Before (heads `c82d32b` and `39f5e18` of this PR, never released): a changed part of the notes was refused if any tag in it carried an attribute other than a link's address, so a change to `<p dir="ltr">a</p>` was refused. Now: a tag may carry a direction (`dir`) and nothing else; the changed paragraph is written anew without it, exactly as `next` does, and the paragraphs not changed keep theirs. Nothing else is let through: `style`, `start`, `class`, or `dir` beside any of them, still refuse.
+- **Why:** In the comparison of 152 edits against `next`, the only two that `next` saved and this PR refused were `<p dir="ltr">a</p><p dir="ltr">b</p>` with the first or the last word changed. Text pasted from Google Docs carries `dir="ltr"` on nearly every paragraph, so those refusals would stop ordinary notes being changed.
+- **Decided by:** The parent session, for the owner, 2026-11-29: "`dir` should pass: text pasted from Google Docs carries `dir="ltr"` on nearly every paragraph, so refusing it would block ordinary notes, which is worse than `next`. Let `dir` through behaving exactly as `next` does for it (the two cases must send the same bytes as `next`), read with the same reader, nothing else loosened."
+- **PR:** #645, into `next`.
+- **Reversal:** Revert the commit of this block; a change to a paragraph with a direction is refused again.
