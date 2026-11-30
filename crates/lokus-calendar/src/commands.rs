@@ -492,7 +492,20 @@ fn update(dir: &Path, args: &Value) -> Result<Value> {
         .event(k)?
         .ok_or_else(|| bad("That event is no longer there."))?;
     let mut event = shown.clone();
-    apply(&mut event, args)?;
+    // The series as it stands with what is already on its way to it: taking back a change
+    // that still waits is a change of its own, sent after it.
+    let own = if scope == "all" {
+        whole(&store, &shown, false)?
+    } else {
+        None
+    };
+    // The series' notes are read against the series' own, further down: this date's notes
+    // (a table only it has) have no say in them.
+    let mut given = args.clone();
+    if own.is_some() {
+        given["description"] = Value::Null;
+    }
+    apply(&mut event, &given)?;
     // "All events" shows the series' own guests and notes, and what is given is those, changed.
     // The change is kept as what it does to the series (who is added, removed, made optional),
     // for the date it is made from may not show it: a guest of the series who is not on this
@@ -500,13 +513,6 @@ fn update(dir: &Path, args: &Value) -> Result<Value> {
     let mut series = match held.as_ref().filter(|_| scope == "all") {
         Some(h) => held_series(&store, h)?,
         None => Value::Null,
-    };
-    // The series as it stands with what is already on its way to it: taking back a change
-    // that still waits is a change of its own, sent after it.
-    let own = if scope == "all" {
-        whole(&store, &shown, false)?
-    } else {
-        None
     };
     if let Some((list, notes)) = &own {
         let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
