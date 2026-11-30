@@ -144,11 +144,18 @@ export async function folderFor(team: string, called: string): Promise<{ root: s
  * workspace's own in Documents. The open folder is used when it holds nothing of the person's
  * own, or when they `chose` it on a screen that said what would be shared; asked for without
  * that, a folder holding files is left alone and the team gets its own.
+ *
+ * `chose` as a count is what that screen said: Rust counts again, and when the folder holds
+ * something else by now nothing is joined and the new count comes back for the screen to say.
  */
-export async function join(w: Waiting, where: "here" | "new", chose = false): Promise<void> {
+export async function join(w: Waiting, where: "here" | "new", chose: boolean | Own = false): Promise<Own | void> {
   // The folder open when it was pressed, not one opened while the relay answered.
   let root = where === "here" ? app.get().vault?.root : undefined;
-  if (root && !chose && (await ownHere()).count > 0) root = undefined;
+  if (root && chose !== true) {
+    const now = await ownHere();
+    if (chose && (now.count !== chose.count || now.more !== chose.more)) return now;
+    if (!chose && now.count > 0) root = undefined;
+  }
   const token = await accessToken();
   if (!token) throw new Error("Sign in first");
   invited.set({ joining: w.code });

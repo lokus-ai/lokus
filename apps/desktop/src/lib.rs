@@ -200,7 +200,7 @@ fn vault_default(app: AppHandle, open: bool, name: Option<String>) -> Result<Val
         let free = lokus_core::vault::own_files(&folder, 1) == 0
             && !lokus_core::vault::SETUP_PAGES
                 .iter()
-                .any(|page| folder.join(page).exists());
+                .any(|(page, _)| folder.join(page).exists());
         // As the disk spells it, which is how a folder's sync is remembered: "sales" and "Sales"
         // are one folder on a Mac.
         let root = folder.canonicalize().unwrap_or(folder);
@@ -213,7 +213,7 @@ fn vault_default(app: AppHandle, open: bool, name: Option<String>) -> Result<Val
 }
 
 /// How many files of the person's own a folder holds, which joining a team in it would give
-/// to the team: every file that is not hidden, notes or not, less the pages setup makes.
+/// to the team: every file that is not hidden, notes or not, less the pages the app makes, untouched.
 /// Counted up to a ceiling; `more` says the ceiling was reached.
 #[tauri::command(async)]
 fn vault_own(root: String) -> Value {

@@ -387,7 +387,14 @@ function Invitation({ w, onLater }: { w: Waiting; onLater?(): void }) {
 
   const go = () => {
     setProblem("");
-    void join(w, where, home || (ask && where === "here")).catch((e) => setProblem(said(e)));
+    // The open folder was picked on what the card said it holds: joined only if it still holds that.
+    void join(w, where, home || (ask && where === "here" && mine ? { count: mine.count, more: mine.more } : false))
+      .then((now) => {
+        if (!now) return;
+        setOwn({ ...now, root });
+        setProblem(now.count ? `“${vault?.name}” holds ${now.count === 1 && !now.more ? "1 file" : filesInWords(now)} now, not what it said a moment ago. Nothing was joined: look again, then press Join.` : `“${vault?.name}” holds nothing of yours now. Nothing was joined: press Join again.`);
+      })
+      .catch((e) => setProblem(said(e)));
   };
 
   return (

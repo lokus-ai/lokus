@@ -542,48 +542,34 @@ impl Vault {
     }
 }
 
-/// The pages first-run setup makes. A folder holding only these, as setup wrote them, has
-/// nothing of the person's own in it.
-pub const SETUP_PAGES: [&str; 3] = ["Customers.md", "Tasks.md", "Assistant.md"];
+/// The pages the app makes by itself, each with the bytes it writes (`ui/src/shell/workspace.ts`,
+/// `ui/src/features/onboarding/onboarding.ts`). A folder holding only these, byte for byte,
+/// has nothing of the person's own in it. The assistant's page is not one of them: what setup
+/// writes there is the person's own answers, so it is theirs like any other file.
+pub const SETUP_PAGES: [(&str, &str); 2] = [
+    (
+        "Customers.md",
+        "---\nview: customers\nsource: customers\n---\n",
+    ),
+    ("Tasks.md", "---\nview: tasks\n---\n"),
+];
 
-/// Whether a setup page is still what the app wrote (`ui/src/shell/workspace.ts`,
-/// `ui/src/features/onboarding/onboarding.ts`): the two views exactly, and for the assistant's
-/// page only the "About this workspace" lines setup makes from its questions. Anything else
-/// in it is the person's own writing, and the page counts as theirs.
+/// Whether a file at the top of a folder is a page the app made, still byte for byte what it
+/// wrote. A link is not followed out of the folder, and a longer file is not read.
 fn as_setup_wrote(name: &str, path: &Path) -> bool {
-    // Setup's pages are plain files of a few lines: a longer one has been written in, and a
-    // link is not followed out of the folder.
-    if fs::symlink_metadata(path).map_or(true, |meta| !meta.is_file() || meta.len() > 4096) {
-        return false;
-    }
-    let Ok(text) = fs::read_to_string(path) else {
+    let Some((_, wrote)) = SETUP_PAGES.iter().find(|(page, _)| *page == name) else {
         return false;
     };
-    let text = text.replace("\r\n", "\n");
-    let text = text.trim_end();
-    match name {
-        "Customers.md" => text == "---\nview: customers\nsource: customers\n---",
-        "Tasks.md" => text == "---\nview: tasks\n---",
-        _ => {
-            const LINES: [&str; 4] = [
-                "- Lokus is used here for: ",
-                "- What would make it worth it: ",
-                "- Who uses it: ",
-                "- Other tools the team uses: ",
-            ];
-            let mut lines = text.lines();
-            lines.next() == Some("## About this workspace")
-                && lines.next() == Some("")
-                && lines.all(|line| LINES.iter().any(|start| line.starts_with(start)))
-        }
-    }
+    fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() == wrote.len() as u64)
+        && fs::read(path).is_ok_and(|bytes| bytes == wrote.as_bytes())
 }
+
 /// Counting stops here: enough to say "more than this many", and a huge folder is not walked.
 pub const OWN_FILES_CAP: usize = 1000;
 
 /// How many files of the person's own a folder holds, up to `cap`: every file sync would send
 /// (anything whose name, and whose folders' names, do not start with a dot), notes or not,
-/// less the pages setup makes. The one answer to "would joining a team here give something
+/// less the pages the app makes, untouched (`SETUP_PAGES`). The one answer to "would joining a team here give something
 /// away". A folder that cannot be read counts as holding something; one that is not there
 /// holds nothing.
 pub fn own_files(root: &Path, cap: usize) -> usize {
@@ -616,10 +602,7 @@ pub fn own_files(root: &Path, cap: usize) -> usize {
                 Err(_) => false,
             };
             if !folder {
-                if !(top
-                    && SETUP_PAGES.contains(&name.as_ref())
-                    && as_setup_wrote(&name, &item.path()))
-                {
+                if !(top && as_setup_wrote(&name, &item.path())) {
                     *found += 1;
                 }
             } else if deep == 0 {
@@ -752,21 +735,21 @@ mod tests {
         )
         .unwrap();
         fs::write(root.join("Tasks.md"), "---\nview: tasks\n---\n").unwrap();
+        assert_eq!(own_files(root, 10), 0);
+        // A setup page the person wrote in is theirs, and so is one that differs by a byte.
+        fs::write(root.join("Customers.md"), "ACME 555-1234 secret deal").unwrap();
+        fs::write(root.join("Tasks.md"), "---\r\nview: tasks\r\n---\r\n").unwrap();
+        assert_eq!(own_files(root, 10), 2);
+        fs::remove_file(root.join("Customers.md")).unwrap();
+        fs::write(root.join("Tasks.md"), "---\nview: tasks\n---\n").unwrap();
+        // 2026-11-30: the assistant's page holds setup's questions answered in the person's
+        // words ("Who uses it: just me. My PIN is ..."); it passed as untouched and was shared.
         fs::write(
             root.join("Assistant.md"),
             "## About this workspace\n\n- Who uses it: just me.\n",
         )
         .unwrap();
-        assert_eq!(own_files(root, 10), 0);
-        // A setup page the person wrote in is theirs.
-        fs::write(root.join("Customers.md"), "ACME 555-1234 secret deal").unwrap();
-        fs::write(
-            root.join("Assistant.md"),
-            "## About this workspace\n\n- Who uses it: just me.\n\n## Remembered\n\n- a secret\n",
-        )
-        .unwrap();
-        assert_eq!(own_files(root, 10), 2);
-        fs::remove_file(root.join("Customers.md")).unwrap();
+        assert_eq!(own_files(root, 10), 1);
         fs::remove_file(root.join("Assistant.md")).unwrap();
         fs::create_dir_all(root.join("src")).unwrap();
         fs::write(root.join("src/main.rs"), "fn main() {}").unwrap();

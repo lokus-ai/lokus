@@ -170,7 +170,7 @@ export function jobs(a: Answers, joining: Waiting | null = null): Job[] {
   }
   if (joining) {
     // A folder picked on the folder question, which said what in it becomes the team's, is the person's choice.
-    list.push({ id: "join", says: `Joining ${joining.name}`, run: () => join(joining, "here", Boolean(a.folder)) });
+    list.push({ id: "join", says: `Joining ${joining.name}`, run: async () => void (await join(joining, "here", Boolean(a.folder))) });
     list.push({ id: "arrive", says: "Bringing the team’s notes to this computer", run: async () => {} });
     return list;
   }

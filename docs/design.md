@@ -1032,14 +1032,14 @@ code, and someone who pressed Join on the page is not asked again inside Lokus.
 - **Where the workspace lands.** A folder that holds anything of the person's own is never
   merged into a team silently, and "anything" is every file sync would send: notes, code,
   pictures, PDFs, whatever is in it and its folders whose name does not start with a dot,
-  less the three pages setup makes while they are still as setup wrote them (the customers
-  and tasks views byte for byte, the assistant's page holding only the "About this
-  workspace" lines made from setup's questions): a setup page the person has written in is
-  theirs like any other file. That is one count, made in Rust
+  less the two pages the app makes by itself (the customers and tasks views) while they are
+  byte for byte what it wrote. The assistant's page is not exempt: what setup writes there
+  is the person's own answers. That is one count, made in Rust
   (`lokus_core::vault::own_files`, reached as `vault_own`), which stops at 1,000 so a huge
   folder does not hold the card up ("more than 1,000 files"); a folder that cannot be read
   counts as holding something. The card offers a new folder in Documents (the default) or
-  the open folder, saying how many files would become the team's. The open folder is used
+  the open folder, saying how many files would become the team's; Join counts again, and when the folder no
+  longer holds what the card said, nothing is joined and the card says the new number. The open folder is used
   only when the person pressed it while that folder was open; opening another folder puts
   the choice back to the new one, and joining counts again, so a file that arrived since
   the card was drawn sends the team to its own folder. The new folder is the one

@@ -105,7 +105,7 @@ export interface Own {
 
 /**
  * What joining a team in a folder would give the team: every file in it that is not hidden,
- * notes or not, less the pages setup makes. Decided in Rust, the same for every way of joining.
+ * notes or not, less the customers and tasks pages the app makes, untouched. Decided in Rust, the same for every way of joining.
  */
 export function ownFiles(root: string): Promise<Own> {
   return invoke<Own>("vault_own", { root });
