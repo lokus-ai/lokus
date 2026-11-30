@@ -157,7 +157,21 @@ export function NoticedDrawer() {
           </button>
           <span>{s.checking ? "Looking now…" : s.checked ? `Looked ${ago(s.checked / 1000)}` : ""}</span>
         </nav>
-        {s.problem && <p className="nt-problem">The last look did not finish: {s.problem}</p>}
+        {s.problem && (
+          <p className="nt-problem">
+            The last look did not finish: {s.problem}
+            {s.fixable && (
+              <button
+                onClick={() => {
+                  noticed.set({ open: false });
+                  app.set({ settings: "assistant" });
+                }}
+              >
+                Open settings
+              </button>
+            )}
+          </p>
+        )}
         <div className="nt-list">
           {showing.length === 0 && (
             <div className="nt-empty">
@@ -269,7 +283,7 @@ export function WatchSettings() {
     <>
       <h3>Working on its own</h3>
       {stays !== null && (
-        <Row label="Keep Lokus in the menu bar" hint="Closing the window or pressing ⌘Q keeps Lokus running there, so it can keep looking. Quit it for good from its menu bar icon.">
+        <Row label="Keep Lokus in the menu bar" hint="Closing the window or pressing ⌘Q keeps Lokus running there, so it can keep looking until you quit it from its menu bar icon.">
           <Toggle
             on={stays}
             label="Keep Lokus in the menu bar"
@@ -281,7 +295,7 @@ export function WatchSettings() {
         </Row>
       )}
       <p className="settings-hint">
-        While Lokus is running, the assistant looks over your customers, tasks and connected tools and leaves what it finds under Noticed. It changes nothing until you say so. Each look uses your model plan or key, like a question would.
+        The assistant looks over your customers, tasks and tools and lists what it finds under Noticed.
       </p>
       <Row label="Look on its own" hint="It also looks when new customer information arrives from your own systems.">
         <div className="segmented">
@@ -299,7 +313,7 @@ export function WatchSettings() {
           ))}
         </div>
       </Row>
-      <Row label="Your own watches" hint={`A note in the folder “watches” with “type: watch” and “every: 60” (minutes) is something extra to check each time. Write what to look for in plain words.`}>
+      <Row label="Your own watches" hint="Extra things to check each time, written in plain words.">
         <button
           className="settings-button"
           disabled={!vault}

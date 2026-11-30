@@ -54,6 +54,8 @@ function TeamPage() {
   const [typedToken, setTypedToken] = useState("");
   const [workspaces, setWorkspaces] = useState<Workspace[] | null>(null);
   const [members, setMembers] = useState<Member[]>([]);
+  /** True once the team's people and invitations have both arrived, so the page is drawn once, not piece by piece. */
+  const [arrived, setArrived] = useState(false);
   const [invites, setInvites] = useState<Invite[]>([]);
   // A private workspace is shared under its own name unless another is typed.
   const [name, setName] = useState(vault?.name ?? "");
@@ -114,9 +116,11 @@ function TeamPage() {
     if (found) setMembers(found);
     // The sidebar says how many are in the team: it hears of a change made here at once.
     void lookAtTeams();
-    if (!owner) return setInvites([]);
-    const open = await attempt(() => relay<Invite[]>(server, token, "GET", `${base}/invites`));
-    if (open) setInvites(open);
+    if (owner) {
+      const open = await attempt(() => relay<Invite[]>(server, token, "GET", `${base}/invites`));
+      if (open) setInvites(open);
+    } else setInvites([]);
+    setArrived(true);
   }, [attempt, base, connected, current.workspace, owner, server, token]);
 
   // Asked again on coming back to the window: someone may have accepted an invitation meanwhile.
@@ -208,6 +212,8 @@ function TeamPage() {
     setConfirming(null);
   };
   const owners = members.filter((m) => m.role === "owner").length;
+  // A connection that needs signing in again will not bring them: the page says so instead of waiting.
+  const ready = arrived || current.status === "signin";
   const outsider = current.status === "outsider";
   const teamName = here?.name ?? linked?.name ?? vault?.name ?? "Workspace";
   // A team this account is not in is named only as the folder last heard it: a folder's own name is not a team's.
@@ -262,6 +268,7 @@ function TeamPage() {
               Sign in again
             </button>
           ) : (
+            ready &&
             owner &&
             token && (
               <button className="primary team-invite-button" onClick={() => setInviting(true)}>
@@ -285,12 +292,13 @@ function TeamPage() {
           />
         )}
 
-        {shared === 0 && (
+        {!ready && <p className="team-loading" role="status">Loading the team…</p>}
+        {ready && shared === 0 && (
           <p className="team-empty-note">
             Only notes made in this workspace are shared with the team. Notes in your other workspaces stay private. While you work, the top of the sidebar should say <b>{teamName}</b> and how many people are in it.
           </p>
         )}
-        <div className="team-tabs" role="tablist">
+        {ready && <div className="team-tabs" role="tablist">
           <button role="tab" aria-selected={tab === "members"} className={tab === "members" ? "on" : ""} onClick={() => setTab("members")}>
             Members <span>{members.length}</span>
           </button>
@@ -299,8 +307,8 @@ function TeamPage() {
               Invited <span>{invites.length}</span>
             </button>
           )}
-        </div>
-        {tab === "invited" && owner && token ? (
+        </div>}
+        {!ready ? null : tab === "invited" && owner && token ? (
           <PendingRows server={server} token={token} base={base} invites={invites} reload={loadTeam} />
         ) : (
         <div className="settings-list team-list">
@@ -345,7 +353,7 @@ function TeamPage() {
         <InvitedList />
 
 
-        {current.user && !(owner && owners === 1) && (
+        {ready && current.user && !(owner && owners === 1) && (
           <Row label="Leave this workspace" hint="It goes from this app. Its notes stay on this computer.">
             {confirming === "leave" ? (
               <>
@@ -363,7 +371,7 @@ function TeamPage() {
             )}
           </Row>
         )}
-        {owner && (
+        {ready && owner && (
           <Row label="Delete this workspace" hint="For everyone, and it goes from this app. Notes already on each computer stay.">
             {confirming === "delete" ? (
               <>
@@ -466,8 +474,8 @@ function TeamPage() {
           )}
         </>
       ) : (
-        <button type="button" className="link team-own" onClick={() => setOwnServer(true)}>
-          Use my own server
+        <button type="button" className="settings-button team-own" onClick={() => setOwnServer(true)}>
+          Use my own server…
         </button>
       )}
       {message && <p className="settings-hint error">{message}</p>}

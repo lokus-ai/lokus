@@ -298,7 +298,7 @@ macro_rules! commands {
             account::account_kept,
             account::account_keep,
             ai::ai_settings,
-            ai::ai_settings_save,
+            ai::ai_settings_change,
             ai::ai_secret_set,
             ai::ai_models,
             ai::ai_connectors,

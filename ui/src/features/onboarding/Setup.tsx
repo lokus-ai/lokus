@@ -295,8 +295,15 @@ export default function Onboarding() {
     for (let i = 0; i < Math.min(optionCount, 12); i++) tick(i, 0.42 + i * 0.055);
   }, [step, optionCount]);
 
+  // A screen that has just arrived takes no clicks for a moment: the second click of a fast
+  // double click was meant for the screen before it.
+  const arrivedAt = useRef(0);
+  useEffect(() => {
+    arrivedAt.current = performance.now();
+  }, [step]);
   const go = useCallback(
     (to: number) => {
+      if (performance.now() - arrivedAt.current < 350) return;
       wakeSounds();
       setStep(order[Math.max(0, Math.min(order.length - 1, to))]);
     },
@@ -313,6 +320,8 @@ export default function Onboarding() {
     const key = (e: KeyboardEvent) => {
       const typing = e.target instanceof HTMLInputElement;
       if (e.key === "Enter" && step !== "building") {
+        // Return in the key box, or on its button, saves the key: that form takes it. Anywhere else it moves on.
+        if (e.target instanceof Element && e.target.closest(".ai-connect-key")) return;
         e.preventDefault();
         next();
       }
@@ -499,7 +508,7 @@ export default function Onboarding() {
     );
   } else if (step === "assistant") {
     ask = (
-      <section className="ask ob-ask">
+      <section className="ask ob-ask model">
         <h1>
           <Said text="Turn the assistant on" />
         </h1>
@@ -573,7 +582,7 @@ export default function Onboarding() {
     ask = (
       <section className="ob-ask">
         <h1>
-          <Said text="Last one. Where did you hear about Lokus?" />
+          <Said text="Where did you hear about Lokus?" />
         </h1>
         <p className="ob-sub">It helps us find more people like you.</p>
         <div className="ob-chips">
@@ -632,7 +641,7 @@ export default function Onboarding() {
           </button>
         )}
       </header>
-      <div className="ob-body">
+      <div className="ob-body" onClickCapture={(e) => performance.now() - arrivedAt.current < 350 && e.stopPropagation()}>
         <div className="ob-left" key={step}>
           {ask}
         </div>
@@ -653,13 +662,8 @@ export default function Onboarding() {
               {step === "tools" ? "None of these" : "Skip this one"}
             </button>
           )}
-          {step === "assistant" && !model.ready && (
-            <button className="link" onClick={() => go(index + 1)}>
-              Later
-            </button>
-          )}
           <button className="primary" disabled={!can} onClick={next}>
-            Continue
+            {step === "assistant" && !model.ready ? "Set it up later" : "Continue"}
           </button>
         </footer>
       )}

@@ -1546,8 +1546,8 @@ export async function createFolder(path: string): Promise<void> {
 }
 
 /** A new note as a database row, optionally with one property set. It is not opened. */
-export async function createRow(folder: string, key?: string, value?: string): Promise<string | null> {
-  const path = uniquePath(folder, "Untitled");
+export async function createRow(folder: string, key?: string, value?: string, name?: string): Promise<string | null> {
+  const path = uniquePath(folder, name?.replace(/[\\/:]/g, "-").replace(/^\.+/, "").trim() || "Untitled");
   const root = app.get().vault?.root;
   try {
     await runCore("note.create", { path, text: "" }, root);

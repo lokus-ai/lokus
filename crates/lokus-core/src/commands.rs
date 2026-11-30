@@ -227,6 +227,12 @@ pub const COMMANDS: &[CommandSpec] = &[
         Private,
     ),
     spec(
+        "tasks.list",
+        "Every task, in the order its card stands in",
+        "",
+        Read,
+    ),
+    spec(
         "tasks.record",
         "Add a task, or update one by its number or title",
         "task",
@@ -487,8 +493,21 @@ fn dispatch(core: &Core, name: &str, args: Value) -> Result<Value> {
             plugins::set_enabled(vault, &a.id, a.enabled)?;
             Ok(json!({ "id": a.id, "enabled": a.enabled }))
         }
+        "tasks.list" => out(crate::tasks::list(
+            core.index()?.rows_under(crate::tasks::TASKS, false)?,
+        )),
         "tasks.record" => {
             let a: TaskArgs = parse(name, args)?;
+            // A dropped card says which card it was dropped above; where that is, is worked out here.
+            if a.task.get("before").is_some() {
+                let (number, places) = crate::tasks::place(vault, &a.task)?;
+                let path = places[0].0.clone();
+                let places: Vec<Value> = places
+                    .into_iter()
+                    .map(|(path, position)| json!({ "path": path, "position": position }))
+                    .collect();
+                return Ok(json!({ "path": path, "number": number, "places": places }));
+            }
             let (path, number) = crate::tasks::record(vault, &a.task)?;
             Ok(json!({ "path": path, "number": number }))
         }

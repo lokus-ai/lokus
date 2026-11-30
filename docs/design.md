@@ -387,10 +387,28 @@ The team's work, kept the way customers are: one note each.
   task or updates one named by its number or its title, so recording the same task twice does not
   make two. The command is `tasks.record`.
 - **The board** has a column per status and cards dragged between them; **the list** is the same
-  tasks grouped the same way. A card shows the number, priority, customer, labels, due date and
-  whose it is. A task's own page shows those as properties, changed in place, above its text.
-- **Edit without leaving the board or list.** Status, priority, assignee and due date have inline
-  controls. They confirm only after the existing task writer succeeds; a failed change keeps
+  tasks grouped the same way, one line a task in columns. A card shows the number, priority,
+  customer, labels, due date and whose it is, and stays a card, not a form: the priority mark, the
+  date and the person are themselves the controls (a date or a person not yet given shows its
+  control when the card is pointed at or reached by keyboard). It is dragged from anywhere else
+  on it, and its menu opens, moves or trashes it. A card stays where it was dropped: the task's note
+  keeps a `position` number. The board only says which card was dropped above which
+  (`tasks.record` with `before`); Rust reads the notes as they then are, works out the numbers
+  and writes them. A card nobody has placed stands where its priority and number put it, so one
+  drop writes one note. Only when the two cards around the gap share a number (a note edited by
+  hand, two devices placing at once) are the cards sharing it on one side, whichever side has
+  fewer, renumbered too: at most one note plus half the tied cards. When no number is left
+  between two cards (some thirty drops into the very same gap), that column is numbered afresh,
+  once. Drops are written one after another, in the order they were made. The order the
+  cards stand in is decided in one place in Rust (place, then number, then path): the board
+  takes its tasks already in that order (`tasks.list`) and a drop uses the same, so cards that
+  share a place and a number stand the same way for both. A task's own page shows those as properties, changed in place, above its
+  text, with a way back to the board.
+- **Edit without leaving the board or list.** Priority, assignee and due date are changed on the
+  card and on the list row: the priority mark is a drop-down, the person opens the list of people
+  (or a typed name), the date opens a date field kept on Return or on leaving it and dropped on
+  Escape, with a button to remove the date. Status is changed by dragging the card or from its
+  menu. All are reached with Tab, and a viewer sees them disabled. They confirm only after the existing task writer succeeds; a failed change keeps
   the saved value alongside the attempted field/value and offers Retry or Cancel change. In-flight
   or failed inline edits keep their board open through note navigation, close and folder changes;
   Cancel discards only that failed inline intent, never shared text or a running write, and remains
@@ -435,7 +453,7 @@ The team's work, kept the way customers are: one note each.
   rename, trash, role or new-data notice cannot change the retained session or current workspace.
   A shared document without a materialized file refuses local updates before changing sync state
   or the outbox. Pending words stay unsaved after peer deletion; Retry never resurrects the note.
-- **Context actions and trash.** Right-click a task to open it, focus its inline fields or move
+- **Context actions and trash.** Right-click a task to open it, move it to another column or move
   that task to the vault trash; right-click a column to manage columns. These use the shared
   command-menu presentation and capture the clicked target, invalidating on context changes,
   including a board hidden behind Graph or a file. Delayed column actions recheck that visibility.
@@ -1164,6 +1182,29 @@ confirms that everything it must not be able to do is refused.
 - **Bring your own key.** The key lives in the OS keychain. Every provider call is made from
   Rust, so the UI and plugins never see a key. `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` are read
   as a fallback, which is how the command line and the scripted flow supply one.
+- **A key says what it is for.** Connected from the assistant's panel or the setup screens it
+  is the provider's own: tried at the provider's own address, and once kept, an address typed
+  earlier and its model stop being used. Typed in Settings it belongs to the address shown
+  beside it: tried there, and kept only while that provider and address are still the saved
+  ones. At the provider's own address a key is kept only once the service has answered with
+  its list of models. At an address typed in Settings the same holds, with one exception: a
+  service that has no list of models (it answers 404 or 405, as some local and proxy servers
+  do) cannot confirm a key, so the key is kept and one quiet line says it could not be checked.
+  A key that is refused (401, 403), cannot be tried, gets any other answer (a 500, a 400), or
+  that the keychain will not keep changes nothing: the address, model, provider and earlier
+  key stay as they were. Every change a window makes to these settings (a switch, the address, the model, the
+  provider, a connection) is sent as that change alone (`ai_settings_change`): Rust lays it over
+  the file as it is saved at that moment, one change at a time, so no order of two actions, in
+  one window or two, puts back a field neither of them changed. The provider, its address and
+  the model go together, and Rust keeps them so: a provider is sent alone, and Rust drops the
+  address typed for the one before and its model (the model stays between an OpenAI key and a
+  ChatGPT plan with no address in use); a model or an address is sent with the provider and
+  address the window was showing, and when those are no longer the saved ones nothing is
+  changed, the window says so and shows what is saved. The model picker follows a change
+  made in another window and drops a list made for the old provider or address.
+  While the keychain is asking, the address is already out of use (so the new key can never be
+  sent there); if the key is then not kept, the address, model and provider go back, and
+  anything else saved in the meantime (automatic edits turned off in another window) stays.
 - **Three wire formats:** Anthropic's Messages API for Claude (default model Claude Opus 5.5), the
   OpenAI Responses API for OpenAI itself (a key or a ChatGPT plan), and the OpenAI
   chat-completions format for any compatible service at another address. Conversations are
@@ -1368,7 +1409,8 @@ sign-in are the person's and stay the same in every workspace.
   connections on that computer.
 - **Settings:** the one `ai.json` keeps, beside the model, `workspaces`: folder id → that
   workspace's `mcp` and `apis`. `Config::seen_from` is the only reader and `Config::put` the
-  only writer; the window is shown one workspace's list with the folder it is for and sends
+  only writer (`Config::change` lays a window's change over the saved file and hands it to
+  `put`); the window is shown one workspace's list with the folder it is for and sends
   that folder back with every change, so a change made during a switch lands where it was
   shown.
 - **Keys:** the same keychain service; the account carries the folder's id, not its path:
