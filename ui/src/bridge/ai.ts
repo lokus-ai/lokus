@@ -103,7 +103,11 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
 }
 
 export const aiSettings = () => call<AiSettings>("ai_settings");
-export const saveAiConfig = (config: AiConfig) => call<void>("ai_settings_save", { config });
+/**
+ * Change the settings named in `change` and nothing else: Rust lays them over the file as it is saved at that moment.
+ * `root` is the workspace whose connections (`mcp`, `apis`) are being changed.
+ */
+export const changeAiConfig = (change: Partial<AiConfig>, root = "") => call<void>("ai_settings_change", { root, change });
 /** Store a provider key, or a key of one of the workspace `root`'s connections, in the keychain; an empty value removes it. */
 /**
  * Keep a key. A provider key says what it is for: `quick` is the provider itself (the address

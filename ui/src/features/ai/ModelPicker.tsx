@@ -1,7 +1,7 @@
 /** @part-of ui.ai */
 import { useEffect, useState } from "react";
 
-import { aiModels, type AiSettings, aiSettings, saveAiConfig } from "../../bridge/ai";
+import { aiModels, type AiSettings, aiSettings, changeAiConfig } from "../../bridge/ai";
 import { Icon } from "../../shell/Icon";
 import { useStore } from "../../shell/store";
 import { app } from "../../shell/workspace";
@@ -71,7 +71,7 @@ export function ModelPicker() {
     const next = { ...config, model };
     setSettings({ ...settings, config: next });
     setOpen(false);
-    void saveAiConfig(next);
+    void changeAiConfig({ model });
   };
 
   const wanted = filter.trim();

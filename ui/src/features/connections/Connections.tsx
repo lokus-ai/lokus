@@ -2,7 +2,7 @@
 import { track } from "../../bridge/analytics";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import { type AiConfig, aiConnectors, type AiSettings, aiSettings, checkMcp, type Connector, type McpServer, mcpLogin, mcpLogout, openDiskAccess, saveAiConfig, saveMcpToken, setAiSecret } from "../../bridge/ai";
+import { type AiConfig, aiConnectors, type AiSettings, aiSettings, checkMcp, type Connector, type McpServer, mcpLogin, mcpLogout, openDiskAccess, changeAiConfig, saveMcpToken, setAiSecret } from "../../bridge/ai";
 import { openWeb } from "../../bridge/updates";
 import { Icon } from "../../shell/Icon";
 import { useStore } from "../../shell/store";
@@ -215,7 +215,7 @@ export function Connections() {
   const save = async (patch: Partial<AiConfig>) => {
     const next = { ...config, ...patch };
     setSettings({ ...settings, config: next });
-    await saveAiConfig(next).catch((e) => setNote(message(e)));
+    await changeAiConfig(patch, root).catch((e) => setNote(message(e)));
   };
   const added = (name: string) => config.mcp.find((s) => s.name === name);
   const signedIn = (name: string) => settings.signed_in.includes(name) || settings.tokens.includes(name);
@@ -255,7 +255,7 @@ export function Connections() {
     try {
       await mcpLogout(root, name);
       await setAiSecret("mcp", name, "", root);
-      await saveAiConfig({ ...config, mcp: config.mcp.filter((s) => s.name !== name) });
+      await changeAiConfig({ mcp: config.mcp.filter((s) => s.name !== name) }, root);
       setTools((t) => { const next = { ...t }; delete next[name]; return next; });
     } catch {
       setNote("Could not finish disconnecting. Try again.");

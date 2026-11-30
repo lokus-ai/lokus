@@ -2,7 +2,7 @@
 import { flushSync } from "react-dom";
 
 import { closeWindow, isMainWindow, newWindow } from "../bridge/core";
-import { aiSettings, saveAiConfig } from "../bridge/ai";
+import { aiSettings, changeAiConfig } from "../bridge/ai";
 import { identify } from "../bridge/analytics";
 import { runCore } from "../bridge/core";
 import { accountsAvailable, signOut } from "../bridge/auth";
@@ -317,8 +317,7 @@ export function registerAllCommands(): void {
         return Boolean(waiting);
       } },
     { id: "ai.configure", title: "Change assistant settings", hidden: true, run: async (a) => {
-        const { config } = await aiSettings();
-        await saveAiConfig({ ...config, ...a });
+        await changeAiConfig(a);
         return (await aiSettings()).config;
       } },
     { id: "ai.settings", title: "Assistant settings", hidden: true, run: () => aiSettings() },

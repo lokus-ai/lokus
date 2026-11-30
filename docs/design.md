@@ -1164,8 +1164,10 @@ confirms that everything it must not be able to do is refused.
   do) cannot confirm a key, so the key is kept and one quiet line says it could not be checked.
   A key that is refused (401, 403), cannot be tried, gets any other answer (a 500, a 400), or
   that the keychain will not keep changes nothing: the address, model, provider and earlier
-  key stay as they were. A switch in Settings writes only its own field, onto the settings as
-  they are saved by then, so a form opened earlier never puts an older address or model back.
+  key stay as they were. Every change a window makes to these settings (a switch, the address, the model, the
+  provider, a connection) is sent as that change alone (`ai_settings_change`): Rust lays it over
+  the file as it is saved at that moment, one change at a time, so no order of two actions, in
+  one window or two, puts back a field neither of them changed.
   While the keychain is asking, the address is already out of use (so the new key can never be
   sent there); if the key is then not kept, the address, model and provider go back, and
   anything else saved in the meantime (automatic edits turned off in another window) stays.
@@ -1373,7 +1375,8 @@ sign-in are the person's and stay the same in every workspace.
   connections on that computer.
 - **Settings:** the one `ai.json` keeps, beside the model, `workspaces`: folder id → that
   workspace's `mcp` and `apis`. `Config::seen_from` is the only reader and `Config::put` the
-  only writer; the window is shown one workspace's list with the folder it is for and sends
+  only writer (`Config::change` lays a window's change over the saved file and hands it to
+  `put`); the window is shown one workspace's list with the folder it is for and sends
   that folder back with every change, so a change made during a switch lands where it was
   shown.
 - **Keys:** the same keychain service; the account carries the folder's id, not its path:

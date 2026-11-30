@@ -12,7 +12,7 @@ import { Icon } from "../../shell/Icon";
 import { type Command, listCommands, runCommand } from "../../shell/commands";
 import { useStore } from "../../shell/store";
 import { allFiles, app, getEditor, notify, openNote, renderMarkdown } from "../../shell/workspace";
-import { aiSettings, onAiSettings, saveAiConfig } from "../../bridge/ai";
+import { aiSettings, onAiSettings, changeAiConfig } from "../../bridge/ai";
 import { type CalEvent, runCalendar } from "../../bridge/calendar";
 import { CALENDAR, calendarDetail } from "./calendarWords";
 import { Logo } from "../connections/logos";
@@ -353,7 +353,7 @@ function Mode() {
     // What is saved decides, not what the pill last showed: choosing "Asks first" always leaves it asking.
     const { config } = await aiSettings();
     if (config.auto_approve === next) return setAuto(next);
-    await saveAiConfig({ ...config, auto_approve: next });
+    await changeAiConfig({ auto_approve: next });
     setAuto(next);
     notify(next ? "Auto: the assistant makes changes without asking" : "The assistant asks before each change");
   };

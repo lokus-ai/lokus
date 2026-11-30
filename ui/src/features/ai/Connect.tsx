@@ -1,7 +1,7 @@
 /** @part-of ui.ai */
 import { useCallback, useEffect, useState } from "react";
 
-import { aiSettings, chatgptLogin, saveAiConfig, setAiSecret } from "../../bridge/ai";
+import { aiSettings, chatgptLogin, changeAiConfig, setAiSecret } from "../../bridge/ai";
 import { track } from "../../bridge/analytics";
 import { useStore } from "../../shell/store";
 import { app } from "../../shell/workspace";
@@ -19,7 +19,7 @@ export function useModel(): { ready: boolean | null; recheck(): void } {
       async (s) => {
         if (s.keys[s.config.provider]) return setReady(true);
         if (s.keys.chatgpt) {
-          await saveAiConfig({ ...s.config, provider: "chatgpt", model: "", base_url: "" }).catch(() => {});
+          await changeAiConfig({ provider: "chatgpt", model: "", base_url: "" }).catch(() => {});
           return setReady(true);
         }
         setReady(false);
@@ -54,7 +54,7 @@ export function ConnectModel({ onDone, from }: { onDone(): void; from: "panel" |
       // that switch, as it does in Settings. Connecting the same provider again keeps it too.
       const alike = provider === config.provider || (provider !== "anthropic" && config.provider !== "anthropic");
       const model = alike && !config.base_url ? config.model : "";
-      await saveAiConfig({ ...config, provider, model, base_url: "" });
+      await changeAiConfig({ provider, model, base_url: "" });
       track("connection_added", { service: provider, from });
       onDone();
     } catch (e) {

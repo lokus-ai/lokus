@@ -112,6 +112,13 @@ pub struct Config {
     pub workspaces: BTreeMap<String, Workspace>,
 }
 
+/// Held while the settings file is read, changed and written, so one change at a time does it.
+static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+    WRITING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// Where connections made with no workspace open wait for the next folder that is opened.
 const WAITING: &str = "-";
 
@@ -225,8 +232,33 @@ impl Config {
         seen
     }
 
+    /// Change only the settings named in `change`, on top of the file as it is at that moment:
+    /// whatever is not named stays as saved, however old the window that asked. One change is
+    /// read and written at a time, so two made at once both land. `mcp` and `apis` are the
+    /// workspace `at`'s; the workspaces themselves are not a window's to change.
+    pub fn change(
+        dir: &Path,
+        at: &str,
+        change: serde_json::Map<String, serde_json::Value>,
+    ) -> Result<()> {
+        let _one = one_at_a_time();
+        let failed = |e: serde_json::Error| AiError::Config(e.to_string());
+        let mut seen = serde_json::to_value(Self::load(dir).seen_from(at)).map_err(failed)?;
+        for (name, value) in change {
+            if name != "workspaces" {
+                seen[name.as_str()] = value;
+            }
+        }
+        Self::put_now(dir, at, serde_json::from_value(seen).map_err(failed)?)
+    }
+
     /// Save what one workspace sees: the model for the app, the connections for `at` alone.
     pub fn put(dir: &Path, at: &str, seen: Config) -> Result<()> {
+        let _one = one_at_a_time();
+        Self::put_now(dir, at, seen)
+    }
+
+    fn put_now(dir: &Path, at: &str, seen: Config) -> Result<()> {
         let mut now = Self::load(dir);
         let Config { mcp, apis, .. } = seen.clone();
         now = Config {
@@ -251,6 +283,7 @@ impl Config {
     /// stop holding them. Their keys stay where they are, under the name alone: nothing in the
     /// keychain is read, copied or removed. A workspace that has one of that name keeps its own.
     pub fn hand_on(dir: &Path, ids: &[String]) -> Result<()> {
+        let _one = one_at_a_time();
         let mut now = Self::load(dir);
         if ids.is_empty() || (now.mcp.is_empty() && now.apis.is_empty()) {
             return Ok(());
@@ -279,6 +312,7 @@ impl Config {
     /// dropped. The keys are the app's own, made moments ago under the waiting place, so moving
     /// them asks nobody anything.
     pub fn settle(dir: &Path, at: &str) -> Result<()> {
+        let _one = one_at_a_time();
         let mut now = Self::load(dir);
         if at.is_empty() {
             return Ok(());
@@ -368,6 +402,7 @@ impl Config {
     /// (`kind` is `mcp` or `api`): it has its own now, or none. They are removed once no
     /// workspace uses them.
     pub fn let_go(dir: &Path, at: &str, kind: &str, name: &str) -> Result<()> {
+        let _one = one_at_a_time();
         let mut now = Self::load(dir);
         let shared = format!("{kind}:{name}");
         let Some(own) = now.workspaces.get_mut(place(at)) else {
@@ -396,6 +431,7 @@ impl Config {
     /// key's list is in no such order, so a key is never given a model nobody chose. The saved
     /// settings are read again: they may have changed while the provider was answering.
     pub fn adopt_model(dir: &Path, asked: &Config, listed: &[String]) -> Result<()> {
+        let _one = one_at_a_time();
         let mut now = Self::load(dir);
         let same = asked.provider == Provider::ChatGpt && now.provider == asked.provider;
         match listed.first() {
@@ -440,8 +476,11 @@ impl Config {
         key_for: &KeyFor,
         keep: impl FnOnce() -> Result<()>,
     ) -> Result<()> {
+        // The settings are held only while they are written, never while the keychain asks.
+        let held = one_at_a_time();
         let before = Self::load(dir);
         if matches!(key_for, KeyFor::Address(_)) || before.base_url.trim().is_empty() {
+            drop(held);
             return keep();
         }
         let mut now = before.clone();
@@ -449,7 +488,9 @@ impl Config {
         now.model.clear();
         now.provider = provider;
         now.save(dir)?;
+        drop(held);
         keep().inspect_err(|_| {
+            let _one = one_at_a_time();
             // Only what was changed here goes back, onto the settings as they are by now:
             // the keychain may have asked for a long while, and other things were saved meanwhile.
             let mut late = Self::load(dir);
@@ -814,6 +855,19 @@ mod tests {
         assert_eq!(oauth_account(&in_b.mcp[1]), "mcp-oauth:github@/w/b");
         // The model is the person's, in every workspace.
         assert_eq!(in_a.model, "n");
+        // A change names only what it changes: a window with an older picture of the rest
+        // (here, of the model and of B's connections) puts none of it back.
+        let change = |text: &str| serde_json::from_str(text).unwrap();
+        Config::change(dir, &b, change(r#"{"auto_approve":true}"#)).unwrap();
+        Config::change(dir, &b, change(r#"{"base_url":"http://x/v1"}"#)).unwrap();
+        let now = Config::load(dir);
+        assert!(now.auto_approve);
+        assert_eq!(
+            (now.base_url.as_str(), now.model.as_str()),
+            ("http://x/v1", "n")
+        );
+        assert_eq!(now.seen_from(&b).mcp.len(), 2);
+        assert_eq!(now.seen_from(&a).mcp.len(), 1);
         // B disconnects everything: A still has its own.
         let mut seen = now.seen_from(&b);
         seen.mcp.clear();

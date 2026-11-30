@@ -1,7 +1,7 @@
 /** @part-of ui.settings */
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { type AiConfig, type AiSettings, aiSettings, chatgptLogin, chatgptLogout, onAiSettings, saveAiConfig, setAiSecret } from "../../bridge/ai";
+import { type AiConfig, type AiSettings, aiSettings, chatgptLogin, chatgptLogout, onAiSettings, changeAiConfig, setAiSecret } from "../../bridge/ai";
 import { analyticsEnabled, chatSharingEnabled, setAnalyticsEnabled, setChatSharing, track } from "../../bridge/analytics";
 import { type InstalledPlugin, pickFolder, type PluginManifest, runCore } from "../../bridge/core";
 import { Icon, type IconName } from "../../shell/Icon";
@@ -43,10 +43,8 @@ function Assistant() {
     setNote(null);
     setSettings({ ...settings, config: { ...config, ...patch } });
     saving.current += 1;
-    // Only what was changed here is written, onto the settings as they are saved by now:
-    // the rest of this form may be older than what another window or a key being kept has saved.
-    await aiSettings()
-      .then((saved) => saveAiConfig({ ...saved.config, ...patch }))
+    // Only what was changed here is sent; the rest of this form may be older than what is saved.
+    await changeAiConfig(patch)
       .catch((e) => setNote(message(e)))
       .finally(() => (saving.current -= 1));
   };

@@ -137,15 +137,6 @@ fn plugin_servers(core: Option<&lokus_core::Core>) -> Vec<McpServer> {
         .collect()
 }
 
-/// What the window sends back: the settings it was shown, and the workspace they were for.
-#[derive(serde::Deserialize)]
-pub struct Seen {
-    #[serde(default)]
-    root: String,
-    #[serde(flatten)]
-    config: Config,
-}
-
 /// Settings as the window may see them: which keys exist, never the keys. The connections are
 /// the open workspace's; `config.root` says which, and comes back with every change.
 #[tauri::command(async)]
@@ -178,9 +169,15 @@ pub fn ai_settings(app: AppHandle) -> Result<Value, Value> {
     }))
 }
 
+/// Change the settings named in `change` and nothing else; `root` is the workspace whose
+/// connections they are, when connections are among them.
 #[tauri::command(async)]
-pub fn ai_settings_save(app: AppHandle, config: Seen) -> Result<(), Value> {
-    Config::put(&config_dir(&app)?, &id_at(&config.root)?, config.config).map_err(|e| e.body())?;
+pub fn ai_settings_change(
+    app: AppHandle,
+    root: String,
+    change: serde_json::Map<String, Value>,
+) -> Result<(), Value> {
+    Config::change(&config_dir(&app)?, &id_at(&root)?, change).map_err(|e| e.body())?;
     // Every window shows the saved settings, whichever of them changed them.
     let _ = app.emit("ai:settings", json!({}));
     Ok(())
