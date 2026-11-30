@@ -87,11 +87,8 @@ pub fn kept(was: &str, typed: &str) -> Result<String> {
     if !looks_like_html(was) || typed_with_tags(was) {
         return Ok(typed.to_string());
     }
-    let table = |l: &Leaf| {
-        was[l.whole.0..l.whole.1]
-            .to_ascii_lowercase()
-            .contains("<table")
-    };
+    let table_in = |(a, b): (usize, usize)| was[a..b].to_ascii_lowercase().contains("<table");
+    let table = |l: &Leaf| table_in(l.at);
     let refused = || {
         bad("This table cannot be changed here without losing its layout. Change it where the event was made, or change the words outside the table.")
     };
@@ -173,7 +170,7 @@ pub fn kept(was: &str, typed: &str) -> Result<String> {
     };
     if parts
         .iter()
-        .any(|l| (low..=high).contains(&l.piece) && table(l))
+        .any(|l| (low..=high).contains(&l.piece) && table_in(l.whole))
     {
         return Err(refused());
     }
@@ -227,7 +224,7 @@ fn in_cell(typed: &str, inline: bool) -> String {
 fn leaves(html_text: &str) -> Vec<Leaf> {
     let mut out = Vec::new();
     let mut from = 0;
-    for (n, (piece, said)) in pieces(html_text).into_iter().enumerate() {
+    for (n, (piece, said, own)) in pieces(html_text).into_iter().enumerate() {
         let to = from + piece.len();
         let whole = out.len();
         if let Some(cells) = cells(&piece) {
@@ -262,7 +259,8 @@ fn leaves(html_text: &str) -> Vec<Leaf> {
             out.truncate(whole);
         }
         out.push(Leaf {
-            at: (from, to),
+            // Only its own words are written anew: what rides with it and says nothing stays.
+            at: (from + own.0, from + own.1),
             said,
             sep: "\n\n",
             piece: n,
@@ -325,7 +323,7 @@ fn cells(piece: &str) -> Option<Vec<Cell>> {
                     let inner = &piece[start..lt];
                     if blocks {
                         let mut sub = start;
-                        for (html, said) in pieces(inner) {
+                        for (html, said, _) in pieces(inner) {
                             if !said.is_empty() {
                                 out.push(((sub, sub + html.len()), said, false));
                             }
@@ -351,8 +349,9 @@ fn cells(piece: &str) -> Option<Vec<Cell>> {
 }
 
 /// Google's HTML cut into its top-level pieces, each with the markdown that reads the same.
-/// A piece that says nothing (a spacer, a picture) rides with the one before it.
-fn pieces(html_text: &str) -> Vec<(String, String)> {
+/// A piece that says nothing (a spacer, a picture, a table of pictures) rides with the one
+/// before it; the third part is where the piece's own words stand in it, without such riders.
+fn pieces(html_text: &str) -> Vec<(String, String, (usize, usize))> {
     const BLOCKS: [&str; 13] = [
         "p",
         "div",
@@ -403,7 +402,7 @@ fn pieces(html_text: &str) -> Vec<(String, String)> {
         }
     }
     cuts.push(html_text.len());
-    let mut out: Vec<(String, String)> = Vec::new();
+    let mut out: Vec<(String, String, (usize, usize))> = Vec::new();
     // What says nothing before the first piece that does.
     let mut silent = String::new();
     for pair in cuts.windows(2).filter(|p| p[0] < p[1]) {
@@ -412,11 +411,16 @@ fn pieces(html_text: &str) -> Vec<(String, String)> {
         match out.last_mut() {
             Some(last) if said.is_empty() => last.0.push_str(piece),
             _ if said.is_empty() => silent.push_str(piece),
-            _ => out.push((std::mem::take(&mut silent) + piece, said)),
+            _ => {
+                let lead = std::mem::take(&mut silent);
+                let own = (lead.len(), lead.len() + piece.len());
+                out.push((lead + piece, said, own));
+            }
         }
     }
     if out.is_empty() && !silent.is_empty() {
-        out.push((silent, String::new()));
+        let all = (0, silent.len());
+        out.push((silent, String::new(), all));
     }
     out
 }
@@ -1490,6 +1494,12 @@ mod tests {
         );
         assert_eq!(said(&rich("<table><tr><th>Owner</th><td>Ana</td></tr><tr><td>When</td><td>Mon</td></tr></table>")), "paragraph:Owner | Ana|paragraph:When | Mon");
         assert_eq!(rich(&anew), cleaned(markdown(&shown)));
+        // A paragraph before a table that holds only a picture: the paragraph is changed, the table stays as it was.
+        let pictured = "<p>Intro</p><table><tr><td><img src=\"https://e.test/i.png\"></td></tr></table><p>End</p>";
+        assert_eq!(
+            kept(pictured, &source(pictured).replace("Intro", "Intro more")),
+            "<p>Intro more</p><table><tr><td><img src=\"https://e.test/i.png\"></td></tr></table><p>End</p>"
+        );
     }
 
     #[test]
