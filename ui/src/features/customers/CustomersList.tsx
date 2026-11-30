@@ -81,6 +81,7 @@ export default function CustomersList({ folder, version, onOpen, onNew, onDelete
   const [tick, setTick] = useState(0);
   /** The name being typed for a new customer; null when nobody is adding one. */
   const [naming, setNaming] = useState<string | null>(null);
+  const [tooLong, setTooLong] = useState(false);
 
   useLayoutEffect(() => {
     const panel = addMenu.current;
@@ -265,6 +266,8 @@ export default function CustomersList({ folder, version, onOpen, onNew, onDelete
   };
   const create = async () => {
     const name = naming?.trim();
+    // A file's name holds 255 bytes: a longer one stays in the box to be shortened.
+    if (name && new TextEncoder().encode(name).length > 240) return setTooLong(true);
     setNaming(null);
     if (!name) return;
     track("action", { feature: "customers", action: "created" });
@@ -282,20 +285,30 @@ export default function CustomersList({ folder, version, onOpen, onNew, onDelete
       New customer
     </button>
   ) : (
-    <input
-      className="cust-input custs-name"
-      autoFocus
-      aria-label="Name of the new customer"
-      placeholder="Customer name, then Enter"
-      value={naming}
-      spellCheck={false}
-      onChange={(e) => setNaming(e.target.value)}
-      onBlur={() => void create()}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") e.currentTarget.blur();
-        if (e.key === "Escape") setNaming(null);
-      }}
-    />
+    <>
+      {tooLong && <span className="task-error" role="alert">That name is too long. Shorten it.</span>}
+      <input
+        className="cust-input custs-name"
+        autoFocus
+        aria-label="Name of the new customer"
+        placeholder="Customer name, then Enter"
+        value={naming}
+        spellCheck={false}
+        aria-invalid={tooLong}
+        onChange={(e) => {
+          setTooLong(false);
+          setNaming(e.target.value);
+        }}
+        onBlur={() => void create()}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") e.currentTarget.blur();
+          if (e.key === "Escape") {
+            setTooLong(false);
+            setNaming(null);
+          }
+        }}
+      />
+    </>
   );
   const sortBy = (key: string, down: boolean) => {
     track("action", { feature: "customers", action: "sorted" });
