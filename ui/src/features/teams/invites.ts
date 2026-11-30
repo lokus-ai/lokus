@@ -1,10 +1,10 @@
 /** @part-of ui.teams */
 import { track } from "../../bridge/analytics";
 import { accessToken } from "../../bridge/auth";
-import { defaultVault, listVaults, makeVault } from "../../bridge/core";
+import { defaultVault, listVaults, makeVault, type Own, ownFiles } from "../../bridge/core";
 import { HOME, keepTeam, relay, syncBound, teamOf } from "../../bridge/sync";
 import { createStore } from "../../shell/store";
-import { allNotes, app, connectSync, notify, setVault, teamGone, wakeSync } from "../../shell/workspace";
+import { app, connectSync, notify, setVault, teamGone, wakeSync } from "../../shell/workspace";
 
 /**
  * Invitations, from both ends.
@@ -47,8 +47,6 @@ export interface Made {
 const LATER = "lokus.invites.later";
 /** Coming back to the window asks again after this long: someone who pressed Join on the invitation page is not kept waiting. */
 const AGAIN = 10_000;
-/** The pages setup makes. A folder holding only these has nothing of the person's own in it. */
-const STARTER = ["Customers.md", "Tasks.md", "Assistant.md"];
 
 function put(): string[] {
   try {
@@ -107,10 +105,17 @@ export function notNow(code: string): void {
   invited.set({ later });
 }
 
-/** Whether the open folder holds notes of the person's own, which joining there would share. */
-export function ownNotes(): number {
-  return allNotes().filter((path) => !STARTER.includes(path)).length;
+/**
+ * What of the person's own the open folder holds, which joining there would share: any file,
+ * not only notes. Rust counts; a folder that could not be asked about is taken to hold something.
+ */
+export async function ownHere(): Promise<Own> {
+  const root = app.get().vault?.root;
+  return root ? ownFiles(root).catch(() => ({ count: 1, more: false })) : { count: 0, more: false };
 }
+
+/** "the file", "12 files", "more than 1,000 files". */
+export const filesInWords = (own: Own) => (own.more ? `more than ${own.count.toLocaleString("en-US")} files` : own.count === 1 ? "the file" : `${own.count.toLocaleString("en-US")} files`);
 
 /** Whether the open folder is already shared with a workspace, so another cannot be joined in it. */
 export function sharedAlready(): boolean {
@@ -123,9 +128,9 @@ const teamAt = async (root: string) => (await teamOf(root))?.workspace ?? (await
 /**
  * The folder in Documents a team is given: the one it had here before, when this computer still
  * knows it; otherwise the first of "name", "name 2", ... that holds nothing and is no other
- * team's. Never a folder of the person's own notes that happens to have the team's name.
+ * team's. Never a folder holding files of the person's own that happens to have the team's name.
  */
-async function folderFor(team: string, called: string): Promise<{ root: string; name: string }> {
+export async function folderFor(team: string, called: string): Promise<{ root: string; name: string }> {
   let name = called;
   let at = await defaultVault(false, name);
   for (let n = 2; (await teamAt(at.root)) !== team && ((await teamAt(at.root)) || !at.free); n++) {
@@ -136,11 +141,14 @@ async function folderFor(team: string, called: string): Promise<{ root: string; 
 
 /**
  * Accept an invitation and start syncing: in the folder that is open, or in a folder of the
- * workspace's own in Documents.
+ * workspace's own in Documents. The open folder is used when it holds nothing of the person's
+ * own, or when they `chose` it on a screen that said what would be shared; asked for without
+ * that, a folder holding files is left alone and the team gets its own.
  */
-export async function join(w: Waiting, where: "here" | "new"): Promise<void> {
+export async function join(w: Waiting, where: "here" | "new", chose = false): Promise<void> {
   // The folder open when it was pressed, not one opened while the relay answered.
   let root = where === "here" ? app.get().vault?.root : undefined;
+  if (root && !chose && (await ownHere()).count > 0) root = undefined;
   const token = await accessToken();
   if (!token) throw new Error("Sign in first");
   invited.set({ joining: w.code });
@@ -175,7 +183,7 @@ let bringing = false;
  * it off: being in the team is the answer.
  * - A folder here that synced with the team before (the folder says which) is connected
  *   again: at once when it is the one open, otherwise when it is next opened.
- * - A team with no folder here gets one in Documents, never a folder of the person's notes.
+ * - A team with no folder here gets one in Documents, never a folder holding the person's files.
  *   It is added to the workspace list; the folder on screen stays the one the person chose,
  *   and is only opened for someone who has none open.
  * - A folder kept for a team this person is no longer in (deleted, or removed while this
@@ -226,7 +234,7 @@ export async function bringTeams(): Promise<void> {
       try {
         const at = await folderFor(w.id, w.name);
         if (app.get().vault?.root === at.root) {
-          // The open folder is the one: it is empty and has the team's name.
+          // The open folder is the one: it holds nothing of the person's own and has the team's name.
           await connectSync(HOME, w.id, null, at.root);
         } else if (app.get().vault) {
           // Someone is working in a folder: the team's is made beside it and waits in the list.

@@ -542,6 +542,69 @@ impl Vault {
     }
 }
 
+/// The pages first-run setup makes. A folder holding only these has nothing of the person's
+/// own in it.
+const SETUP_PAGES: [&str; 3] = ["Customers.md", "Tasks.md", "Assistant.md"];
+/// Counting stops here: enough to say "more than this many", and a huge folder is not walked.
+pub const OWN_FILES_CAP: usize = 1000;
+
+/// How many files of the person's own a folder holds, up to `cap`: every file sync would send
+/// (anything whose name, and whose folders' names, do not start with a dot), notes or not,
+/// less the pages setup makes. The one answer to "would joining a team here give something
+/// away". A folder that cannot be read counts as holding something; one that is not there
+/// holds nothing.
+pub fn own_files(root: &Path, cap: usize) -> usize {
+    fn walk(dir: &Path, top: bool, deep: usize, cap: usize, found: &mut usize) {
+        let Ok(inside) = fs::read_dir(dir) else {
+            *found += 1;
+            return;
+        };
+        for item in inside {
+            if *found >= cap {
+                return;
+            }
+            let Ok(item) = item else {
+                *found += 1;
+                continue;
+            };
+            let name = item.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with('.') {
+                continue;
+            }
+            // A link to a folder counts as one thing and is not walked into (it may lead back
+            // here); one that leads nowhere is not a file.
+            let folder = match item.file_type() {
+                Ok(kind) if kind.is_symlink() => match fs::metadata(item.path()) {
+                    Ok(_) => false,
+                    Err(_) => continue,
+                },
+                Ok(kind) => kind.is_dir(),
+                Err(_) => false,
+            };
+            if !folder {
+                if !(top && SETUP_PAGES.contains(&name.as_ref())) {
+                    *found += 1;
+                }
+            } else if deep == 0 {
+                // Deeper than any real folder (a link that leads back into itself): something is there.
+                *found += 1;
+            } else {
+                walk(&item.path(), false, deep - 1, cap, found);
+            }
+        }
+    }
+    if !root.exists() {
+        return 0;
+    }
+    if !root.is_dir() {
+        return 1;
+    }
+    let mut found = 0;
+    walk(root, true, 64, cap, &mut found);
+    found.min(cap)
+}
+
 pub fn is_note(path: &Path) -> bool {
     path.extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("md"))
@@ -636,6 +699,29 @@ pub fn write_atomic(target: &Path, bytes: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_folder_of_code_and_no_notes_holds_files_of_the_persons_own() {
+        // 2026-11-29: the owner's `Documents/Clean` held source code and no notes; only notes
+        // were counted, so a team called Clean was joined in it and the code went to the team.
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        assert_eq!(own_files(&root.join("not there"), 10), 0);
+        fs::create_dir_all(root.join(".git")).unwrap();
+        fs::write(root.join(".git/HEAD"), "ref").unwrap();
+        fs::create_dir_all(root.join("empty/inside")).unwrap();
+        for page in SETUP_PAGES {
+            fs::write(root.join(page), "").unwrap();
+        }
+        assert_eq!(own_files(root, 10), 0);
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("src/main.rs"), "fn main() {}").unwrap();
+        fs::write(root.join("logo.png"), [0u8; 4]).unwrap();
+        fs::write(root.join("src/Tasks.md"), "mine").unwrap();
+        assert_eq!(own_files(root, 10), 3);
+        assert_eq!(own_files(root, 2), 2);
+        assert_eq!(own_files(&root.join("logo.png"), 10), 1);
+    }
 
     #[test]
     fn everyone_who_asks_a_new_folder_for_its_id_at_once_gets_the_same_one() {

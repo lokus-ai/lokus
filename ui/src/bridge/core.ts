@@ -97,6 +97,20 @@ export function makeVault(root: string): Promise<void> {
   return invoke("vault_make", { root });
 }
 
+/** How many files of the person's own a folder holds; `more` when there are more than were counted. */
+export interface Own {
+  count: number;
+  more: boolean;
+}
+
+/**
+ * What joining a team in a folder would give the team: every file in it that is not hidden,
+ * notes or not, less the pages setup makes. Decided in Rust, the same for every way of joining.
+ */
+export function ownFiles(root: string): Promise<Own> {
+  return invoke<Own>("vault_own", { root });
+}
+
 /** Take a workspace off the list. Its folder stays where it is. */
 export function forgetVault(root: string): Promise<void> {
   return invoke("vault_forget", { root });
@@ -208,7 +222,7 @@ export const isMainWindow = () => getCurrentWindow().label === "main";
 /**
  * Where notes go when someone does not pick a folder: Documents, Lokus. With a `name`, a folder
  * of that name in Documents instead, which is where a team's workspace is put. Asked without
- * opening it, `free` says whether it is not there yet or holds nothing.
+ * opening it, `free` says whether it is not there yet or holds nothing of the person's own.
  */
 export async function defaultVault(open: boolean, name?: string): Promise<VaultInfo & { free?: boolean }> {
   try {

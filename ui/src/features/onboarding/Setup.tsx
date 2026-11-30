@@ -3,7 +3,7 @@ import { type CSSProperties, type ReactNode, useCallback, useEffect, useMemo, us
 
 import { aiConnectors, type Connector } from "../../bridge/ai";
 import { track } from "../../bridge/analytics";
-import { pickFolder } from "../../bridge/core";
+import { type Own, ownFiles, pickFolder } from "../../bridge/core";
 import { Icon } from "../../shell/Icon";
 import { useStore } from "../../shell/store";
 import { app } from "../../shell/workspace";
@@ -14,7 +14,7 @@ import { type Account, accountsAvailable, signInWithGoogle } from "../../bridge/
 import { ConnectModel, useModel } from "../ai/Connect";
 import { AccountDialog } from "../auth/AccountDialog";
 import { useMe } from "../profile/profiles";
-import { asWhat, invited, lookForInvites, type Waiting, whoSent } from "../teams/invites";
+import { asWhat, filesInWords, invited, lookForInvites, type Waiting, whoSent } from "../teams/invites";
 import { AIMS, aimInWords, type Answers, connectService, EMPTY, finish, HEARD, type Job, jobs, leaveOnboarding, LOOKS, type Option, TEAMS, USES, wear } from "./onboarding";
 import { chime, done as doneSound, muteSounds, pop, soundsMuted, sweep, tick, wakeSounds } from "./sounds";
 
@@ -266,6 +266,12 @@ export default function Onboarding() {
     setStep((at) => (at === "invited" || at === "uses" || at === "aim" || at === "team" ? "look" : at));
   }, [waiting, offer, answer]);
   const joining = offer && answer === "join" ? offer : null;
+  // What a folder picked for a team holds of the person's own, so the choice says what it shares.
+  const [holds, setHolds] = useState<Own | null>(null);
+  useEffect(() => {
+    setHolds(null);
+    if (answers.folder) void ownFiles(answers.folder).then(setHolds, () => setHolds({ count: 1, more: false }));
+  }, [answers.folder]);
   const order = useMemo<Step[]>(
     () => [
       "hello",
@@ -303,8 +309,8 @@ export default function Onboarding() {
     [order],
   );
   const can =
-    // Everyone who uses Lokus has an account: setup does not go on without one.
-    step === "account" ? !looking && Boolean(account) : step === "invited" ? Boolean(answer) : step === "uses" ? answers.uses.length > 0 : step === "aim" ? Boolean(answers.aim) && (answers.aim !== "other" || answers.aimText.trim().length > 1) : step === "team" ? Boolean(answers.team) : step === "look" ? Boolean(answers.look) : step !== "building";
+    // Everyone who uses Lokus has an account: setup does not go on without one. A folder picked for a team waits until it has said what it shares.
+    step === "account" ? !looking && Boolean(account) : step === "invited" ? Boolean(answer) : step === "uses" ? answers.uses.length > 0 : step === "aim" ? Boolean(answers.aim) && (answers.aim !== "other" || answers.aimText.trim().length > 1) : step === "team" ? Boolean(answers.team) : step === "look" ? Boolean(answers.look) : step === "folder" ? !(joining && answers.folder && !holds) : step !== "building";
   const next = useCallback(() => can && go(index + 1), [can, go, index]);
   const skip = () => leaveOnboarding(true, step);
 
@@ -594,9 +600,9 @@ export default function Onboarding() {
         </h1>
         <p className="ob-sub">They are ordinary files on your computer. You can open them in Finder any time, with or without Lokus.</p>
         <div className="ob-list">
-          <Choice option={{ id: "default", label: `In Documents, in a folder called ${joining?.name ?? "Lokus"}`, hint: "Recommended. We make it for you.", icon: "folder" }} index={0} on={!answers.folder} onPick={() => set({ folder: "" })} />
+          <Choice option={{ id: "default", label: joining ? `In Documents, in a new folder for ${joining.name}` : "In Documents, in a folder called Lokus", hint: "Recommended. We make it for you.", icon: "folder" }} index={0} on={!answers.folder} onPick={() => set({ folder: "" })} />
           <Choice
-            option={{ id: "pick", label: answers.folder ? answers.folder.split("/").slice(-2).join(" / ") : "Somewhere else", hint: answers.folder ? "Chosen. Click to change." : "Choose a folder you already have", icon: "open" }}
+            option={{ id: "pick", label: answers.folder ? answers.folder.split("/").slice(-2).join(" / ") : "Somewhere else", hint: answers.folder ? (joining && holds?.count ? `Chosen. ${filesInWords(holds).replace(/^./, (c) => c.toUpperCase())} already in it ${holds.count === 1 && !holds.more ? "becomes" : "become"} the team’s too. Click to change.` : "Chosen. Click to change.") : "Choose a folder you already have", icon: "open" }}
             index={1}
             on={Boolean(answers.folder)}
             onPick={() => void pickFolder().then((path) => path && set({ folder: path }))}

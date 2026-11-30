@@ -6,7 +6,7 @@ import type { IconName } from "../../shell/Icon";
 import { type Preferences, setPreference } from "../../shell/preferences";
 import { createStore } from "../../shell/store";
 import { app, applyLayout, openCustomers, openTasks, refreshTree, setVault } from "../../shell/workspace";
-import { join, lookForTeams, type Waiting } from "../teams/invites";
+import { folderFor, join, lookForTeams, type Waiting } from "../teams/invites";
 
 /**
  * The first-run setup: a few questions, and a workspace made from the answers.
@@ -162,13 +162,15 @@ export function jobs(a: Answers, joining: Waiting | null = null): Job[] {
       says: a.folder ? "Opening the folder you chose" : joining ? `Making a folder for ${joining.name} in Documents` : "Making a home for your notes in Documents",
       run: async () => {
         if (a.folder) return setVault(a.folder);
-        const at = await defaultVault(false, joining?.name);
-        await setVault(at.root, () => defaultVault(true, joining?.name));
+        // A team's folder is one that holds nothing of the person's own: "name 2" when "name" does.
+        const at = joining ? await folderFor(joining.workspace, joining.name) : await defaultVault(false);
+        await setVault(at.root, () => defaultVault(true, joining ? at.name : undefined));
       },
     });
   }
   if (joining) {
-    list.push({ id: "join", says: `Joining ${joining.name}`, run: () => join(joining, "here") });
+    // A folder picked on the folder question, which said what in it becomes the team's, is the person's choice.
+    list.push({ id: "join", says: `Joining ${joining.name}`, run: () => join(joining, "here", Boolean(a.folder)) });
     list.push({ id: "arrive", says: "Bringing the team’s notes to this computer", run: async () => {} });
     return list;
   }

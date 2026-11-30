@@ -2,7 +2,7 @@
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 
 import { accessToken } from "../../bridge/auth";
-import { listVaults } from "../../bridge/core";
+import { listVaults, type Own } from "../../bridge/core";
 import { relay } from "../../bridge/sync";
 import { useStore } from "../../shell/store";
 import { allNotes, app, connectSync, leaveWorkspace, notify, resumeSync, setVault } from "../../shell/workspace";
@@ -10,7 +10,7 @@ import { Avatar } from "../profile/Profile";
 import { fromEmail, useProfiles } from "../profile/profiles";
 import { Row, Section } from "../settings/parts";
 import { type Invite, InviteDialog, InvitedList, PendingRows } from "./Invite";
-import { bringTeams, HOME, lookForInvites, ownNotes, type Role, whileMaking } from "./invites";
+import { bringTeams, filesInWords, HOME, lookForInvites, ownHere, type Role, whileMaking } from "./invites";
 import { howMany, lookAtTeams, same, teams } from "./teams";
 
 interface Workspace {
@@ -65,6 +65,10 @@ function TeamPage() {
   const [inviting, setInviting] = useState(false);
   /** The team of this name the account is already in, found when it asked to make another. */
   const [already, setAlready] = useState<Workspace | null>(null);
+  /** The code whose joining here would share the folder's files, typed once and waiting for the second press. */
+  const [sharing, setSharing] = useState<string | null>(null);
+  /** What the open folder holds of the person's own, counted in Rust: what Share or a connection here gives the team. */
+  const [holds, setHolds] = useState<Own | null>(null);
   const known = useStore(teams, (s) => s.known);
 
   useEffect(() => {
@@ -163,11 +167,17 @@ function TeamPage() {
   const join = async (e: FormEvent) => {
     e.preventDefault();
     if (!token) return;
+    // A relay of one's own gives a team no folder by itself, so a code typed there joins in this folder:
+    // with files of the person's own in it, only after a second press on a button that says so.
+    const holding = await ownHere();
+    const elsewhere = server === HOME && accountToken;
+    if (holding.count > 0 && !elsewhere && sharing !== code.trim()) return setSharing(code.trim());
+    setSharing(null);
     const joined = await attempt(() => relay<{ workspace: string }>(server, token, "POST", `/v1/invites/${code.trim()}/accept`));
     if (!joined) return;
     setCode("");
-    // Notes of the person's own are not given to the team for typing a code: it gets its own folder, as a team joined anywhere does.
-    if (server === HOME && accountToken && ownNotes() > 0) return void bringTeams();
+    // Files of the person's own are not given to the team for typing a code: it gets its own folder, as a team joined anywhere does.
+    if (elsewhere && holding.count > 0) return void bringTeams();
     connect(joined.workspace);
   };
   /** Open the folder of a team this account is already in; one with no folder on this computer is given one first. */
@@ -219,6 +229,12 @@ function TeamPage() {
   // Only what is in this folder is shared. Notes in a person's other workspaces are not.
   const tree = useStore(app, (st) => st.tree);
   const shared = tree ? allNotes().length : 0;
+  useEffect(() => {
+    let gone = false;
+    void ownHere().then((found) => !gone && setHolds(found));
+    return () => void (gone = true);
+  }, [vault?.root, tree]);
+  const all = holds && holds.count > 0 ? filesInWords(holds) : null;
 
   // The account signed in is not in this folder's team. Said in those words, with the one thing
   // that helps; the folder is never shared anew from here, which would make a second team.
@@ -406,6 +422,11 @@ function TeamPage() {
         </Row>
       ) : kept ? null : (
         <>
+          {all && (
+            <p className="settings-hint">
+              “{vault?.name}” holds {all === "the file" ? "a file" : all} of your own. Sharing it, or syncing it with a team here, gives {all === "the file" ? "it" : "all of them"} to everyone in that team: notes, code, pictures, everything in it that is not hidden.
+            </p>
+          )}
           {/* With a Lokus account, a team's folder connects by itself. A relay of one's own knows nobody until its address and token are typed, so there the folder is pointed at a team by hand. */}
           {ownServer && workspaces && workspaces.length > 0 && (
             <>
@@ -446,11 +467,16 @@ function TeamPage() {
           )}
           <form onSubmit={join}>
             <Row label="Join with a code" hint="For an invite that came as a link. One sent to your email shows up here by itself.">
-              <input value={code} placeholder="Invite code" spellCheck={false} onChange={(e) => setCode(e.target.value)} />
+              <input value={code} placeholder="Invite code" spellCheck={false} onChange={(e) => (setCode(e.target.value), setSharing(null))} />
               <button className="settings-button" disabled={!token || !code.trim()}>
-                Join
+                {sharing && all ? `Join and share ${all}` : "Join"}
               </button>
             </Row>
+            {sharing && all && (
+              <p className="settings-hint">
+                Joining here gives {all} in “{vault?.name}” to the team: this relay is your own, so the team has no folder of its own to go to. Open an empty folder first to keep them yours.
+              </p>
+            )}
           </form>
         </>
       )}
