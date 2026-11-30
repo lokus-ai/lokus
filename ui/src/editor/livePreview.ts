@@ -923,6 +923,19 @@ function linkClicks(open: (target: string, newTab: boolean) => void) {
   });
 }
 
+/** Up from the first line under a folded heading goes onto the heading, which opens it; it is a line with no height otherwise. */
+function intoTwin(view: EditorView): boolean {
+  const { state } = view;
+  const twin = titleTwin(state);
+  const { main } = state.selection;
+  if (!twin || !main.empty || main.head <= twin.to) return false;
+  // A row above that is still under the heading is an ordinary step up.
+  const up = view.moveVertically(main, false).head;
+  if (up !== main.head && up > twin.to) return false;
+  view.dispatch({ selection: { anchor: twin.to }, scrollIntoView: true });
+  return true;
+}
+
 /** Whether a heading line says only what the note is called. */
 export function sameTitle(line: string, title: string | null | undefined): boolean {
   return Boolean(title) && /^#\s/.test(line) && line.replace(/^#\s+/, "").replace(/\s+#*\s*$/, "").trim().toLowerCase() === title!.trim().toLowerCase();
@@ -941,5 +954,5 @@ export interface PreviewHooks {
 }
 
 export function livePreview(hooks: PreviewHooks) {
-  return [blocks(hooks), inline(hooks), linkClicks(hooks.openLink)];
+  return [blocks(hooks), inline(hooks), linkClicks(hooks.openLink), keymap.of([{ key: "ArrowUp", run: intoTwin }])];
 }
