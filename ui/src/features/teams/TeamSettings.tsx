@@ -35,7 +35,7 @@ const STATUS: Record<string, string> = {
 /** Settings, Team: sync this vault with other people, and say who they are and what they may do. */
 /** The Team page of the open folder. Another folder, or the folder's relay becoming known, starts the page
  *  afresh: an address, a typed token or a list of teams from the last folder is never used on this one. */
-/** A relay of one's own typed on this page, kept while the app runs so a page drawn anew still knows it. Never stored. */
+/** A relay of one's own typed on this page by someone not signed in, kept while it answers a code so a page drawn anew meanwhile still knows it. Never stored. */
 let typedRelay: { server: string; token: string } | null = null;
 /** Says something on the Team page now in view, after it has asked the relay again. */
 let shown: ((message: string) => void) | null = null;
@@ -186,6 +186,8 @@ function TeamPage() {
     // A page drawn anew while the relay answers (another folder was opened) still knows the relay typed here.
     typedRelay = ownServer && !accountToken ? { server, token } : null;
     const joined = await attempt(() => relay<{ workspace: string }>(server, token, "POST", `/v1/invites/${code.trim()}/accept`));
+    // Kept only while the relay answers: a page opened later starts from the folder's own relay, not this one.
+    typedRelay = null;
     if (!joined) return;
     setCode("");
     // Files of the person's own are not given to the team for typing a code: it gets its own folder, as a team joined anywhere does.
