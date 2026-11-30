@@ -404,9 +404,9 @@ export function Grid({ days, zone, events, selected, fresh, overlays, zoneLabel,
             {allDay.map(({ event: e, from, to, row, before, after }) => (
               <button
                 key={e.key}
-                className={`cal-chip${e.key === selected ? " selected" : ""}${before ? " before" : ""}${after ? " after" : ""}`}
+                className={`cal-chip${e.key === selected ? " selected" : ""}${e.key === "draft" ? " draft" : ""}${before ? " before" : ""}${after ? " after" : ""}`}
                 style={{ "--c": colorOf(e), gridColumn: `${from + 2} / ${to + 3}`, gridRow: row + 1 } as CSSProperties}
-                title={e.title}
+                title={e.key === "draft" ? `${e.title}\nNew, not sent yet` : e.title}
                 aria-label={spoken(e)}
                 aria-pressed={e.key === selected}
                 onPointerDown={(ev) => ev.stopPropagation()}
@@ -467,9 +467,9 @@ export function Grid({ days, zone, events, selected, fresh, overlays, zoneLabel,
                   return (
                     <div
                       key={e.key}
-                      className={`cal-event${e.key === selected ? " selected" : ""}${e.reply === "needsAction" ? " unanswered" : ""}${e.reply === "declined" ? " declined" : ""}${e.reply === "tentative" ? " tentative" : ""}${e.pending || e.unsent ? " pending" : ""}${short ? " short" : ""}${tight ? " tight" : ""}${tall < 18 ? " tiny" : ""}${wide < 96 ? " lane" : ""}${wide < 72 ? " slim" : ""}${short ? "" : " wraps"}${dragged ? " dragged" : ""}`}
+                      className={`cal-event${e.key === selected ? " selected" : ""}${e.reply === "needsAction" ? " unanswered" : ""}${e.reply === "declined" ? " declined" : ""}${e.reply === "tentative" ? " tentative" : ""}${e.pending || e.unsent ? " pending" : ""}${e.key === "draft" ? " draft" : ""}${short ? " short" : ""}${tight ? " tight" : ""}${tall < 18 ? " tiny" : ""}${wide < 96 ? " lane" : ""}${wide < 72 ? " slim" : ""}${short ? "" : " wraps"}${dragged ? " dragged" : ""}`}
                       style={{ top: p.top * PX, height: tall, left: `calc((100% - 8px) * ${p.left} + 1px)`, width: `calc((100% - 8px) * ${right - p.left} - 2px)`, zIndex: picked ? 16 : p.depth + 1, "--c": colorOf(e), "--h": `${face}px`, "--tall": `${tall}px` } as CSSProperties}
-                      title={`${e.title || "(No title)"}\n${clock(e.start, zone)} – ${clock(e.end, zone)}`}
+                      title={`${e.title || "(No title)"}\n${clock(e.start, zone)} – ${clock(e.end, zone)}${e.key === "draft" ? "\nNew, not sent yet" : ""}`}
                       role="button"
                       tabIndex={0}
                       aria-label={spoken(e)}

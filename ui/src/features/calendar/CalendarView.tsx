@@ -373,8 +373,9 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
     setScope("this");
     setDeleting(false);
     setNoteAsk(null);
-    // Opening another event does not throw away a new one with something typed in it: it stays on the week, a click away. Closing the panel does.
-    if (key === null || (key !== DRAFT && !typed)) setDraft(null);
+    // A new event with something typed in it is parked, never thrown away, by anything done here: it stays on the week as a dashed card, a click away,
+    // whatever else is opened or closed. Only Discard in its own panel, or its being sent, ends it (`discard`, `create`).
+    if (key !== DRAFT && !typed) setDraft(null);
   };
 
   /** A draft's id is chosen when it is opened: however often it is sent, it is one event. */
@@ -458,8 +459,10 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
     // Made: it is no longer a new event to come back to, even if the calendar was left meanwhile.
     // Not made: it is, under the id it was tried with.
     unsaved = made ? null : draft;
-    if (made) (madeAt.current = Date.now()), setFresh(`${made.calendar} ${Date.parse(made.start)} ${made.title}`), select(null);
+    if (made) (madeAt.current = Date.now()), setFresh(`${made.calendar} ${Date.parse(made.start)} ${made.title}`), select(null), setDraft(null);
   };
+  /** Discard, in the new event's own panel: the one way, short of sending it, that what was typed goes. */
+  const discard = () => (select(null), setDraft(null));
   /** Delete. With guests who were told of it, the panel asks first, once: `notify` is the answer. */
   const settle = (undo = false) => {
     const was = gone.current;
@@ -1032,7 +1035,7 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
           sending={sending}
           onRetry={() => void act("calendar.event.retry", { key: panel.key })}
           onSend={(notify) => void act("calendar.event.send", { key: panel.key, notify })}
-          onDiscard={() => void act("calendar.event.discard", { key: panel.key }, false)}
+          onDiscard={() => (panel.key === DRAFT ? discard() : void act("calendar.event.discard", { key: panel.key }, false))}
           onDelete={(notify) => void remove(notify)}
           deleting={deleting}
           onKeep={() => setDeleting(false)}

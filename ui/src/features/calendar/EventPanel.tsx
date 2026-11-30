@@ -674,8 +674,8 @@ function Fields(p: Props) {
           <button className="primary" disabled={p.sending} aria-busy={p.sending} onClick={p.onCreate}>
             {p.sending ? "Sending…" : e.guests.length ? "Send invite" : "Create"} <kbd>{formatKeys("Mod-Enter")}</kbd>
           </button>
-          <button className="cal-button" onClick={p.onClose}>
-            Cancel
+          <button className="cal-button" onClick={p.onDiscard}>
+            Discard
           </button>
         </footer>
       ) : (

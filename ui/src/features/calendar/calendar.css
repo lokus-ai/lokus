@@ -201,6 +201,9 @@ div.cal-person { color: var(--fg); }
 /* Maybe: hatched and outlined in its colour, as Google and Cron draw it; a plain fill means Going. */
 .cal-event.tentative:not(.selected) { --fill: var(--bg); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 70%, var(--bg)), 0 0 0 1px var(--bg); background-image: repeating-linear-gradient(135deg, color-mix(in srgb, var(--c) calc(30% + 10% * var(--cal-dark)), transparent) 0 4px, transparent 4px 8px); }
 .cal-event.pending:not(.selected, .tentative) { background-image: repeating-linear-gradient(135deg, transparent 0 5px, color-mix(in srgb, var(--c) 12%, transparent) 5px 10px); }
+/* A new event not sent yet, set aside while something else is open: a dashed outline, no bar, so it is not taken for one that is on the calendar. */
+.cal-event.draft:not(.selected), .cal-chip.draft:not(.selected) { --fill: var(--bg); outline: 1px dashed color-mix(in srgb, var(--c) 80%, var(--bg)); outline-offset: -1px; }
+.cal-event.draft:not(.selected)::before, .cal-chip.draft:not(.selected)::before { display: none; }
 .cal-event.dragged { z-index: 17 !important; box-shadow: 0 0 0 1px var(--bg), var(--shadow-pop); transition: none; }
 .cal-event.ghost { --c: var(--accent); z-index: 17; pointer-events: none; }
 .cal-resize { position: absolute; left: 0; right: 0; bottom: 0; height: 5px; cursor: ns-resize; }
