@@ -85,7 +85,7 @@ const PLAIN = { autoCorrect: "off", autoCapitalize: "off", autoComplete: "off", 
 /** Counts the changes the provider or the rules refused. */
 const Refused = createContext(0);
 
-function Text({ value, placeholder, onCommit, onRest, className, focus, grow, label, tip, exact, lines, live }: { exact?: boolean; /** A new event's field: kept as it is typed, so leaving the calendar mid-word loses nothing. */ live?: boolean; /** Notes: Enter is a new line; leaving the field or Mod-Enter keeps what was typed. */ lines?: boolean; onRest?: () => void; value: string; placeholder: string; onCommit: (v: string) => void; className?: string; focus?: boolean; grow?: boolean; label?: string; tip?: string }) {
+function Text({ value, placeholder, onCommit, onRest, className, focus, grow, label, tip, exact, lines, live, time }: { /** A time of day: only what a time is written with can be typed, and one that is no time is never kept. */ time?: boolean; exact?: boolean; /** A new event's field: kept as it is typed, so leaving the calendar mid-word loses nothing. */ live?: boolean; /** Notes: Enter is a new line; leaving the field or Mod-Enter keeps what was typed. */ lines?: boolean; onRest?: () => void; value: string; placeholder: string; onCommit: (v: string) => void; className?: string; focus?: boolean; grow?: boolean; label?: string; tip?: string }) {
   const [text, setText] = useState(value);
   const field = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
   // A change that was refused leaves the event as it was: the field shows that again, not what was typed.
@@ -113,9 +113,20 @@ function Text({ value, placeholder, onCommit, onRest, className, focus, grow, la
     // Said again only when the field does not show all of it.
     "data-cut": tip ? "" : undefined,
     onFocus: () => void (began.current = value),
-    onChange: (e: { target: { value: string } }) => (setText(e.target.value), live && onCommit(e.target.value)),
+    // A time takes digits and ":", and "am"/"pm" where the clock is a 12-hour one; nothing else gets in, typed or pasted, and no more than a time is long.
+    onChange: (e: { target: { value: string } }) => {
+      const typed = time ? e.target.value.replace(/[a-z]/i.test(value) ? /[^\d: apm]/gi : /[^\d:]/g, "").slice(0, 8) : e.target.value;
+      setText(typed);
+      if (live) onCommit(typed);
+    },
     // Left as it was, nothing is handed on: an untouched field writes nothing.
-    onBlur: () => (text !== value && !dropped.current ? onCommit(text) : onRest?.(), (dropped.current = false)),
+    onBlur: () => {
+      // What is no time ("2:3", "99:99") is given up: the field shows the time it had, and nothing is changed or sent.
+      if (time) return void (text !== value && !dropped.current && typedClock(text) !== null && onCommit(text), setText(value), (dropped.current = false));
+      if (text !== value && !dropped.current) onCommit(text);
+      else onRest?.();
+      dropped.current = false;
+    },
     onKeyDown: (e: React.KeyboardEvent) => {
       if (e.key === "Enter" && !e.shiftKey && !(lines && !e.metaKey && !e.ctrlKey)) (e.preventDefault(), (e.target as HTMLElement).blur());
       // Escape gives up what was typed in this field and nothing more; pressed again, with no field open, it closes the event.
@@ -378,9 +389,9 @@ function Fields(p: Props) {
               <span className="cal-value">{end - start > DAY ? `All day · ${span(e.start, e.end)}` : "All day"}</span>
             ) : can ? (
               <span className="cal-times">
-                <Text key={`s${e.start}${p.zone}`} exact className="cal-time" label="Starts" value={clock(e.start, p.zone)} placeholder="Start" onCommit={(v) => time("start", v)} />
+                <Text key={`s${e.start}${p.zone}`} exact time className="cal-time" label="Starts" value={clock(e.start, p.zone)} placeholder="Start" onCommit={(v) => time("start", v)} />
                 <Icon name="right" size={14} />
-                <Text key={`e${e.end}${p.zone}`} exact className="cal-time" label="Ends" value={clock(e.end, p.zone)} placeholder="End" onCommit={(v) => time("end", v)} />
+                <Text key={`e${e.end}${p.zone}`} exact time className="cal-time" label="Ends" value={clock(e.end, p.zone)} placeholder="End" onCommit={(v) => time("end", v)} />
                 <small>{span(e.start, e.end)}</small>
               </span>
             ) : (
