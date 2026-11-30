@@ -1,8 +1,8 @@
 /** @part-of ui.editor */
 import { openMenu } from "../shell/contextMenu";
 import { syntaxTree } from "@codemirror/language";
-import { type EditorState, type Range, StateField } from "@codemirror/state";
-import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view";
+import { type EditorState, Facet, type Range, StateField } from "@codemirror/state";
+import { Decoration, type DecorationSet, EditorView, keymap, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view";
 
 import { readFrontmatter } from "./markdownCommands";
 
@@ -13,6 +13,26 @@ import { readFrontmatter } from "./markdownCommands";
  */
 
 const hide = Decoration.replace({});
+
+/**
+ * The file a note's text is from (its path in the vault), kept in the note's own state: what is drawn
+ * from it (which pictures, whether the first heading repeats the name) is right for a note in a tab
+ * behind another, and changes the moment the note is renamed or moved.
+ */
+export const notePath = Facet.define<string, string | null>({ combine: (values) => values[0] ?? null });
+const titleOf = (state: EditorState) => state.facet(notePath)?.replace(/^.*\//, "").replace(/\.md$/i, "") ?? null;
+
+/** The first heading when it only repeats the note's name: folded away until the caret is put on it. */
+function titleTwin(state: EditorState): { from: number; to: number } | null {
+  const title = titleOf(state);
+  if (!title || state.readOnly) return null;
+  const line = state.doc.lineAt(Math.min(readFrontmatter(state.sliceDoc(0, 20_000)).end, state.doc.length));
+  for (let n = line.number; n <= state.doc.lines; n++) {
+    const at = state.doc.line(n);
+    if (at.text.trim()) return sameTitle(at.text, title) ? at : null;
+  }
+  return null;
+}
 
 /** Does any selection range touch [from, to]? */
 function touches(state: EditorState, from: number, to: number): boolean {
@@ -73,6 +93,25 @@ class Rule extends WidgetType {
   }
 }
 const rule = Decoration.replace({ widget: new Rule() });
+
+/** Where a picture would be, when no single file in the workspace is the one the note names. */
+class NoPicture extends WidgetType {
+  constructor(readonly path: string) {
+    super();
+  }
+
+  eq(other: NoPicture) {
+    return other.path === this.path;
+  }
+
+  toDOM() {
+    const box = document.createElement("span");
+    box.className = "cm-picture-missing";
+    box.title = "No single picture in this workspace has this path. Click to edit the link.";
+    box.textContent = `Picture not found: ${this.path}`;
+    return box;
+  }
+}
 
 class Picture extends WidgetType {
   constructor(
@@ -142,7 +181,7 @@ function build(view: EditorView, hooks: PreviewHooks): DecorationSet {
           const line = state.doc.lineAt(node.from);
           // The page already shows its name above the note. A first heading that only repeats it
           // is folded away until the caret is put on it.
-          const twin = level === "1" && !state.readOnly && !touches(state, line.from, line.to) && sameTitle(line.text, hooks.title?.()) && !state.sliceDoc(0, line.from).replace(/^---\n[\s\S]*?\n---\n?/, "").trim();
+          const twin = level === "1" && titleTwin(state)?.from === line.from && !touches(state, line.from, line.to);
           out.push(Decoration.line({ class: `cm-heading cm-h${level}${twin ? " cm-title-twin" : ""}` }).range(line.from));
           return;
         }
@@ -231,7 +270,11 @@ function build(view: EditorView, hooks: PreviewHooks): DecorationSet {
         if (name === "Image") {
           // The file is the one the Markdown names, so a name with brackets or spaces in it is still found.
           const named = node.node.getChild("URL");
-          const url = named ? hooks.resolveImage(address(state, named)) : null;
+          const url = named ? hooks.resolveImage(address(state, named), state.facet(notePath)) : null;
+          // No picture, or more than one it could be: a marked box with the path as written; nothing is guessed.
+          if (named && !url && !touches(state, node.from, node.to) && !state.sliceDoc(node.from, node.to).includes("\n")) {
+            out.push(Decoration.replace({ widget: new NoPicture(address(state, named)) }).range(node.from, node.to));
+          }
           // A picture written over two lines stays as text: a line break cannot be folded away here.
           if (named && url && !touches(state, node.from, node.to) && !state.sliceDoc(node.from, node.to).includes("\n")) {
             const text = state.sliceDoc(node.from, named.from);
@@ -273,7 +316,7 @@ function build(view: EditorView, hooks: PreviewHooks): DecorationSet {
       if (inCode(start)) continue;
       const target = m[2].trim();
       if (m[1] && IMAGE_FILE.test(target)) {
-        const url = hooks.resolveImage(target);
+        const url = hooks.resolveImage(target, state.facet(notePath));
         if (url && !touches(state, start, end)) {
           out.push(Decoration.replace({ widget: new Picture(url, m[3] ?? target) }).range(start, end));
         }
@@ -309,7 +352,7 @@ const inline = (hooks: PreviewHooks) =>
         this.decorations = build(view, hooks);
       }
       update(u: ViewUpdate) {
-        if (u.docChanged || u.viewportChanged || u.selectionSet || syntaxTree(u.startState) !== syntaxTree(u.state)) {
+        if (u.docChanged || u.viewportChanged || u.selectionSet || syntaxTree(u.startState) !== syntaxTree(u.state) || u.startState.facet(notePath) !== u.state.facet(notePath)) {
           this.decorations = build(u.view, hooks);
         }
       }
@@ -886,11 +929,10 @@ export function sameTitle(line: string, title: string | null | undefined): boole
 }
 
 export interface PreviewHooks {
-  /** What the note on screen is called, where the page shows that name itself. */
-  title?(): string | null;
   /** Follow a link to a note; `newTab` when the person asked for it to open beside this one. */
   openLink(target: string, newTab?: boolean): void;
-  resolveImage(src: string): string | null;
+  /** The picture a note names; `from` is the note's own path, null where there is no note. */
+  resolveImage(src: string, from: string | null): string | null;
   /** Text of the note a link points at, or null if there is none. Leave out to turn embeds off. */
   loadNote?(target: string): Promise<string | null>;
   /** Show markdown read-only inside `parent`. */

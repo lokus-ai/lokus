@@ -141,8 +141,6 @@ const SAVE_DELAY = 600;
 const sessions = new Map<string, Session>();
 const saveTimers = new Map<string, number>();
 let editor: Editor | null = null;
-/** The note the editor is showing, known a moment before the rest of the app is told. */
-let showing: string | null = null;
 
 export function getEditor(): Editor | null {
   return app.get().active ? editor : null;
@@ -169,10 +167,15 @@ function within(path: string): string | null {
   return out.join("/");
 }
 
-/** Web images load as they are; vault images are looked up beside the note, then anywhere. */
-export function resolveImage(src: string): string | null {
+/**
+ * Web images load as they are. A vault image is the file beside the note that names it (`from`; the
+ * note in front when not said), then the file at that path from the top (unless the path climbs with
+ * `../`), then the one file that ends with the path. Two files that could be meant are no answer: a wrong picture is worse than none.
+ */
+export function resolveImage(src: string, from?: string | null): string | null {
   if (/^(https?:|data:)/i.test(src)) return src;
-  const { vault, active } = app.get();
+  const { vault } = app.get();
+  const active = from ?? app.get().active;
   if (!vault || /^[a-z]+:/i.test(src)) return null;
   let wanted = src;
   try {
@@ -185,13 +188,15 @@ export function resolveImage(src: string): string | null {
   const beside = within(folder + wanted);
   // A note moved to another folder still says `../` as it did where it was; its picture is then the
   // file of the vault that ends with the rest of the path. Nothing outside the vault is ever looked at.
-  wanted = within(wanted) ?? wanted.replace(/^(\.{1,2}\/)+/, "");
+  const fromTop = within(wanted);
+  wanted = fromTop ?? wanted.replace(/^(\.{1,2}\/)+/, "");
   const files = allFiles();
   const lower = wanted.toLowerCase();
+  const ending = files.filter((f) => f.toLowerCase().endsWith(`/${lower}`) || f.toLowerCase() === lower);
   const found =
     files.find((f) => f === beside) ??
-    files.find((f) => f === wanted) ??
-    files.find((f) => f.toLowerCase().endsWith(`/${lower}`) || f.toLowerCase() === lower);
+    (fromTop === null ? undefined : files.find((f) => f === fromTop)) ??
+    (ending.length === 1 ? ending[0] : undefined);
   return found ? vaultFileUrl(vault.root, found) : null;
 }
 
@@ -289,7 +294,6 @@ export function attachEditor(parent: HTMLElement): void {
     notePaths: () => allNotes(),
     saveFile,
     snippets: () => app.get().plugins.flatMap((p) => (p.enabled ? (p.manifest?.contributes.snippets ?? []) : [])),
-    title: () => (showing ? showing.slice(showing.lastIndexOf("/") + 1).replace(/\.md$/i, "") : null),
     menuContext() {
       const { active: path, vault } = app.get();
       if (!path || !vault) return null;
@@ -462,7 +466,7 @@ async function share(path: string): Promise<void> {
   const shared = await openShared(path, root);
   if (!shared || sessions.get(path) !== session || app.get().vault?.root !== root) return;
   session.shared = shared;
-  session.state = editor.createSharedState(shared.text, shared.awareness);
+  session.state = editor.createSharedState(shared.text, shared.awareness, path);
   session.saved = shared.text.toString();
   if (app.get().active === path) {
     editor.swap(session.state);
@@ -484,7 +488,7 @@ async function unshareAll(): Promise<void> {
     const text = shared.text.toString();
     closeShared(shared);
     session.shared = undefined;
-    session.state = editor.createState(text);
+    session.state = editor.createState(text, path);
     session.saved = toEditor(note.text);
     Object.assign(session, { eol: note.eol, hash: note.hash });
     setDirty(path, text !== session.saved);
@@ -978,7 +982,6 @@ function show(path: string): void {
   }
   // The note already on screen keeps what was typed in it. One coming forward shows what a
   // teammate typed while its tab was behind another.
-  showing = path;
   if (previous !== path) {
     if (next.shared) next.state = editor.caughtUp(next.state, next.shared.text.toString());
     const leaving = editor.swap(next.state);
@@ -1058,7 +1061,7 @@ export async function openNote(path: string): Promise<void> {
       const text = toEditor(note.text);
       const shared = app.get().sync.status === "off" ? null : await openShared(path, root);
       if (app.get().vault?.root !== root) return;
-      const state = shared ? editor.createSharedState(shared.text, shared.awareness) : editor.createState(text, path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, ""));
+      const state = shared ? editor.createSharedState(shared.text, shared.awareness, path) : editor.createState(text, path);
       sessions.set(path, { root, state, saved: text, eol: note.eol, hash: note.hash, shared: shared ?? undefined });
       track("note_opened");
       track("page_opened", { kind: pageKind(path) });
@@ -1299,12 +1302,13 @@ function moveOpen(from: string, to: string): void {
     if (!under(path, from)) continue;
     sessions.delete(path);
     sessions.set(moved(path), session);
+    // What the note draws from its own path (its pictures, a first heading that repeats its name) follows now.
+    if (editor) session.state = editor.renamed(path === app.get().active ? editor.view.state : session.state, moved(path));
     if (!saveTimers.has(path)) continue;
     window.clearTimeout(saveTimers.get(path));
     saveTimers.delete(path);
     scheduleSave(moved(path));
   }
-  if (showing) showing = moved(showing);
   app.set((s) => ({
     tabs: s.tabs.map(moved),
     active: s.active ? moved(s.active) : null,
@@ -1660,7 +1664,7 @@ async function onDiskChange(paths: string[]): Promise<void> {
     if (path === app.get().active && editor) {
       editor.replaceText(text);
     } else if (editor) {
-      session.state = editor.createState(text);
+      session.state = editor.createState(text, path);
     }
   }
 }
@@ -1676,7 +1680,7 @@ export async function reloadFromDisk(path: string): Promise<void> {
   const text = toEditor(note.text);
   Object.assign(session, { saved: text, eol: note.eol, hash: note.hash });
   if (path === app.get().active) editor.replaceText(text);
-  else session.state = editor.createState(text);
+  else session.state = editor.createState(text, path);
   setDirty(path, false);
   app.set({ conflict: null });
 }

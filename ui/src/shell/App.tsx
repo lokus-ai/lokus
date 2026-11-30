@@ -337,7 +337,7 @@ function Tabs() {
           ) : !isNotePath(path) ? (
             <Icon name="file" size={14} />
           ) : isPicture(icons.current[path]) ? (
-            <img className="tab-icon picture" src={resolveImage(icons.current[path]) ?? ""} alt="" />
+            <img className="tab-icon picture" src={resolveImage(icons.current[path], path) ?? ""} alt="" />
           ) : icons.current[path] ? (
             <span className="tab-icon">{icons.current[path]}</span>
           ) : (

@@ -84,3 +84,15 @@
 .cm-editor .cm-line.cm-html, .cm-editor .cm-html-tag { font-family: var(--font-mono); font-size: 0.88em; color: var(--fg-2); }
 .cm-editor .cm-line.cm-html { background: var(--code-bg); padding: 0 12px; }
 .cm-editor .cm-html *, .cm-editor .cm-html-tag * { color: inherit !important; }
+/* A picture that names no file here, or could be more than one: a quiet box with the path. */
+.cm-editor .cm-picture-missing {
+  display: inline-block;
+  max-width: 100%;
+  padding: 6px 10px;
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+  color: var(--fg-2);
+  font-size: 0.9em;
+  overflow-wrap: anywhere;
+  cursor: text;
+}
