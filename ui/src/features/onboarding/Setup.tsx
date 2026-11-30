@@ -320,10 +320,9 @@ export default function Onboarding() {
     const key = (e: KeyboardEvent) => {
       const typing = e.target instanceof HTMLInputElement;
       if (e.key === "Enter" && step !== "building") {
+        // Return in the key box, or on its button, saves the key: that form takes it. Anywhere else it moves on.
+        if (e.target instanceof Element && e.target.closest(".ai-connect-key")) return;
         e.preventDefault();
-        // A key typed but not yet saved (the focus left its box): Return saves it rather than moving on without it.
-        const keyForm = document.querySelector<HTMLFormElement>(".ai-connect-key");
-        if (keyForm?.querySelector("input")?.value.trim()) return keyForm.requestSubmit();
         next();
       }
       if (e.key === "Escape" && typing) (e.target as HTMLInputElement).blur();
