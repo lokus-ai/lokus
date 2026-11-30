@@ -25,6 +25,7 @@ function Assistant() {
   const [key, setKey] = useState("");
   const [note, setNote] = useState<string | null>(null);
   const [signingIn, setSigningIn] = useState(false);
+  const [unchecked, setUnchecked] = useState(false);
 
   const reload = useCallback(() => aiSettings().then(setSettings, (e) => setNote(message(e))), []);
   // The form shows what is saved, also after another window or the assistant panel changed it.
@@ -49,8 +50,12 @@ function Assistant() {
   };
   const saveKey = async (value: string) => {
     setNote(null);
+    setUnchecked(false);
     await setAiSecret("provider", config.provider, value, "", { address: config.base_url }).then(
-      () => setKey(""),
+      (kept) => {
+        setKey("");
+        setUnchecked(!kept.checked);
+      },
       (e) => setNote(message(e)),
     );
     await reload();
@@ -104,6 +109,7 @@ function Assistant() {
       </Row>
 
       {note && <p className="settings-hint error">{note}</p>}
+      {unchecked && !note && <p className="settings-hint">Key saved. This service has no list of models, so it could not be checked.</p>}
       <WatchSettings />
     </Section>
   );

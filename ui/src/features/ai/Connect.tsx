@@ -43,7 +43,7 @@ export function ConnectModel({ onDone, from }: { onDone(): void; from: "panel" |
   const [problem, setProblem] = useState("");
   const [keyFor, setKeyFor] = useState<keyof typeof KEYS | "">("");
   const [key, setKey] = useState("");
-  const connect = async (provider: "chatgpt" | keyof typeof KEYS, prove: () => Promise<void>) => {
+  const connect = async (provider: "chatgpt" | keyof typeof KEYS, prove: () => Promise<unknown>) => {
     setProblem("");
     setWaiting(true);
     try {

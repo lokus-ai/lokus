@@ -1155,9 +1155,14 @@ confirms that everything it must not be able to do is refused.
   is the provider's own: tried at the provider's own address, and once kept, an address typed
   earlier and its model stop being used. Typed in Settings it belongs to the address shown
   beside it: tried there, and kept only while that provider and address are still the saved
-  ones. A key is kept only once the service has answered with its list of models. A key that is
-  refused, cannot be tried, gets any other answer (a 500, a 404), or that the keychain will not keep changes
-  nothing: the address, model, provider and earlier key stay as they were.
+  ones. At the provider's own address a key is kept only once the service has answered with
+  its list of models. At an address typed in Settings the same holds, with one exception: a
+  service that has no list of models (it answers 404 or 405, as some local and proxy servers
+  do) cannot confirm a key, so the key is kept and one quiet line says it could not be checked.
+  A key that is refused (401, 403), cannot be tried, gets any other answer (a 500, a 400), or
+  that the keychain will not keep changes nothing: the address, model, provider and earlier
+  key stay as they were. A switch in Settings writes only its own field, onto the settings as
+  they are saved by then, so a form opened earlier never puts an older address or model back.
   While the keychain is asking, the address is already out of use (so the new key can never be
   sent there); if the key is then not kept, the address, model and provider go back, and
   anything else saved in the meantime (automatic edits turned off in another window) stays.

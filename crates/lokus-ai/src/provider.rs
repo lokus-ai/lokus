@@ -64,6 +64,7 @@ async fn refusal(response: Response) -> AiError {
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => AiError::BadKey,
         StatusCode::TOO_MANY_REQUESTS => AiError::Busy,
         s if s.is_server_error() => AiError::Busy,
+        StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED => AiError::NotThere(message),
         _ => AiError::Provider(message),
     }
 }

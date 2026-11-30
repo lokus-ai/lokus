@@ -108,7 +108,8 @@ export const saveAiConfig = (config: AiConfig) => call<void>("ai_settings_save",
 /**
  * Keep a key. A provider key says what it is for: `quick` is the provider itself (the address
  * typed in Settings, if any, stops being used); otherwise `address` is the one shown beside the
- * key field, and the key is kept only while that is still what is saved.
+ * key field, and the key is kept only while that is still what is saved. `checked` is false for
+ * a key kept without being tried: the service at a typed address had no list of models to ask.
  */
 export const setAiSecret = (
   kind: "provider" | "mcp" | "api",
@@ -117,7 +118,7 @@ export const setAiSecret = (
   root = "",
   key: { quick: true } | { address: string } = { address: "" },
 ) =>
-  call<void>("ai_secret_set", { kind, name, value, root, quick: "quick" in key, address: "address" in key ? key.address : "" });
+  call<{ checked: boolean }>("ai_secret_set", { kind, name, value, root, quick: "quick" in key, address: "address" in key ? key.address : "" });
 export const aiModels = () => call<string[]>("ai_models");
 // A connection belongs to one workspace: `root` is the folder of the one it is made, checked or removed in.
 export const checkMcp = (root: string, server: McpServer, token?: string) => call<{ name: string; description: string; asks: boolean }[]>("ai_mcp_check", { server, token, root });

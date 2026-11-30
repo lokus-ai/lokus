@@ -15,6 +15,9 @@ pub enum AiError {
     Busy,
     #[error("{0}")]
     Provider(String),
+    /// The service has nothing at the address asked (404, 405): it does not offer that.
+    #[error("{0}")]
+    NotThere(String),
     #[error("could not reach {0}")]
     Network(String),
     #[error("this computer's keychain is locked or unavailable, so the key was not saved ({0})")]
@@ -34,7 +37,7 @@ impl AiError {
             Self::NoModel => "no_model",
             Self::BadKey => "bad_key",
             Self::Busy => "busy",
-            Self::Provider(_) => "provider",
+            Self::Provider(_) | Self::NotThere(_) => "provider",
             Self::Network(_) => "network",
             Self::Keychain(_) => "keychain",
             Self::Mcp { .. } => "mcp",

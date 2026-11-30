@@ -198,7 +198,7 @@ pub async fn ai_secret_set(
     root: String,
     quick: bool,
     address: String,
-) -> Result<(), Value> {
+) -> Result<Value, Value> {
     let (provider, called) = match (kind.as_str(), name.as_str()) {
         ("provider", "anthropic") => (Provider::Anthropic, "Claude"),
         ("provider", "openai") => (Provider::OpenAi, "OpenAI"),
@@ -210,6 +210,7 @@ pub async fn ai_secret_set(
                 name,
                 value.trim(),
             )
+            .map(|()| json!({ "checked": true }))
             .map_err(|e| e.body())
         }
         _ => return Err(fail("bad_args", "unknown secret")),
@@ -223,6 +224,7 @@ pub async fn ai_secret_set(
         KeyFor::Address(address)
     };
     let dir = config_dir(&app)?;
+    let mut checked = true;
     if !key.is_empty() {
         let Some(config) = Config::to_try(&dir, provider, &key_for) else {
             let _ = app.emit("ai:settings", json!({}));
@@ -244,7 +246,10 @@ pub async fn ai_secret_set(
                     format!("{refuser} refused this key, so it was not saved. Check it and paste it again."),
                 ))
             }
-            // Only a key the service has confirmed is kept: any other answer leaves the saved key as it was.
+            // A service at a typed address that has no list of models (some local and proxy
+            // servers) cannot confirm a key: it is kept, and the window says it was not checked.
+            Err(AiError::NotThere(_)) if !config.base_url.trim().is_empty() => checked = false,
+            // Otherwise only a key the service has confirmed is kept: any other answer leaves the saved key as it was.
             Err(_) => {
                 return Err(fail(
                     "network",
@@ -257,7 +262,7 @@ pub async fn ai_secret_set(
             set_secret(&key_account(provider), key)
         });
         let _ = app.emit("ai:settings", json!({}));
-        return kept.map_err(|e| match e {
+        return kept.map(|()| json!({ "checked": checked })).map_err(|e| match e {
             AiError::Keychain(_) => fail(
                 "keychain",
                 "This computer's keychain would not keep the key, so nothing was changed. Unlock the keychain and save it again.",
@@ -265,7 +270,9 @@ pub async fn ai_secret_set(
             e => e.body(),
         });
     }
-    set_secret(&key_account(provider), key).map_err(|e| e.body())
+    set_secret(&key_account(provider), key)
+        .map(|()| json!({ "checked": checked }))
+        .map_err(|e| e.body())
 }
 
 #[tauri::command]
