@@ -231,11 +231,17 @@ pub async fn ai_secret_set(
                 "The assistant's settings were changed in another window, so the key was not saved. Check them here and save it again.",
             ));
         };
+        // A key for a typed address is that service's, whatever it is: never named as OpenAI.
+        let (called, refuser) = if config.base_url.trim().is_empty() {
+            (called, called)
+        } else {
+            ("the service at that address", "The service at that address")
+        };
         match lokus_ai::provider::models(&reqwest_client(), &config, key).await {
             Err(AiError::BadKey) => {
                 return Err(fail(
                     "bad_key",
-                    format!("{called} refused this key, so it was not saved. Check it and paste it again."),
+                    format!("{refuser} refused this key, so it was not saved. Check it and paste it again."),
                 ))
             }
             // Only a key the service has confirmed is kept: any other answer leaves the saved key as it was.
