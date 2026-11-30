@@ -8,7 +8,7 @@ import { registerCommands, runCommand, unregisterCommands } from "../../shell/co
 import { showContextMenu, type ContextMenuItem } from "../../shell/contextMenu";
 import { app, deleteEntry, getEditor, notify, retainTaskChanges } from "../../shell/workspace";
 import { Face } from "../profile/Profile";
-import { columnOrder, columnsOf, dueText, editTask, inOrder, isDone, loadTasks, placesFor, placeTask, PRIORITIES, recordTask, STATUSES, statusName, type Task, type TaskField } from "./data";
+import { columnOrder, columnsOf, dueText, editTask, isDone, loadTasks, placeTask, PRIORITIES, recordTask, STATUSES, statusName, type Task, type TaskField } from "./data";
 import { SaveFeedback, SetAssignee, SetDue, SetPriority } from "./TaskProfile";
 
 interface Props {
@@ -158,23 +158,17 @@ export default function TasksBoard({ version, onOpen }: Props) {
     const to = before ? rest.indexOf(before) : rest.length;
     if ((task.status || "todo") === status && column.indexOf(task) === to) return;
     track("action", { feature: "tasks", action: "placed", in: status });
-    // Show it where it was dropped at once, with the places the files are about to get, so a
-    // drop made before they are written is worked out from where the cards now are.
-    const places = placesFor(task, column, before);
-    const next = now
-        .map((t) => {
-          const placed = places.find((p) => p.task.path === t.path);
-          if (!placed) return t;
-          if (t.path !== task.path || t.status === status) return { ...t, position: placed.position };
-          // A drop into another column writes that column's name, so the next drop of this card
-          // expects it. A reorder leaves the status as its note spells it ("In Progress").
-          return { ...t, position: placed.position, status, expected: { ...t.expected, status } };
-        })
-        .sort(inOrder);
+    // Show it where it was dropped at once; a drop made before this one is written is worked
+    // out from where the cards now stand. Its number comes with the next read of the notes.
+    // A drop into another column writes that column's name, so the next drop of this card
+    // expects it. A reorder leaves the status as its note spells it ("In Progress").
+    const held = task.status === status ? task : { ...task, status, expected: { ...task.expected, status } };
+    const next = now.filter((t) => t.path !== task.path);
+    next.splice(before ? next.indexOf(before) : next.length, 0, held);
     latest.current = next;
     setTasks(next);
     // One drop's files are written after the last drop's, and the board is read again once all are.
-    const turn = writing.current.then(() => placeTask(task, status, places));
+    const turn = writing.current.then(() => placeTask(task, status, before));
     writing.current = turn.catch(() => {});
     waiting.current += 1;
     try {

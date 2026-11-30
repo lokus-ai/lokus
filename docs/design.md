@@ -364,10 +364,14 @@ The team's work, kept the way customers are: one note each.
   date and the person are themselves the controls (a date or a person not yet given shows its
   control when the card is pointed at or reached by keyboard). It is dragged from anywhere else
   on it, and its menu opens, moves or trashes it. A card stays where it was dropped: the task's note
-  keeps a `position` number, written by `tasks.record`. A card nobody has placed stands where its
-  priority and number put it, so one drop writes one note; only when the cards around the gap
-  share a number (a note edited by hand, two devices placing at once) do the fewer of them on
-  one side move a hair too. Drops are written one after another, in the order they were made. A task's own page shows those as properties, changed in place, above its
+  keeps a `position` number. The board only says which card was dropped above which
+  (`tasks.record` with `before`); Rust reads the notes as they then are, works out the numbers
+  and writes them. A card nobody has placed stands where its priority and number put it, so one
+  drop writes one note. Only when the two cards around the gap share a number (a note edited by
+  hand, two devices placing at once) are the cards sharing it on one side, whichever side has
+  fewer, renumbered too: at most one note plus half the tied cards. When no number is left
+  between two cards (some thirty drops into the very same gap), that column is numbered afresh,
+  once. Drops are written one after another, in the order they were made. A task's own page shows those as properties, changed in place, above its
   text, with a way back to the board.
 - **Edit without leaving the board or list.** Priority, assignee and due date are changed on the
   card and on the list row: the priority mark is a drop-down, the person opens the list of people
