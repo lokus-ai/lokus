@@ -985,11 +985,12 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
           </button>
         </header>
         {hidden && (
-          <div className="cal-undo" role="status">
+          <div className="cal-undo timed" title="Undo is offered for 5 seconds" role="status">
             <span>Deleted “{hidden.title}”</span>
             <button className="link" onClick={() => settle(true)}>
               Undo <kbd>{formatKeys("Mod-Z")}</kbd>
             </button>
+            <small>5 s</small>
           </div>
         )}
         {nothingNext && !hidden && !moved && (
@@ -998,14 +999,15 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
           </div>
         )}
         {moved && !hidden && (
-          <div className="cal-undo" role="status">
+          <div className="cal-undo timed" title="Undo is offered for 5 seconds" role="status">
             <span>Moved “{moved.title}”</span>
             <button className="link" onClick={unmove}>
               Undo <kbd>{formatKeys("Mod-Z")}</kbd>
             </button>
+            <small>5 s</small>
           </div>
         )}
-        <Grid days={days} zone={zone} zoneLabel={offsetName(zone, days[0])} events={shown} selected={selected} fresh={fresh} overlays={overlays} colorOf={colorOf} onSelect={select} onMenu={eventMenu} onNew={(...at) => Date.now() - goneAt.current > 500 && startDraft(...at)} onBlank={() => void (typed || select(null))} onMove={(e, shift) => void move(e, shift)} />
+        <Grid days={days} zone={zone} zoneLabel={offsetName(zone, days[0])} events={shown} selected={selected} fresh={fresh} overlays={overlays} colorOf={colorOf} onSelect={select} onMenu={eventMenu} onNew={(...at) => Date.now() - goneAt.current > 500 && startDraft(...at)} onBlank={() => void ((selected === DRAFT && typed) || select(null))} onMove={(e, shift) => void move(e, shift)} />
       </section>
 
       {(panel ? beside : wide) && <div className="cal-edge panel" role="separator" aria-orientation="vertical" aria-label="Resize the event" title="Drag to resize. Double-click to put back." {...resize("panel")} />}

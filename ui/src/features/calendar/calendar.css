@@ -404,4 +404,10 @@ div.cal-person { color: var(--fg); }
 /* What a control is for, shown on hover in the app's look. */
 .cal-hint { position: fixed; z-index: 1000; max-width: min(280px, calc(100vw - 16px)); white-space: pre-line; opacity: 1; padding: 4px 8px; border-radius: var(--radius-sm); background: var(--bg); color: var(--fg); font-size: var(--text-caption); line-height: 16px; box-shadow: var(--shadow-pop); pointer-events: none; overflow-wrap: anywhere; }
 .cal-pending .cal-split { margin-top: auto; }
+/* Undo is there for five seconds, and says so: the words, and a line under them that runs out with the time. */
+.cal-undo small { color: var(--fg-3); font-variant-numeric: tabular-nums; }
+.cal-undo.timed { overflow: hidden; }
+.cal-undo.timed::after { content: ""; position: absolute; left: 0; bottom: 0; width: 100%; height: 2px; background: var(--fg-3); transform-origin: left; animation: cal-undo-left 5s linear forwards; }
+@keyframes cal-undo-left { to { transform: scaleX(0); } }
+@media (prefers-reduced-motion: reduce) { .cal-undo.timed::after { display: none; } }
 .cal-undo span { max-width: 260px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
