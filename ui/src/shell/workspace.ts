@@ -1156,6 +1156,9 @@ function watchTrail(): void {
       tabs = s.tabs;
       Object.assign(trail, { back: [], forward: [], closed: [], at: front(s) });
       closedBefore.clear();
+      // The move made last was the last folder's too: nothing here to undo, and nothing again on the way back.
+      lastMove = null;
+      if (s.noticeAction) app.set({ notice: null, noticeAction: null });
       return;
     }
     if (s.tabs !== tabs) {
