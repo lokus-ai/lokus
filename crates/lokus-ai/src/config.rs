@@ -169,6 +169,14 @@ pub enum KeyFor {
     Address(String),
 }
 
+/// The provider and address a window was showing when a model or an address was chosen in it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Shown {
+    pub provider: Provider,
+    #[serde(default)]
+    pub base_url: String,
+}
+
 impl Config {
     pub fn load(dir: &Path) -> Self {
         fs::read_to_string(dir.join(FILE))
@@ -236,14 +244,46 @@ impl Config {
     /// whatever is not named stays as saved, however old the window that asked. One change is
     /// read and written at a time, so two made at once both land. `mcp` and `apis` are the
     /// workspace `at`'s; the workspaces themselves are not a window's to change.
+    ///
+    /// The provider, its address and the model go together, and that is kept here:
+    /// - A change of provider alone ends the use of the address typed for the one before (so
+    ///   the new one's key is never sent there) and of its model, unless both name their models
+    ///   alike (an OpenAI key and a ChatGPT plan) and no address was in use.
+    /// - A model or an address without a provider was chosen for the provider (and, the model,
+    ///   for the address) the window was showing: `shown` says which. When those are no longer
+    ///   the saved ones, nothing is changed and the window is told ([`AiError::Stale`]).
     pub fn change(
         dir: &Path,
         at: &str,
         change: serde_json::Map<String, serde_json::Value>,
+        shown: Option<&Shown>,
     ) -> Result<()> {
         let _one = one_at_a_time();
         let failed = |e: serde_json::Error| AiError::Config(e.to_string());
-        let mut seen = serde_json::to_value(Self::load(dir).seen_from(at)).map_err(failed)?;
+        let saved = Self::load(dir).seen_from(at);
+        let mut seen = serde_json::to_value(&saved).map_err(failed)?;
+        match change.get("provider") {
+            Some(provider) => {
+                let next: Provider = serde_json::from_value(provider.clone()).map_err(failed)?;
+                let alike = next == saved.provider
+                    || (next != Provider::Anthropic && saved.provider != Provider::Anthropic);
+                if !(alike && saved.base_url.trim().is_empty()) {
+                    seen["model"] = "".into();
+                }
+                seen["base_url"] = "".into();
+            }
+            None if change.contains_key("model") || change.contains_key("base_url") => {
+                let still = shown.is_some_and(|shown| {
+                    shown.provider == saved.provider
+                        && (!change.contains_key("model")
+                            || shown.base_url.trim() == saved.base_url.trim())
+                });
+                if !still {
+                    return Err(AiError::Stale);
+                }
+            }
+            None => {}
+        }
         for (name, value) in change {
             if name != "workspaces" {
                 seen[name.as_str()] = value;
@@ -858,14 +898,43 @@ mod tests {
         // A change names only what it changes: a window with an older picture of the rest
         // (here, of the model and of B's connections) puts none of it back.
         let change = |text: &str| serde_json::from_str(text).unwrap();
-        Config::change(dir, &b, change(r#"{"auto_approve":true}"#)).unwrap();
-        Config::change(dir, &b, change(r#"{"base_url":"http://x/v1"}"#)).unwrap();
+        let shown = |provider, base_url: &str| Shown {
+            provider,
+            base_url: base_url.into(),
+        };
+        let first = shown(Provider::OpenAi, "");
+        let address = change(r#"{"base_url":"http://x/v1"}"#);
+        Config::change(dir, &b, change(r#"{"auto_approve":true}"#), None).unwrap();
+        Config::change(dir, &b, address, Some(&first)).unwrap();
         let now = Config::load(dir);
         assert!(now.auto_approve);
-        assert_eq!(
-            (now.base_url.as_str(), now.model.as_str()),
-            ("http://x/v1", "n")
-        );
+        assert_eq!(now.base_url, "http://x/v1");
+        assert_eq!(now.model, "n");
+        // A model is chosen for a provider and an address. A window still showing others (or
+        // saying nothing) changes nothing; the provider chosen alone drops the address and
+        // the model that went with the one before.
+        let model = || change(r#"{"model":"m"}"#);
+        let other = shown(Provider::Anthropic, "http://x/v1");
+        for stale in [None, Some(&first), Some(&other)] {
+            let refused = Config::change(dir, &b, model(), stale);
+            assert!(matches!(refused, Err(AiError::Stale)));
+        }
+        assert_eq!(Config::load(dir).model, "n");
+        let here = shown(Provider::OpenAi, "http://x/v1");
+        Config::change(dir, &b, model(), Some(&here)).unwrap();
+        assert_eq!(Config::load(dir).model, "m");
+        Config::change(dir, &b, change(r#"{"provider":"anthropic"}"#), None).unwrap();
+        let now = Config::load(dir);
+        assert_eq!(now.provider, Provider::Anthropic);
+        assert!(now.base_url.is_empty() && now.model.is_empty());
+        // An OpenAI key and a ChatGPT plan name their models alike: the model stays.
+        Config::change(dir, &b, change(r#"{"provider":"openai"}"#), None).unwrap();
+        Config::change(dir, &b, model(), Some(&first)).unwrap();
+        Config::change(dir, &b, change(r#"{"provider":"chatgpt"}"#), None).unwrap();
+        assert_eq!(Config::load(dir).model, "m");
+        let back = change(r#"{"provider":"openai","model":"n"}"#);
+        Config::change(dir, &b, back, None).unwrap();
+        let now = Config::load(dir);
         assert_eq!(now.seen_from(&b).mcp.len(), 2);
         assert_eq!(now.seen_from(&a).mcp.len(), 1);
         // B disconnects everything: A still has its own.

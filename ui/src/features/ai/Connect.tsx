@@ -19,7 +19,7 @@ export function useModel(): { ready: boolean | null; recheck(): void } {
       async (s) => {
         if (s.keys[s.config.provider]) return setReady(true);
         if (s.keys.chatgpt) {
-          await changeAiConfig({ provider: "chatgpt", model: "", base_url: "" }).catch(() => {});
+          await changeAiConfig({ provider: "chatgpt", model: "" }).catch(() => {});
           return setReady(true);
         }
         setReady(false);
@@ -48,13 +48,9 @@ export function ConnectModel({ onDone, from }: { onDone(): void; from: "panel" |
     setWaiting(true);
     try {
       await prove();
-      const { config } = await aiSettings();
-      // The address was typed for another provider: this key or sign-in is never sent there.
-      // A ChatGPT plan and an OpenAI key name their models alike, so the model stays across
-      // that switch, as it does in Settings. Connecting the same provider again keeps it too.
-      const alike = provider === config.provider || (provider !== "anthropic" && config.provider !== "anthropic");
-      const model = alike && !config.base_url ? config.model : "";
-      await changeAiConfig({ provider, model, base_url: "" });
+      // The provider alone: Rust drops an address typed for another one (this key or sign-in is
+      // never sent there) and keeps the model only where the two name their models alike.
+      await changeAiConfig({ provider });
       track("connection_added", { service: provider, from });
       onDone();
     } catch (e) {

@@ -1167,7 +1167,13 @@ confirms that everything it must not be able to do is refused.
   key stay as they were. Every change a window makes to these settings (a switch, the address, the model, the
   provider, a connection) is sent as that change alone (`ai_settings_change`): Rust lays it over
   the file as it is saved at that moment, one change at a time, so no order of two actions, in
-  one window or two, puts back a field neither of them changed.
+  one window or two, puts back a field neither of them changed. The provider, its address and
+  the model go together, and Rust keeps them so: a provider is sent alone, and Rust drops the
+  address typed for the one before and its model (the model stays between an OpenAI key and a
+  ChatGPT plan with no address in use); a model or an address is sent with the provider and
+  address the window was showing, and when those are no longer the saved ones nothing is
+  changed, the window says so and shows what is saved. The model picker follows a change
+  made in another window and drops a list made for the old provider or address.
   While the keychain is asking, the address is already out of use (so the new key can never be
   sent there); if the key is then not kept, the address, model and provider go back, and
   anything else saved in the meantime (automatic edits turned off in another window) stays.

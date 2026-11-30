@@ -317,7 +317,7 @@ export function registerAllCommands(): void {
         return Boolean(waiting);
       } },
     { id: "ai.configure", title: "Change assistant settings", hidden: true, run: async (a) => {
-        await changeAiConfig(a);
+        await changeAiConfig(a, "", (await aiSettings()).config);
         return (await aiSettings()).config;
       } },
     { id: "ai.settings", title: "Assistant settings", hidden: true, run: () => aiSettings() },

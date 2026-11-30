@@ -105,9 +105,12 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
 export const aiSettings = () => call<AiSettings>("ai_settings");
 /**
  * Change the settings named in `change` and nothing else: Rust lays them over the file as it is saved at that moment.
- * `root` is the workspace whose connections (`mcp`, `apis`) are being changed.
+ * `root` is the workspace whose connections (`mcp`, `apis`) are being changed. A model or an address is chosen for the
+ * provider (and address) on screen: `shown` says which, and Rust refuses (`stale`) when those are no longer the saved ones.
+ * A provider is sent alone: Rust drops the address and the model that went with the one before.
  */
-export const changeAiConfig = (change: Partial<AiConfig>, root = "") => call<void>("ai_settings_change", { root, change });
+export const changeAiConfig = (change: Partial<AiConfig>, root = "", shown?: Pick<AiConfig, "provider" | "base_url">) =>
+  call<void>("ai_settings_change", { root, change, shown: shown && { provider: shown.provider, base_url: shown.base_url } });
 /** Store a provider key, or a key of one of the workspace `root`'s connections, in the keychain; an empty value removes it. */
 /**
  * Keep a key. A provider key says what it is for: `quick` is the provider itself (the address

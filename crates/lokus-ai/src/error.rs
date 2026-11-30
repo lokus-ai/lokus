@@ -28,6 +28,9 @@ pub enum AiError {
     SignIn(String),
     #[error("settings: {0}")]
     Config(String),
+    /// What a window was showing is no longer what is saved: its change was not made.
+    #[error("The assistant's settings were changed in another window, so this was not saved. Check them and choose again.")]
+    Stale,
 }
 
 impl AiError {
@@ -43,6 +46,7 @@ impl AiError {
             Self::Mcp { .. } => "mcp",
             Self::SignIn(_) => "no_key",
             Self::Config(_) => "config",
+            Self::Stale => "stale",
         }
     }
 

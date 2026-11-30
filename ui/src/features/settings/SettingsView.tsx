@@ -43,9 +43,11 @@ function Assistant() {
     setNote(null);
     setSettings({ ...settings, config: { ...config, ...patch } });
     saving.current += 1;
-    // Only what was changed here is sent; the rest of this form may be older than what is saved.
-    await changeAiConfig(patch)
-      .catch((e) => setNote(message(e)))
+    // Only what was changed here is sent, with the provider and address this form was showing:
+    // the rest of the form may be older than what is saved. A refused change shows what is saved.
+    await changeAiConfig(patch, "", config)
+      .then(() => patch.provider && reload())
+      .catch((e) => (setNote(message(e)), reload()))
       .finally(() => (saving.current -= 1));
   };
   const saveKey = async (value: string) => {
@@ -72,7 +74,7 @@ function Assistant() {
       <Row label="Provider">
         {/* A ChatGPT plan and an OpenAI key name their models alike, so the model stays across that switch.
             The address was typed for one provider: it is dropped, so another's key is never sent there. */}
-        <Choice value={config.provider} options={PROVIDERS} onChange={(provider) => provider !== config.provider && void save({ provider, base_url: "", model: provider !== "anthropic" && config.provider !== "anthropic" && !config.base_url ? config.model : "" })} />
+        <Choice value={config.provider} options={PROVIDERS} onChange={(provider) => provider !== config.provider && void save({ provider })} />
       </Row>
       {config.provider === "chatgpt" ? (
         <Row label="ChatGPT account" hint={hasKey ? "Signed in with your ChatGPT plan." : "Uses your own ChatGPT Plus or Pro plan."}>

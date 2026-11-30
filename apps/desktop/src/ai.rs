@@ -170,17 +170,20 @@ pub fn ai_settings(app: AppHandle) -> Result<Value, Value> {
 }
 
 /// Change the settings named in `change` and nothing else; `root` is the workspace whose
-/// connections they are, when connections are among them.
+/// connections they are, when connections are among them. `shown` is the provider and address
+/// the window was showing: a model or an address chosen for others is not saved, and every
+/// window is told to show what is.
 #[tauri::command(async)]
 pub fn ai_settings_change(
     app: AppHandle,
     root: String,
     change: serde_json::Map<String, Value>,
+    shown: Option<lokus_ai::config::Shown>,
 ) -> Result<(), Value> {
-    Config::change(&config_dir(&app)?, &id_at(&root)?, change).map_err(|e| e.body())?;
+    let done = Config::change(&config_dir(&app)?, &id_at(&root)?, change, shown.as_ref());
     // Every window shows the saved settings, whichever of them changed them.
     let _ = app.emit("ai:settings", json!({}));
-    Ok(())
+    done.map_err(|e| e.body())
 }
 
 /// Store or (with an empty value) remove a provider key, or the key of one of the
