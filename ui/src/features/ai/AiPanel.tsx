@@ -358,7 +358,19 @@ function Mode() {
         <Icon name="down" size={12} />
       </button>
       {open && (
-        <div className="ai-mode-menu" role="menu">
+        <div
+          className="ai-mode-menu"
+          role="menu"
+          ref={(menu) => {
+            if (menu && !menu.contains(document.activeElement)) menu.querySelector<HTMLElement>("[aria-checked=true]")?.focus();
+          }}
+          onKeyDown={(e) => {
+            if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+            e.preventDefault();
+            const other = e.key === "ArrowDown" ? document.activeElement?.nextElementSibling : document.activeElement?.previousElementSibling;
+            (other as HTMLElement | null)?.focus();
+          }}
+        >
           <button role="menuitemradio" aria-checked={!auto} onClick={() => void choose(false)}>
             <span>
               <b>Asks first</b>
