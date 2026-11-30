@@ -123,6 +123,23 @@ fn unsaid(html_text: &str) -> Vec<&str> {
     out
 }
 
+/// Where the mark that stands between two stretches first comes in `text`, not counting one inside a
+/// fenced block of code: a blank line in code is the code's own, and the block is one stretch.
+fn outside_fence(text: &str, sep: &str) -> Option<usize> {
+    let mut from = 0;
+    while let Some(at) = text[from..].find(sep).map(|n| from + n) {
+        let fences = text[..at]
+            .lines()
+            .filter(|l| l.trim_start().starts_with("```"))
+            .count();
+        if fences % 2 == 0 {
+            return Some(at);
+        }
+        from = at + sep.len();
+    }
+    None
+}
+
 /// The description with `typed` in the field, before the guard in `kept` looks at it.
 fn anew(was: &str, typed: &str) -> String {
     let parts = leaves(was);
@@ -159,7 +176,7 @@ fn anew(was: &str, typed: &str) -> String {
         let cut = if i + 1 == mid.len() {
             Some(left.len())
         } else {
-            left.find(leaf.sep)
+            outside_fence(left, leaf.sep)
         };
         let Some(cut) = cut else { break };
         // One between two changed ones that reads as it did keeps the HTML it had.
@@ -1517,6 +1534,17 @@ mod tests {
         let inside = "<p>One <img src=\"https://e.test/i.png\"> more</p>";
         assert!(super::kept(inside, "One x more").is_err());
         assert_eq!(kept(inside, ""), "");
+        // A fenced block of code with a blank line in it, put in place of two paragraphs, stays one block of code; with a picture between them it is refused.
+        let fenced = "```\nlet a = 1;\n\nlet *b* = _2_;\n```";
+        assert_eq!(
+            kept("<p>One</p><p>Two</p>", fenced),
+            "<pre>let a = 1;<br><br>let *b* = _2_;</pre>"
+        );
+        assert_eq!(
+            kept("<p>One</p><p>Two</p>", &format!("{fenced}\n\nTwo")),
+            "<pre>let a = 1;<br><br>let *b* = _2_;</pre><p>Two</p>"
+        );
+        assert!(super::kept(between, fenced).is_err());
         // Every piece written anew still reads the same.
         let all = kept(was, &format!("{shown}\n\nmore"));
         assert_eq!(all, format!("{was}<p>more</p>"));
