@@ -84,9 +84,10 @@ pub fn source(description: &str) -> String {
 /// One rule guards it. What is written anew must lose nothing: every tag in the pieces it takes
 /// the place of must be one this module writes itself, with nothing on it but a link's address,
 /// and written back they must show the same in the field. Where they do not (a table, a picture, colours, a
-/// list that starts anew), the change is refused in words and the description stays as the
-/// provider has it. Emptying the whole field empties the description: that is asked for.
-pub fn kept(was: &str, typed: &str) -> Result<String> {
+/// list that starts anew), the change is refused in words, naming `place` (the provider's own
+/// calendar), and the description stays as the provider has it. Pieces only taken out are not
+/// written anew, so that is never refused for what they held. Emptying the whole field empties the description: that is asked for.
+pub fn kept(was: &str, typed: &str, place: &str) -> Result<String> {
     if !looks_like_html(was) || typed_with_tags(was) || typed.trim().is_empty() {
         return Ok(typed.to_string());
     }
@@ -111,8 +112,20 @@ pub fn kept(was: &str, typed: &str) -> Result<String> {
     let same = |from: &[(String, String)]| from.iter().map(|p| p.0.as_str()).collect::<String>();
     let said: Vec<&str> = parts[head..tail].iter().map(|p| p.1.as_str()).collect();
     let said = said.join("\n\n");
-    if !bare(&same(&parts[head..tail])) || source(&written(&said)) != said {
-        return Err(bad("This part of the notes has formatting that cannot be kept here, such as a table, a picture, colours or a list that starts again, and changing it would lose that. Change it where the event was made."));
+    if rest.is_empty() {
+        // Pieces only taken out: nothing is written anew, so nothing can be lost. Which pieces
+        // must not be a guess: the ones taken out could as well be as many standing earlier for
+        // as long as each piece kept before them reads as the one taken out that far from the end
+        // does; if such a pair does not look the same, either could be meant.
+        if (1..=head)
+            .map(|back| (&parts[head - back], &parts[tail - back]))
+            .take_while(|(stays, goes)| stays.1 == goes.1)
+            .any(|(stays, goes)| stays.0 != goes.0)
+        {
+            return Err(bad(format!("Two parts of the notes here read the same but do not look the same, and it cannot be told which one was taken out. Take it out in {place}.")));
+        }
+    } else if !bare(&same(&parts[head..tail])) || source(&written(&said)) != said {
+        return Err(bad(format!("This part of the notes has formatting that cannot be kept here, such as a table, a picture, colours or a list that starts again, and changing it would lose that. Change it in {place}.")));
     }
     Ok(format!(
         "{}{}{}",
@@ -1162,8 +1175,12 @@ fn inline(w: &mut Writer, line: &str) {
 mod tests {
     use super::*;
 
+    fn refused(was: &str, typed: &str) -> bool {
+        super::kept(was, typed, "Google Calendar").is_err()
+    }
+
     fn kept(was: &str, typed: &str) -> String {
-        super::kept(was, typed).expect("the change is taken")
+        super::kept(was, typed, "Google Calendar").expect("the change is taken")
     }
     fn said(blocks: &[Block]) -> String {
         blocks
@@ -1308,15 +1325,18 @@ mod tests {
             kept(table, &seen.replace("End", "End y")),
             table.replace("End", "End y")
         );
-        assert!(super::kept(table, &seen.replace("Top", "Top x").replace("End", "End y")).is_err());
-        assert!(super::kept(table, &seen.replace("C2", "C2y")).is_err());
+        assert!(refused(
+            table,
+            &seen.replace("Top", "Top x").replace("End", "End y")
+        ));
+        assert!(refused(table, &seen.replace("C2", "C2y")));
         let between = "<p>One</p><table><tr><td><img src=\"https://e.test/i.png\"></td></tr></table><p>Two</p>";
         assert_eq!(
             kept(between, "One\n\nTwo y"),
             between.replace("Two", "Two y")
         );
-        assert!(super::kept(between, "One x\n\nTwo").is_err());
-        assert!(super::kept(between, "One x\n\nTwo y").is_err());
+        assert!(refused(between, "One x\n\nTwo"));
+        assert!(refused(between, "One x\n\nTwo y"));
         assert_eq!(kept(between, ""), "");
         // The same for colours, however the tag is spaced, and for a list that starts anew.
         let coloured = "<p>One</p><p><span style = \"color: #ff0000\">Two</span></p><p>Three</p>";
@@ -1328,15 +1348,15 @@ mod tests {
             kept(coloured, "One\n\nTwo\n\nThree x"),
             coloured.replace("Three", "Three x")
         );
-        assert!(super::kept(coloured, "new\n\nOne\n\nTwo\n\nThree x").is_err());
-        assert!(super::kept(coloured, "One x\n\nTwo\n\nThree y").is_err());
-        assert!(super::kept(coloured, "One\n\nTwo y\n\nThree").is_err());
+        assert!(refused(coloured, "new\n\nOne\n\nTwo\n\nThree x"));
+        assert!(refused(coloured, "One x\n\nTwo\n\nThree y"));
+        assert!(refused(coloured, "One\n\nTwo y\n\nThree"));
         let lists = "<p>One</p><ol><li>a</li></ol><ol><li>c</li></ol><p>End</p>";
         assert_eq!(
             kept(lists, "One\n\n1. a\n\n1. c\n\nEnd x"),
             lists.replace("End", "End x")
         );
-        assert!(super::kept(lists, "One x\n\n1. a\n\n1. c\n\nEnd x").is_err());
+        assert!(refused(lists, "One x\n\n1. a\n\n1. c\n\nEnd x"));
         // Lines the provider's editor wrote with no paragraph of their own are plain, and are changed.
         assert_eq!(kept("a<br>b", "a x\nb"), "<p>a x<br>b</p>");
         assert_eq!(
@@ -1360,19 +1380,35 @@ mod tests {
                 "<p>See the <a href=\"https://x.test/d\">doc</a> tomorrow</p><p>End</p>"
             );
         }
-        assert!(super::kept(
+        assert!(refused(
             "<p>See the <a href='https://x.test/d' class=\"c\">doc</a></p>",
             "See the [doc](https://x.test/d) x"
-        )
-        .is_err());
-        assert!(super::kept("<p>See the <a href='https://x.test/d>doc</a></p>", "See x").is_err());
+        ));
+        assert!(refused(
+            "<p>See the <a href='https://x.test/d>doc</a></p>",
+            "See x"
+        ));
 
         // Google Docs puts a direction on nearly every paragraph; it is no reason to refuse.
         assert_eq!(
             kept("<p dir=\"ltr\">a</p><p dir=\"ltr\">b</p>", "Xa\n\nb"),
             "<p>Xa</p><p dir=\"ltr\">b</p>"
         );
-        assert!(super::kept("<p dir=\"ltr\" style=\"color:red\">a</p>", "Xa").is_err());
+        assert!(refused("<p dir=\"ltr\" style=\"color:red\">a</p>", "Xa"));
+
+        // Pieces only taken out are not written anew: whatever they held, the rest goes as it was.
+        let red = "<p>Normal</p><p><span style=\"color:red\">red words</span></p><p>End</p>";
+        assert_eq!(kept(red, "Normal\n\nEnd"), "<p>Normal</p><p>End</p>");
+        assert_eq!(kept(between, "Two"), "<p>Two</p>");
+        // But not a guess between two that read the same and look different.
+        let twins = "<p><span style=\"color:red\">Same</span></p><p><span style=\"color:blue\">Same</span></p>";
+        assert!(refused(twins, "Same"));
+        let pairs = "<p><span style=\"color:red\">X</span></p><p>Y</p><p><span style=\"color:blue\">X</span></p><p>Y</p>";
+        assert!(refused(pairs, "X\n\nY"));
+        assert_eq!(
+            kept("<p>X</p><p>Y</p><p>X</p><p>Y</p>", "X\n\nY"),
+            "<p>X</p><p>Y</p>"
+        );
 
         // Every piece written anew still reads the same.
         let all = kept(was, &format!("{shown}\n\nmore"));
