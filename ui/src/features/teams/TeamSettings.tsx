@@ -35,6 +35,11 @@ const STATUS: Record<string, string> = {
 /** Settings, Team: sync this vault with other people, and say who they are and what they may do. */
 /** The Team page of the open folder. Another folder, or the folder's relay becoming known, starts the page
  *  afresh: an address, a typed token or a list of teams from the last folder is never used on this one. */
+/** A relay of one's own typed on this page, kept while the app runs so a page drawn anew still knows it. Never stored. */
+let typedRelay: { server: string; token: string } | null = null;
+/** Says something on the Team page now in view, after it has asked the relay again. */
+let shown: ((message: string) => void) | null = null;
+
 export function TeamSettings() {
   const of = useStore(app, (s) => `${s.vault?.root ?? ""}\n${s.team && s.team.root === s.vault?.root ? s.team.server : ""}`);
   return <TeamPage key={of} />;
@@ -48,10 +53,10 @@ function TeamPage() {
   const [accountToken, setAccountToken] = useState<string | null>(null);
   const linked = useStore(app, (s) => (s.team && s.team.root === s.vault?.root ? s.team : null));
   const at = (current.server ?? linked?.server ?? HOME).replace(/\/+$/, "");
-  const [server, setServer] = useState(at);
+  const [server, setServer] = useState(typedRelay?.server ?? at);
   // With a home server built in, nobody is asked where the server is unless they run their own.
-  const [ownServer, setOwnServer] = useState(!HOME || at !== HOME);
-  const [typedToken, setTypedToken] = useState("");
+  const [ownServer, setOwnServer] = useState(Boolean(typedRelay) || !HOME || at !== HOME);
+  const [typedToken, setTypedToken] = useState(typedRelay?.token ?? "");
   const [workspaces, setWorkspaces] = useState<Workspace[] | null>(null);
   const [members, setMembers] = useState<Member[]>([]);
   const [invites, setInvites] = useState<Invite[]>([]);
@@ -111,6 +116,10 @@ function TeamPage() {
   useEffect(() => {
     void load();
   }, [load, connected]);
+  useEffect(() => {
+    shown = (said) => void load().then(() => setMessage(said));
+    return () => void (shown = null);
+  }, [load]);
 
   const loadTeam = useCallback(async () => {
     if (!token || !connected || !current.workspace) return;
@@ -174,6 +183,8 @@ function TeamPage() {
     const elsewhere = server === HOME && accountToken;
     if (holding.count > 0 && !elsewhere && sharing !== code.trim()) return setSharing(code.trim());
     setSharing(null);
+    // A page drawn anew while the relay answers (another folder was opened) still knows the relay typed here.
+    typedRelay = ownServer && !accountToken ? { server, token } : null;
     const joined = await attempt(() => relay<{ workspace: string }>(server, token, "POST", `/v1/invites/${code.trim()}/accept`));
     if (!joined) return;
     setCode("");
@@ -181,7 +192,12 @@ function TeamPage() {
     // Nor is a folder opened while the relay answered: what was counted is the folder that was open then.
     const moved = app.get().vault?.root !== at;
     if (elsewhere && (holding.count > 0 || moved)) return void bringTeams();
-    if (moved) return setMessage("You joined the team. Another folder was opened meanwhile, so nothing was connected: open the folder for it and press “Sync this vault here”.");
+    if (moved) {
+      // Opening a folder drew this page anew: the message goes to the page now in view, which asks the relay again and so lists the team.
+      const said = "You joined the team. Another folder was opened meanwhile, so nothing was connected: open the folder for it and press “Sync this vault here”.";
+      shown?.(said);
+      return notify(said);
+    }
     connect(joined.workspace);
   };
   /** Open the folder of a team this account is already in; one with no folder on this computer is given one first. */
@@ -274,7 +290,7 @@ function TeamPage() {
               {size ? <span className="settings-version"> · {howMany(size)}</span> : null}
             </strong>
             <small>
-              <span className={`sync-dot ${current.status}`} /> {STATUS[current.status] ?? STATUS.connecting} {shared === 0 ? "Nothing is in this workspace yet." : `${shared} ${shared === 1 ? "note" : "notes"} in this workspace.`}
+              <span className={`sync-dot ${current.status}`} /> {STATUS[current.status] ?? STATUS.connecting} {shared === 0 ? (all ? `${all === "the file" ? "1 file" : all.replace(/^./, (c) => c.toUpperCase())} in this workspace, no notes yet.` : "Nothing is in this workspace yet.") : `${shared} ${shared === 1 ? "note" : "notes"} in this workspace.`}
             </small>
           </div>
           {current.status === "signin" ? (
@@ -305,9 +321,9 @@ function TeamPage() {
           />
         )}
 
-        {shared === 0 && (
+        {shared === 0 && !all && (
           <p className="team-empty-note">
-            Only notes made in this workspace are shared with the team. Notes in your other workspaces stay private. While you work, the top of the sidebar should say <b>{teamName}</b> and how many people are in it.
+            Only what is in this workspace is shared with the team: notes and files. Your other workspaces stay private. While you work, the top of the sidebar should say <b>{teamName}</b> and how many people are in it.
           </p>
         )}
         <div className="team-tabs" role="tablist">

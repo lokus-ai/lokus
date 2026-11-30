@@ -542,9 +542,41 @@ impl Vault {
     }
 }
 
-/// The pages first-run setup makes. A folder holding only these has nothing of the person's
-/// own in it.
+/// The pages first-run setup makes. A folder holding only these, as setup wrote them, has
+/// nothing of the person's own in it.
 pub const SETUP_PAGES: [&str; 3] = ["Customers.md", "Tasks.md", "Assistant.md"];
+
+/// Whether a setup page is still what the app wrote (`ui/src/shell/workspace.ts`,
+/// `ui/src/features/onboarding/onboarding.ts`): the two views exactly, and for the assistant's
+/// page only the "About this workspace" lines setup makes from its questions. Anything else
+/// in it is the person's own writing, and the page counts as theirs.
+fn as_setup_wrote(name: &str, path: &Path) -> bool {
+    // Setup's pages are a few lines; a longer one has been written in.
+    if fs::metadata(path).map_or(true, |meta| meta.len() > 4096) {
+        return false;
+    }
+    let Ok(text) = fs::read_to_string(path) else {
+        return false;
+    };
+    let text = text.replace("\r\n", "\n");
+    let text = text.trim_end();
+    match name {
+        "Customers.md" => text == "---\nview: customers\nsource: customers\n---",
+        "Tasks.md" => text == "---\nview: tasks\n---",
+        _ => {
+            const LINES: [&str; 4] = [
+                "- Lokus is used here for: ",
+                "- What would make it worth it: ",
+                "- Who uses it: ",
+                "- Other tools the team uses: ",
+            ];
+            let mut lines = text.lines();
+            lines.next() == Some("## About this workspace")
+                && lines.next() == Some("")
+                && lines.all(|line| LINES.iter().any(|start| line.starts_with(start)))
+        }
+    }
+}
 /// Counting stops here: enough to say "more than this many", and a huge folder is not walked.
 pub const OWN_FILES_CAP: usize = 1000;
 
@@ -583,7 +615,10 @@ pub fn own_files(root: &Path, cap: usize) -> usize {
                 Err(_) => false,
             };
             if !folder {
-                if !(top && SETUP_PAGES.contains(&name.as_ref())) {
+                if !(top
+                    && SETUP_PAGES.contains(&name.as_ref())
+                    && as_setup_wrote(&name, &item.path()))
+                {
                     *found += 1;
                 }
             } else if deep == 0 {
@@ -710,10 +745,28 @@ mod tests {
         fs::create_dir_all(root.join(".git")).unwrap();
         fs::write(root.join(".git/HEAD"), "ref").unwrap();
         fs::create_dir_all(root.join("empty/inside")).unwrap();
-        for page in SETUP_PAGES {
-            fs::write(root.join(page), "").unwrap();
-        }
+        fs::write(
+            root.join("Customers.md"),
+            "---\nview: customers\nsource: customers\n---\n",
+        )
+        .unwrap();
+        fs::write(root.join("Tasks.md"), "---\nview: tasks\n---\n").unwrap();
+        fs::write(
+            root.join("Assistant.md"),
+            "## About this workspace\n\n- Who uses it: just me.\n",
+        )
+        .unwrap();
         assert_eq!(own_files(root, 10), 0);
+        // A setup page the person wrote in is theirs.
+        fs::write(root.join("Customers.md"), "ACME 555-1234 secret deal").unwrap();
+        fs::write(
+            root.join("Assistant.md"),
+            "## About this workspace\n\n- Who uses it: just me.\n\n## Remembered\n\n- a secret\n",
+        )
+        .unwrap();
+        assert_eq!(own_files(root, 10), 2);
+        fs::remove_file(root.join("Customers.md")).unwrap();
+        fs::remove_file(root.join("Assistant.md")).unwrap();
         fs::create_dir_all(root.join("src")).unwrap();
         fs::write(root.join("src/main.rs"), "fn main() {}").unwrap();
         fs::write(root.join("logo.png"), [0u8; 4]).unwrap();
