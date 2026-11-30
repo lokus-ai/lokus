@@ -370,11 +370,20 @@ impl Vault {
     pub fn mark(&self, rel: &str) -> Result<String> {
         let abs = self.resolve(rel)?;
         let meta = fs::symlink_metadata(&abs).map_err(|_| CoreError::NotFound(rel.to_string()))?;
-        // No such time to read means no way to tell: an error, and the caller refuses.
+        // No such time to read means no way to tell: an error, and no undo is offered. The same
+        // for a disk that keeps it to the second or the hundredth (FAT, exFAT, some shares):
+        // there a note trashed and made again in one tick would pass for the first.
         let made = meta
             .created()?
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default();
+        if made.subsec_nanos() % 10_000_000 == 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "this disk does not keep the time a file was made finely enough",
+            )
+            .into());
+        }
         let kind = if meta.is_dir() { "folder" } else { "file" };
         Ok(format!("{kind}:{}", made.as_nanos()))
     }

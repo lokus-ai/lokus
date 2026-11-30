@@ -376,7 +376,9 @@ fn dispatch(core: &Core, name: &str, args: Value) -> Result<Value> {
                 vault.still(&a.from, mark)?;
             }
             vault.rename(&a.from, &a.to)?;
-            Ok(json!({ "path": a.to }))
+            // The mark it has in its new place is what an undo of this move is given. None
+            // when it cannot be told from another: the move stands and no undo is offered.
+            Ok(json!({ "path": a.to, "mark": vault.mark(&a.to).ok() }))
         }
         "note.mark" => {
             let a: PathArgs = parse(name, args)?;

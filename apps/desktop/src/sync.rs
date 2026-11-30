@@ -344,8 +344,8 @@ pub fn sync_doc(sync: State<'_, Sync>, path: String) -> Result<Option<Value>, Va
     ))
 }
 
-/// Rename a note or a folder in a shared vault. `false` when the vault is not shared, and the
-/// caller renames it the ordinary way.
+/// Rename a note or a folder in a shared vault; gives what `note.rename` gives. Nothing when the
+/// vault is not shared, and the caller renames it the ordinary way.
 #[tauri::command(async)]
 pub fn sync_rename(
     sync: State<'_, Sync>,
@@ -353,9 +353,9 @@ pub fn sync_rename(
     to: String,
     root: String,
     only: Option<String>,
-) -> Result<bool, Value> {
+) -> Result<Value, Value> {
     let Some(link) = sync.link() else {
-        return Ok(false);
+        return Ok(Value::Null);
     };
     let mut engine = link
         .engine
@@ -367,7 +367,7 @@ pub fn sync_rename(
             "The workspace changed. Try again in the original workspace.",
         ));
     }
-    engine
+    let mark = engine
         .rename_only(&from, &to, only.as_deref())
         .map_err(|e| match e {
             lokus_sync::Error::Core(lokus_core::error::CoreError::Conflict(_)) => {
@@ -377,7 +377,7 @@ pub fn sync_rename(
         })?;
     drop(engine);
     link.nudge(Nudge::Changed);
-    Ok(true)
+    Ok(json!({ "path": to, "mark": mark }))
 }
 
 /// An edit typed in the editor.

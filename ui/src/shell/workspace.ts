@@ -1350,8 +1350,15 @@ function closeGone(path: string): void {
 }
 
 /** Rename or move a note or a folder; open tabs follow it. */
-export async function renameEntry(from: string, to: string, root?: string, only?: string): Promise<boolean> {
-  if (from === to) return true;
+export async function renameEntry(from: string, to: string, root?: string): Promise<boolean> {
+  return from === to || (await rename(from, to, root)) !== false;
+}
+
+/**
+ * The rename itself. False when nothing moved; else what the core says an undo is to be given,
+ * null when it offers none. With `only`, nothing moves unless `from` still has that mark.
+ */
+async function rename(from: string, to: string, root?: string, only?: string): Promise<string | null | false> {
   const vault = app.get().vault;
   // A name typed for a file of the folder that was open then is not given to one of another.
   if (!vault || (root !== undefined && vault.root !== root)) return false;
@@ -1363,12 +1370,14 @@ export async function renameEntry(from: string, to: string, root?: string, only?
       return false;
     }
     // A shared vault renames through sync, which keeps each note's shared document with it.
-    if (!(await syncRename(from, to, vault.root, only))) await runCore("note.rename", { from, to, only }, vault.root);
+    const done =
+      (await syncRename(from, to, vault.root, only)) ??
+      (await runCore<{ mark: string | null }>("note.rename", { from, to, only }, vault.root));
     if (app.get().vault !== vault) return false;
     forgetMove();
     moveOpen(from, to);
     await refreshTree(vault);
-    return app.get().vault === vault;
+    return app.get().vault === vault && done.mark;
   } catch (e) {
     // The core's own words for a place it will not write to are not the user's.
     if (e instanceof Error && e.message.startsWith("path is outside the vault")) {
@@ -1391,17 +1400,16 @@ export async function moveEntry(path: string, folder: string, root?: string): Pr
     notify(`“${name.replace(/\.md$/i, "")}” is already in ${folder ? `“${folder}”` : "the top of the vault"}.`);
     return false;
   }
-  const moved = await renameEntry(path, to, root);
-  if (moved) {
-    const at = app.get().vault?.root ?? "";
-    lastMove = { from: path, to, root: at, mark: await markOf(to, at) };
-    notify(`Moved to ${folder || "the top of the vault"}`, { label: "Undo", command: "note.undoMove" });
-  }
-  return moved;
+  const mark = await rename(path, to, root);
+  if (mark === false) return false;
+  // Undo is offered only when the core says this move can be undone.
+  if (mark) lastMove = { from: path, to, root: app.get().vault?.root ?? "", mark };
+  notify(`Moved to ${folder || "the top of the vault"}`, mark ? { label: "Undo", command: "note.undoMove" } : undefined);
+  return true;
 }
 
 /** The move made last, until it is undone, another file is moved or renamed, or the vault changes. */
-let lastMove: { from: string; to: string; root: string; mark: string | null } | null = null;
+let lastMove: { from: string; to: string; root: string; mark: string } | null = null;
 
 /** The last move can no longer be undone: its offer goes from the notice too. */
 function forgetMove(): void {
@@ -1442,12 +1450,12 @@ export async function undoMove(): Promise<boolean> {
   }
   // The same path is not the same file. Whether it is the one that was moved is the core's to
   // say, here for the words and again inside the rename itself.
-  if (!move.mark || (await markOf(move.to, move.root)) !== move.mark) {
+  if ((await markOf(move.to, move.root)) !== move.mark) {
     if (lastMove === move) lastMove = null;
     notify(`Not undone: “${name}” is no longer the one that was moved; it was replaced, or written by another program. Nothing was changed.`);
     return false;
   }
-  const back = await renameEntry(move.to, move.from, move.root, move.mark);
+  const back = (await rename(move.to, move.from, move.root, move.mark)) !== false;
   if (back) notify(`Moved back ${home.replace(/^(in|at) /, "to ")}`);
   return back;
 }
