@@ -354,6 +354,7 @@ kbd { font-family: var(--font-ui); font-size: var(--text-caption); color: var(--
 .dialog-message { margin: 0; font-size: var(--text-small); color: var(--fg-2); }
 .link { color: var(--fg-2); font-size: var(--text-small); }
 .link:hover { color: var(--fg); }
+.link:disabled, .link:disabled:hover { color: var(--fg-3); opacity: 0.55; cursor: default; }
 .toast {
   position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 30; padding: 8px 14px;
   border-radius: var(--radius-md); background: var(--fg); color: var(--bg); font-size: var(--text-small); animation: fade var(--menu);
