@@ -329,10 +329,16 @@ function useAuto(): [boolean | null, (auto: boolean) => void] {
 function Mode() {
   const [auto, setAuto] = useAuto();
   const [open, setOpen] = useState(false);
+  const pill = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!open) return;
     const close = () => setOpen(false);
-    const key = (e: globalThis.KeyboardEvent) => e.key === "Escape" && close();
+    // Closed from the keyboard, the menu hands the keyboard back to the pill it opened from.
+    const key = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      close();
+      pill.current?.focus();
+    };
     window.addEventListener("mousedown", close);
     window.addEventListener("keydown", key);
     return () => {
@@ -343,6 +349,7 @@ function Mode() {
   if (auto === null) return null;
   const choose = async (next: boolean) => {
     setOpen(false);
+    pill.current?.focus();
     // What is saved decides, not what the pill last showed: choosing "Asks first" always leaves it asking.
     const { config } = await aiSettings();
     if (config.auto_approve === next) return setAuto(next);
@@ -353,7 +360,7 @@ function Mode() {
   // The pill only opens the two choices: letting the assistant work unasked takes a second, deliberate click.
   return (
     <div className="ai-mode-wrap" onMouseDown={(e) => e.stopPropagation()}>
-      <button className={`ai-mode${auto ? " auto" : ""}`} aria-haspopup="menu" aria-expanded={open} title="How the assistant makes changes" onClick={() => setOpen((o) => !o)}>
+      <button ref={pill} className={`ai-mode${auto ? " auto" : ""}`} aria-haspopup="menu" aria-expanded={open} title="How the assistant makes changes" onClick={() => setOpen((o) => !o)}>
         {auto ? "Auto" : "Asks first"}
         <Icon name="down" size={12} />
       </button>
