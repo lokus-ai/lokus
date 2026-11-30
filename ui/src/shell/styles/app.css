@@ -165,6 +165,10 @@ kbd { font-family: var(--font-ui); font-size: var(--text-caption); color: var(--
   overflow-x: auto; overflow-y: hidden; scrollbar-width: none; overscroll-behavior-x: contain;
 }
 .tab-strip::-webkit-scrollbar { display: none; }
+/* Tabs off either end of the strip: that end fades out. */
+.tab-strip.more-left { mask-image: linear-gradient(to right, transparent, #000 36px); }
+.tab-strip.more-right { mask-image: linear-gradient(to left, transparent, #000 36px); }
+.tab-strip.more-left.more-right { mask-image: linear-gradient(to right, transparent, #000 36px, #000 calc(100% - 36px), transparent); }
 .dragging-tab, .dragging-tab * { cursor: grabbing !important; }
 .tab {
   position: relative; flex: 0 1 auto; width: 200px; display: flex; align-items: center; gap: 6px;

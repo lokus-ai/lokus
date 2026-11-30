@@ -1142,6 +1142,8 @@ function front(s: AppState = app.get()): string | null {
 
 /** Where this window has been, for Back and Forward, and the tabs closed in it, for reopening one. */
 const trail = { back: [] as string[], forward: [] as string[], closed: [] as string[], at: null as string | null, stepping: false };
+/** The tab that stood after each closed one, so a reopened tab goes back before it. */
+const closedBefore = new Map<string, string | null>();
 
 function watchTrail(): void {
   let tabs = app.get().tabs;
@@ -1153,10 +1155,15 @@ function watchTrail(): void {
       root = s.vault?.root;
       tabs = s.tabs;
       Object.assign(trail, { back: [], forward: [], closed: [], at: front(s) });
+      closedBefore.clear();
       return;
     }
     if (s.tabs !== tabs) {
-      for (const gone of tabs) if (!s.tabs.includes(gone) && isNotePath(gone)) trail.closed.push(gone);
+      for (const gone of tabs) {
+        if (s.tabs.includes(gone) || !isNotePath(gone)) continue;
+        trail.closed.push(gone);
+        closedBefore.set(gone, tabs.slice(tabs.indexOf(gone) + 1).find((t) => s.tabs.includes(t)) ?? null);
+      }
       trail.closed = trail.closed.filter((p) => !s.tabs.includes(p)).slice(-20);
       tabs = s.tabs;
     }
@@ -1199,8 +1206,12 @@ export async function reopenTab(): Promise<void> {
   const files = new Set(allFiles());
   let last = trail.closed.pop();
   while (last && !files.has(last)) last = trail.closed.pop();
-  if (last) await openNote(last);
-  else notify("No closed tab to reopen.");
+  if (!last) return notify("No closed tab to reopen.");
+  await openNote(last);
+  // Back where it stood, when the tab that was after it is still open; at the end otherwise.
+  const before = closedBefore.get(last);
+  closedBefore.delete(last);
+  if (before && app.get().tabs.includes(before)) moveTab(last, before);
 }
 
 /** Go to the tab after the one showing (or before it), wrapping round at the ends. */
