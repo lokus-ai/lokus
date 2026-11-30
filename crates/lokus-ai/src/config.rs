@@ -432,8 +432,8 @@ impl Config {
 
     /// Keep a key that passed its check, with `keep`. A key for the provider itself ends the
     /// use of an address typed earlier (and the model named for it): the address goes first,
-    /// so the kept key is never sent there, and when the key cannot be kept the settings are
-    /// put back exactly as they were. A key typed beside an address changes no setting.
+    /// so the kept key is never sent there, and when the key cannot be kept the address,
+    /// model and provider are put back; whatever else was saved meanwhile stays. A key typed beside an address changes no setting.
     pub fn keep_key(
         dir: &Path,
         provider: Provider,
@@ -450,7 +450,15 @@ impl Config {
         now.provider = provider;
         now.save(dir)?;
         keep().inspect_err(|_| {
-            let _ = before.save(dir);
+            // Only what was changed here goes back, onto the settings as they are by now:
+            // the keychain may have asked for a long while, and other things were saved meanwhile.
+            let mut late = Self::load(dir);
+            if late.base_url.is_empty() && late.model.is_empty() && late.provider == provider {
+                late.base_url = before.base_url;
+                late.model = before.model;
+                late.provider = before.provider;
+                let _ = late.save(dir);
+            }
         })
     }
 
@@ -711,6 +719,27 @@ mod tests {
         });
         assert!(failed.is_err());
         assert_eq!(std::fs::read(dir.path().join("ai.json")).unwrap(), before);
+    }
+
+    #[test]
+    fn a_key_that_cannot_be_kept_leaves_what_was_saved_while_the_keychain_asked() {
+        let dir = tempfile::tempdir().unwrap();
+        custom(dir.path());
+        let failed = Config::keep_key(dir.path(), Provider::Anthropic, &KeyFor::Provider, || {
+            // Another window turns automatic edits on while the keychain's question is open.
+            let mut other = Config::load(dir.path());
+            other.auto_approve = true;
+            other.save(dir.path()).unwrap();
+            Err(AiError::Keychain("cancelled".into()))
+        });
+        assert!(failed.is_err());
+        let after = Config::load(dir.path());
+        assert!(after.auto_approve);
+        assert_eq!(after.base_url, "http://127.0.0.1:9911");
+        assert_eq!(
+            (after.model.as_str(), after.provider),
+            ("their-model", Provider::OpenAi)
+        );
     }
 
     #[test]

@@ -1158,6 +1158,9 @@ confirms that everything it must not be able to do is refused.
   ones. A key is kept only once the service has answered with its list of models. A key that is
   refused, cannot be tried, gets any other answer (a 500, a 404), or that the keychain will not keep changes
   nothing: the address, model, provider and earlier key stay as they were.
+  While the keychain is asking, the address is already out of use (so the new key can never be
+  sent there); if the key is then not kept, the address, model and provider go back, and
+  anything else saved in the meantime (automatic edits turned off in another window) stays.
 - **Three wire formats:** Anthropic's Messages API for Claude (default model Claude Opus 5.5), the
   OpenAI Responses API for OpenAI itself (a key or a ChatGPT plan), and the OpenAI
   chat-completions format for any compatible service at another address. Conversations are
