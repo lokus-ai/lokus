@@ -131,15 +131,15 @@ pub fn list(rows: Vec<crate::index::Row>) -> Vec<crate::index::Row> {
     tasks.into_iter().map(|(_, row)| row).collect()
 }
 
-/// Every task note directly in the tasks folder.
+/// Every task note directly in the tasks folder, whatever the letter case of its name: the
+/// list shows a folder called "Tasks" too, and a card shown is a card that can be changed.
 fn all(vault: &Vault) -> Result<Vec<Found>> {
-    let prefix = format!("{TASKS}/");
     let mut found = Vec::new();
     for path in vault.notes()? {
-        let Some(rest) = path.strip_prefix(&prefix) else {
+        let Some((folder, rest)) = path.split_once('/') else {
             continue;
         };
-        if rest.contains('/') {
+        if !folder.eq_ignore_ascii_case(TASKS) || rest.contains('/') {
             continue;
         }
         let props = frontmatter::read(&vault.read(&path)?.text);
