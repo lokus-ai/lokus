@@ -857,7 +857,13 @@ fn html(source: &str) -> Vec<Block> {
                 if closing {
                     lists.pop();
                 } else {
-                    lists.push(u32::from(name == "ol"));
+                    // A numbered list begins at 1, or where it says it starts.
+                    let first = attribute(body, "start").and_then(|n| n.trim().parse().ok());
+                    lists.push(if name == "ol" {
+                        first.unwrap_or(1).max(1)
+                    } else {
+                        0
+                    });
                 }
             }
             "li" => {
