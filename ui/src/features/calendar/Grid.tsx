@@ -127,10 +127,13 @@ export function Grid({ days, lead, ring, seen, zone, events, selected, fresh, ov
     const box = hours.current!.getBoundingClientRect();
     const width = (box.width - GUTTER) / days.length;
     const minute = Math.min(24 * 60, Math.max(0, (e.clientY - box.top) / PX));
-    // Only a day that is seen under the pointer can be pointed at. Whatever else is there is no day: the hour labels, the days' names and the all-day row,
-    // an event's panel or a menu lying over the days, what lies beside the grid or outside the window; the days kept ready on either side are never under it.
-    const under = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>(".cal-column");
-    const on = under && !under.inert && hours.current!.contains(under) ? days.indexOf(Number(under.dataset.day)) : -1;
+    // Only a day that is seen under the pointer can be pointed at: the day itself, or what stands on it at its time (an event, a busy stretch, the "+N" of a full slot).
+    // Whatever else is drawn there is no day, without being named here: the hour labels, the days' names and the all-day row, an event's panel, a menu or the list
+    // of more lying over the days (over its own day too), what lies beside the grid or outside the window; the days kept ready on either side are never under it.
+    const top = document.elementFromPoint(e.clientX, e.clientY);
+    const under = top?.closest<HTMLElement>(".cal-column");
+    const stands = under && (top === under || top!.closest(".cal-event, .cal-busy, .cal-more")?.parentElement === under);
+    const on = under && stands && !under.inert && hours.current!.contains(under) ? days.indexOf(Number(under.dataset.day)) : -1;
     const day = on < 0 ? Math.min(days.length - 1, Math.max(0, Math.floor((e.clientX - box.left - GUTTER) / width) - turned)) : on;
     return { day, minute: Math.round(minute / SNAP) * SNAP, out: on < 0 };
   };
