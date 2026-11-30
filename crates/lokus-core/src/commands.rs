@@ -82,8 +82,14 @@ pub const COMMANDS: &[CommandSpec] = &[
     spec(
         "note.rename",
         "Rename or move a note or folder",
-        "from, to",
+        "from, to, only?=mark",
         Write,
+    ),
+    spec(
+        "note.mark",
+        "What tells a file or folder from another that later takes its name",
+        "path",
+        Read,
     ),
     spec(
         "note.delete",
@@ -274,6 +280,7 @@ struct CreateArgs {
 struct RenameArgs {
     from: String,
     to: String,
+    only: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -364,8 +371,18 @@ fn dispatch(core: &Core, name: &str, args: Value) -> Result<Value> {
         }
         "note.rename" => {
             let a: RenameArgs = parse(name, args)?;
+            // With `only`, nothing moves unless `from` is still the thing that had that mark.
+            if a.only
+                .is_some_and(|mark| vault.mark(&a.from).ok() != Some(mark))
+            {
+                return Err(CoreError::Conflict(a.from));
+            }
             vault.rename(&a.from, &a.to)?;
             Ok(json!({ "path": a.to }))
+        }
+        "note.mark" => {
+            let a: PathArgs = parse(name, args)?;
+            Ok(json!({ "mark": vault.mark(&a.path)? }))
         }
         "note.delete" => {
             let a: PathArgs = parse(name, args)?;

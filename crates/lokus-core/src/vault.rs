@@ -363,6 +363,27 @@ impl Vault {
         Ok(fs::create_dir_all(abs)?)
     }
 
+    /// What tells this file or folder from another that later takes its name: the file system's
+    /// own number for it and the time it was made. A save replaces the file, so it changes.
+    pub fn mark(&self, rel: &str) -> Result<String> {
+        let abs = self.resolve(rel)?;
+        let meta = fs::symlink_metadata(&abs).map_err(|_| CoreError::NotFound(rel.to_string()))?;
+        let made = meta
+            .created()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        #[cfg(unix)]
+        let number = {
+            use std::os::unix::fs::MetadataExt;
+            format!("{}:{}", meta.dev(), meta.ino())
+        };
+        #[cfg(not(unix))]
+        let number = if meta.is_dir() { "folder" } else { "file" };
+        Ok(format!("{number}:{made}"))
+    }
+
     pub fn rename(&self, from: &str, to: &str) -> Result<()> {
         let src = self.resolve(from)?;
         let dst = self.resolve(to)?;

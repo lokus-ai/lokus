@@ -363,6 +363,8 @@ export async function save(path: string, force = false): Promise<void> {
     if (sessions.get(path) !== session || app.get().vault?.root !== session.root) return;
     session.hash = written.hash;
     session.saved = text;
+    // A save replaces the file: the note moved last is still that note, under a new mark.
+    if (lastMove?.to === path && lastMove.root === session.root) lastMove.mark = await markOf(path, session.root);
     setDirty(path, textOf(path) !== text);
     setSaveState(path, textOf(path) !== text ? "unsaved" : "saved");
     if (app.get().conflict === path) app.set({ conflict: null });
@@ -1351,7 +1353,7 @@ function closeGone(path: string): void {
 }
 
 /** Rename or move a note or a folder; open tabs follow it. */
-export async function renameEntry(from: string, to: string, root?: string): Promise<boolean> {
+export async function renameEntry(from: string, to: string, root?: string, only?: string): Promise<boolean> {
   if (from === to) return true;
   const vault = app.get().vault;
   // A name typed for a file of the folder that was open then is not given to one of another.
@@ -1364,7 +1366,7 @@ export async function renameEntry(from: string, to: string, root?: string): Prom
       return false;
     }
     // A shared vault renames through sync, which keeps each note's shared document with it.
-    if (!(await syncRename(from, to, vault.root))) await runCore("note.rename", { from, to }, vault.root);
+    if (!(await syncRename(from, to, vault.root))) await runCore("note.rename", { from, to, only }, vault.root);
     if (app.get().vault !== vault) return false;
     lastMove = null;
     moveOpen(from, to);
@@ -1375,6 +1377,8 @@ export async function renameEntry(from: string, to: string, root?: string): Prom
     if (e instanceof Error && e.message.startsWith("path is outside the vault")) {
       reportError(e, "shown");
       notify(`“${to.slice(to.lastIndexOf("/") + 1).replace(/\.md$/i, "")}” cannot go there: that place is outside this vault or kept for Lokus's own files.`);
+    } else if (only && e instanceof CoreError && e.code === "conflict") {
+      notify("Not undone: the file is no longer the one that was moved. Nothing was changed.");
     } else report(e);
     return false;
   }
@@ -1392,14 +1396,20 @@ export async function moveEntry(path: string, folder: string, root?: string): Pr
   }
   const moved = await renameEntry(path, to, root);
   if (moved) {
-    lastMove = { from: path, to, root: app.get().vault?.root ?? "" };
+    const at = app.get().vault?.root ?? "";
+    lastMove = { from: path, to, root: at, mark: await markOf(to, at) };
     notify(`Moved to ${folder || "the top of the vault"}`, { label: "Undo", command: "note.undoMove" });
   }
   return moved;
 }
 
 /** The move made last, until it is undone, another file is moved or renamed, or the vault changes. */
-let lastMove: { from: string; to: string; root: string } | null = null;
+let lastMove: { from: string; to: string; root: string; mark: string | null } | null = null;
+
+/** What the core tells a file or folder by, apart from its path; null when it is not there. */
+async function markOf(path: string, root: string): Promise<string | null> {
+  return runCore<{ mark: string }>("note.mark", { path }, root).then((m) => m.mark, () => null);
+}
 
 export function canUndoMove(): boolean {
   return lastMove !== null && lastMove.root === app.get().vault?.root;
@@ -1410,6 +1420,8 @@ export async function undoMove(): Promise<boolean> {
   const move = lastMove;
   const vault = app.get().vault;
   if (!move || !vault || move.root !== vault.root) return false;
+  // What was typed into the moved note since is written first, so its mark is the one on disk.
+  await saveAll();
   await refreshTree(vault);
   if (app.get().vault !== vault || lastMove !== move) return false;
   const name = move.from.slice(move.from.lastIndexOf("/") + 1).replace(/\.md$/i, "");
@@ -1427,7 +1439,13 @@ export async function undoMove(): Promise<boolean> {
     notify(`Not undone: there is now another “${name}” ${home}. Nothing was changed.`);
     return false;
   }
-  const back = await renameEntry(move.to, move.from, move.root);
+  // The same path is not the same file: one trashed and made again since is another note.
+  if (!move.mark || (await markOf(move.to, move.root)) !== move.mark) {
+    if (lastMove === move) lastMove = null;
+    notify(`Not undone: “${name}” is no longer the one that was moved; it was replaced or changed outside Lokus. Nothing was changed.`);
+    return false;
+  }
+  const back = await renameEntry(move.to, move.from, move.root, move.mark);
   if (back) notify(`Moved back ${home.replace(/^(in|at) /, "to ")}`);
   return back;
 }
