@@ -1075,16 +1075,45 @@ code, and someone who pressed Join on the page is not asked again inside Lokus.
   ten seconds). In first-run
   setup it is the step after signing in, and joining skips the questions about pages (those
   are the team's). Afterwards it is a card, and stays under Settings, Team if put away.
-- **Where the workspace lands.** A folder that holds the person's own notes is never merged
-  into a team silently: the card offers a new folder in Documents (the default) or the open
-  folder, saying how many notes would become the team's. The open folder is used only when
-  the person pressed it while that folder was open; opening another folder puts the choice
-  back to the new one. The new folder is the one `bringTeams` would give the team: named
-  after the workspace, or "name 2", "name 3" when a folder of that name holds files or is
-  another team's, so a private folder that happens to share the team's name is never the one
-  joined. A code typed under Settings, Team in a folder holding the person's own notes
-  joins the team and gives it such a folder too. The one folder joined with nothing asked is
-  a folder already this very team's, open with an account that was not in it.
+- **Where the workspace lands.** A folder that holds anything of the person's own is never
+  merged into a team silently, and "anything" is every file sync would send: notes, code,
+  pictures, PDFs, whatever is in it and its folders whose name does not start with a dot,
+  less the two pages the app makes by itself (the customers and tasks views) while they are
+  byte for byte what it wrote. The assistant's page is not exempt: what setup writes there
+  is the person's own answers. That is one count, made in Rust
+  (`lokus_core::vault::own`, reached as `vault_own`), which stops at 1,000 files so a huge
+  folder does not hold the card up ("more than 1,000 files") and at 5,000 things looked at,
+  so a folder of nothing but folders does not either (it counts as holding something). With
+  the number comes a mark of which files they are (their paths, sizes and times of last
+  change) and, when there is exactly one, its name, which the choice shows; a folder that cannot be read
+  counts as holding something. The card offers a new folder in Documents (the default) or
+  the open folder, saying how many files would become the team's; Join asks Rust again, and when the folder no
+  longer holds what the card said (another number, or other files: the mark differs),
+  nothing is joined and the card says what it holds now. The same asking-again guards the
+  second press of a typed code and Continue on first-run's folder question. The count is
+  read when the card is drawn, while Settings, Team is open and when a file changes with
+  either in view, as well as at the moment of joining. The open folder is used
+  only when the person pressed it while that folder was open; opening another folder puts
+  the choice back to the new one, and joining counts again, so a file that arrived since
+  the card was drawn sends the team to its own folder. The new folder is the one
+  `bringTeams` would give the team: named after the workspace, or "name 2", "name 3" when a
+  folder of that name holds files (a setup page too: it may have been written in) or is
+  another team's, so a private folder that happens to
+  share the team's name is never the one joined. A code typed under Settings, Team in a
+  folder holding the person's own files joins the team and gives it such a folder too, as
+  does one typed while another folder was being opened (on a relay of one's own nothing is
+  connected then, and the page says so and keeps the relay typed; a relay and token typed
+  while signed out are dropped when the person signs in with the page open, so neither the
+  account's sign-in nor the typed token is sent to a relay they were not typed for); on
+  a relay of one's own, where a team has no folder of its own to go to, the button says
+  how many files joining here shares and wants a second press. First-run setup makes the
+  team's folder the same way; a folder picked there says how many files in it become the
+  team's, and a folder picked while the question was still about the person's own notes is
+  dropped when the question becomes the team's (an invitation agreed to meanwhile): the
+  choice goes back to the team's own new folder. Settings, Team says how many files Share, or syncing the folder with a team,
+  gives away, and in a team's folder that holds files and no notes it says how many files,
+  not "nothing is here yet". The one folder joined with nothing asked is a folder already this very
+  team's, open with an account that was not in it.
 - **Limits.** One live invitation per address per workspace (a new one replaces the old); not
   to someone already inside; 60 emails a day per account; the same one again after a minute.
   A person's name is not printed if it looks like a link or an address, and everything typed

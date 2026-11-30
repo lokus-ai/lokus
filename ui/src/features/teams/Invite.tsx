@@ -1,7 +1,8 @@
 /** @part-of ui.teams */
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 
 import { track } from "../../bridge/analytics";
+import type { Own } from "../../bridge/core";
 import { relay } from "../../bridge/sync";
 import { Icon } from "../../shell/Icon";
 import { useStore } from "../../shell/store";
@@ -13,8 +14,10 @@ import {
   join,
   joinLink,
   type Made,
+  filesInWords,
   notNow,
-  ownNotes,
+  single,
+  ownHere,
   type Role,
   sharedAlready,
   type Waiting,
@@ -362,20 +365,35 @@ function Invitation({ w, onLater }: { w: Waiting; onLater?(): void }) {
   // A folder whose team this account is not in is still that team's: another is not joined in it,
   // and an invitation to that very team is joined right here, with nothing asked.
   const sync = useStore(app, (s) => s.sync);
-  useStore(app, (s) => s.tree);
+  const tree = useStore(app, (s) => s.tree);
   const outside = sync.status === "outsider";
   const home = outside && sync.workspace === w.workspace;
   const taken = sharedAlready() || (outside && !home);
-  const own = vault ? ownNotes() : 0;
-  const ask = Boolean(vault) && !taken && !home && own > 0;
-  // Notes of the person's own are shared only by their pressing "In this folder" while that folder is open.
+  // Counted in Rust, again when the folder or what is in it changes. Until it has answered, the folder is not joined in.
+  const [own, setOwn] = useState<(Own & { root: string }) | null>(null);
+  const root = vault?.root ?? "";
+  useEffect(() => {
+    let gone = false;
+    void ownHere().then((found) => !gone && setOwn({ ...found, root }));
+    return () => void (gone = true);
+  }, [root, tree]);
+  const mine = own?.root === root ? own : null;
+  const ask = Boolean(vault) && !taken && !home && mine !== null && mine.count > 0;
+  // Files of the person's own are shared only by their pressing "In this folder" while that folder is open.
   const [picked, setPicked] = useState<string | null>(null);
-  const where = home || (ask ? picked === vault?.root : !taken) ? "here" : "new";
+  const where = home || (ask ? picked === vault?.root : !taken && mine?.count === 0) ? "here" : "new";
   const [problem, setProblem] = useState("");
 
   const go = () => {
     setProblem("");
-    void join(w, where).catch((e) => setProblem(said(e)));
+    // The open folder was picked on what the card said it holds: joined only if it still holds that.
+    void join(w, where, home || (ask && where === "here" && mine ? mine : false))
+      .then((now) => {
+        if (!now) return;
+        setOwn({ ...now, root });
+        setProblem(now.count ? `What “${vault?.name}” holds changed since this was shown: ${filesInWords(now)} now. Nothing was joined: look again, then press Join.` : `“${vault?.name}” holds nothing of yours now. Nothing was joined: press Join again.`);
+      })
+      .catch((e) => setProblem(said(e)));
   };
 
   return (
@@ -408,7 +426,7 @@ function Invitation({ w, onLater }: { w: Waiting; onLater?(): void }) {
           >
             <b>In its own folder</b>
             <small>
-              A new folder in Documents. Your notes in “{vault?.name}” stay yours.
+              A new folder in Documents. Your files in “{vault?.name}” stay yours.
             </small>
           </button>
           <button
@@ -419,8 +437,8 @@ function Invitation({ w, onLater }: { w: Waiting; onLater?(): void }) {
           >
             <b>In “{vault?.name}”</b>
             <small>
-              The {own === 1 ? "note" : `${own} notes`} already here{" "}
-              {own === 1 ? "becomes" : "become"} the team’s too.
+              {mine && filesInWords(mine).replace(/^./, (c) => c.toUpperCase())} already here{" "}
+              {mine && single(mine) ? "becomes" : "become"} the team’s too: notes, code, pictures, everything in it.
             </small>
           </button>
         </div>
