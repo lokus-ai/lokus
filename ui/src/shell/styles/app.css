@@ -729,3 +729,5 @@ kbd { font-family: var(--font-ui); font-size: var(--text-caption); color: var(--
 }
 .boundary { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; text-align: center; color: var(--fg-3); font-size: var(--text-small); }
 .boundary p { margin: 0; color: var(--fg-2); font-size: var(--text-ui); font-weight: 550; }
+/* What can be done about a notice (a move's Undo) sits beside its words. */
+.toast button { margin-left: 12px; padding: 0; color: inherit; font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }

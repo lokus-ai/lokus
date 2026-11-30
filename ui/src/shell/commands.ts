@@ -74,7 +74,6 @@ export function installShortcuts(): () => void {
   const onKey = (e: KeyboardEvent) => {
     if (!(e.metaKey || e.ctrlKey)) return;
     const pressed = chord(e);
-    // A box that names a chord as its own (the find bar's Cmd+G) keeps it while the keyboard is in it.
     const kept = e.target instanceof Element ? e.target.closest("[data-keys]")?.getAttribute("data-keys") : null;
     if (kept?.split(" ").includes(pressed)) return;
     // A bar that is open and on screen keeps its keys wherever the keyboard is (find: next and previous).

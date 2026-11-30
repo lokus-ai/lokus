@@ -84,6 +84,8 @@ export interface AppState {
   /** Other people with the active note open. */
   peers: Peer[];
   notice: string | null;
+  /** One thing that can be done about the notice, by a named command. */
+  noticeAction: { label: string; command: string } | null;
 }
 
 /** The graph's place in the tab strip, beside the notes. It is not a file. */
@@ -119,6 +121,7 @@ export const app = createStore<AppState>({
   team: null,
   peers: [],
   notice: null,
+  noticeAction: null,
 });
 
 // First listener, so every later one already runs against the folder this window shows.
@@ -239,9 +242,10 @@ export async function saveFile(file: File): Promise<string | null> {
   }
 }
 
-export function notify(message: string): void {
-  app.set({ notice: message });
-  window.setTimeout(() => app.get().notice === message && app.set({ notice: null }), 4000);
+/** Say something in passing; `action` is one command offered beside it (a move's Undo). */
+export function notify(message: string, action: { label: string; command: string } | null = null): void {
+  app.set({ notice: message, noticeAction: action });
+  window.setTimeout(() => app.get().notice === message && app.set({ notice: null, noticeAction: null }), action ? 8000 : 4000);
 }
 
 function report(e: unknown): void {
@@ -1348,11 +1352,16 @@ export async function renameEntry(from: string, to: string, root?: string): Prom
     // A shared vault renames through sync, which keeps each note's shared document with it.
     if (!(await syncRename(from, to, vault.root))) await runCore("note.rename", { from, to }, vault.root);
     if (app.get().vault !== vault) return false;
+    lastMove = null;
     moveOpen(from, to);
     await refreshTree(vault);
     return app.get().vault === vault;
   } catch (e) {
-    report(e);
+    // The core's own words for a place it will not write to are not the user's.
+    if (e instanceof Error && e.message.startsWith("path is outside the vault")) {
+      reportError(e, "shown");
+      notify(`“${to.slice(to.lastIndexOf("/") + 1).replace(/\.md$/i, "")}” cannot go there: that place is outside this vault or kept for Lokus's own files.`);
+    } else report(e);
     return false;
   }
 }
@@ -1368,8 +1377,45 @@ export async function moveEntry(path: string, folder: string, root?: string): Pr
     return false;
   }
   const moved = await renameEntry(path, to, root);
-  if (moved) notify(`Moved to ${folder || "the top of the vault"}`);
+  if (moved) {
+    lastMove = { from: path, to, root: app.get().vault?.root ?? "" };
+    notify(`Moved to ${folder || "the top of the vault"}`, { label: "Undo", command: "note.undoMove" });
+  }
   return moved;
+}
+
+/** The move made last, until it is undone, another file is moved or renamed, or the vault changes. */
+let lastMove: { from: string; to: string; root: string } | null = null;
+
+export function canUndoMove(): boolean {
+  return lastMove !== null && lastMove.root === app.get().vault?.root;
+}
+
+/** Put the thing moved last back where it was. Never over something that has taken its place since. */
+export async function undoMove(): Promise<boolean> {
+  const move = lastMove;
+  const vault = app.get().vault;
+  if (!move || !vault || move.root !== vault.root) return false;
+  await refreshTree(vault);
+  if (app.get().vault !== vault || lastMove !== move) return false;
+  const name = move.from.slice(move.from.lastIndexOf("/") + 1).replace(/\.md$/i, "");
+  const home = move.from.includes("/") ? `in “${move.from.slice(0, move.from.lastIndexOf("/"))}”` : "at the top of the vault";
+  const there = (path: string) => {
+    const lower = path.toLowerCase();
+    return [...allFiles(), ...allFolders()].some((f) => f.toLowerCase() === lower);
+  };
+  if (!there(move.to)) {
+    lastMove = null;
+    notify(`“${name}” is no longer where it was moved to, so the move was not undone.`);
+    return false;
+  }
+  if (there(move.from)) {
+    notify(`Not undone: there is now another “${name}” ${home}. Nothing was changed.`);
+    return false;
+  }
+  const back = await renameEntry(move.to, move.from, move.root);
+  if (back) notify(`Moved back ${home.replace(/^(in|at) /, "to ")}`);
+  return back;
 }
 
 /** Every folder of the vault, for choosing where a note goes. */

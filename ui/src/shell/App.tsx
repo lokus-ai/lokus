@@ -661,6 +661,7 @@ function Workspace() {
   const open = useCallback((path: string) => void openNote(path), []);
   const settings = useStore(app, (s) => s.settings);
   const notice = useStore(app, (s) => s.notice);
+  const noticeAction = useStore(app, (s) => s.noticeAction);
 
   return (
     <div className={`app${narrow ? " narrow" : ""}`} inert={!!settings} style={{ "--sidebar-width": `${sidebarWidth}px` } as CSSProperties}>
@@ -696,7 +697,16 @@ function Workspace() {
       <NoticedDrawer />
       <UpdateCard />
       <WhatsNew />
-      {notice && <div className="toast">{notice}</div>}
+      {notice && (
+        <div className="toast" role="status">
+          {notice}
+          {noticeAction && (
+            <button type="button" onClick={() => void runCommand(noticeAction.command)}>
+              {noticeAction.label}
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

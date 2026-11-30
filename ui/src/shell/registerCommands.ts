@@ -21,6 +21,8 @@ import {
   closeTabs,
   duplicateNote,
   moveEntry,
+  undoMove,
+  canUndoMove,
   reopenTab,
   revealInFinder,
   stepHistory,
@@ -90,6 +92,13 @@ const heading = (level: number): Command => ({
 });
 
 export function registerAllCommands(): void {
+  // Cmd+Z outside anything typed into takes back the move made last; in a note or a box it is theirs.
+  window.addEventListener("keydown", (e) => {
+    if (!(isMac ? e.metaKey : e.ctrlKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "z" || !canUndoMove()) return;
+    if (e.target instanceof Element && e.target.closest("input, textarea, select, [contenteditable]")) return;
+    e.preventDefault();
+    void undoMove();
+  }, true);
   registerCommands([
     { id: "palette.commands", title: "Command palette", keys: "Mod-Shift-p", run: () => flushSync(() => app.set({ palette: "commands" })) },
     { id: "palette.notes", title: "Go to note…", keys: "Mod-o", run: () => flushSync(() => app.set({ palette: "notes" })) },
@@ -129,6 +138,7 @@ export function registerAllCommands(): void {
         flushSync(() => app.set({ palette: "move", moving: path }));
       },
     },
+    { id: "note.undoMove", title: "Undo the last move", run: () => undoMove() },
     { id: "note.duplicate", title: "Duplicate note", run: (a) => {
         const path = typeof a.path === "string" ? a.path : app.get().active;
         return path && here(a) ? duplicateNote(path) : undefined;
