@@ -168,8 +168,11 @@ fn anew(was: &str, typed: &str) -> String {
     let mid = &parts[head..tail];
     let first_of_piece =
         |i: usize| i == 0 || parts.get(i).is_none_or(|l| l.piece != parts[i - 1].piece);
-    // What was changed is written stretch by stretch (a paragraph, a cell), each found by the
-    // marks that stand between them, so whatever stands between two changed ones stays.
+    if let Some(out) = paired(was, mid, rest) {
+        return out;
+    }
+    // Cells: what was changed is written cell by cell, each found by the marks that stand
+    // between them, so whatever stands between two changed ones stays.
     let mut each: Vec<String> = Vec::new();
     let mut left = rest;
     for (i, leaf) in mid.iter().enumerate() {
@@ -228,6 +231,86 @@ fn anew(was: &str, typed: &str) -> String {
         written(&wide),
         &was[parts[tail - 1].whole.1..]
     )
+}
+
+/// `text` as the stretches a blank line parts it into; a blank line inside a fenced block of
+/// code is the code's own and parts nothing.
+fn stretches(text: &str) -> Vec<&str> {
+    let (mut out, mut left) = (Vec::new(), text);
+    while let Some(cut) = outside_fence(left, "\n\n") {
+        out.push(&left[..cut]);
+        left = &left[cut + 2..];
+    }
+    out.push(left);
+    out
+}
+
+/// Paragraphs that were changed, with `typed` standing where they stood: the description with
+/// each paragraph that still reads as it did keeping the HTML it had, wherever it now stands
+/// among the others, and only the rest written anew. Changed ones that pair off one for one
+/// with what was typed are written each in its own place, so what stands between them stays;
+/// a run that does not pair off (two made one, one made three, some taken out) is written as
+/// one run. None when the stretches are not paragraphs (cells are told apart by their own marks).
+fn paired(was: &str, mid: &[Leaf], typed: &str) -> Option<String> {
+    let (last, rest) = mid.split_last()?;
+    if last.cell || rest.iter().any(|l| l.cell || l.sep != "\n\n") {
+        return None;
+    }
+    let new = if typed.is_empty() {
+        Vec::new()
+    } else {
+        stretches(typed)
+    };
+    // The longest run of paragraphs, in order, that read as they did.
+    let (n, m) = (mid.len(), new.len());
+    let mut long = vec![vec![0usize; m + 1]; n + 1];
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            long[i][j] = if mid[i].said == new[j] {
+                long[i + 1][j + 1] + 1
+            } else {
+                long[i + 1][j].max(long[i][j + 1])
+            };
+        }
+    }
+    let between = |i: usize| {
+        mid.get(i + 1)
+            .map_or("", |next| &was[mid[i].at.1..next.at.0])
+    };
+    let mut out = was[..mid[0].at.0].to_string();
+    let (mut i, mut j) = (0, 0);
+    while i < n || j < m {
+        // Up to the next one that reads as it did: the paragraphs that were, and what was typed.
+        let (mut a, mut b) = (i, j);
+        while a < n && b < m && mid[a].said != new[b] {
+            if long[a + 1][b] >= long[a][b + 1] {
+                a += 1;
+            } else {
+                b += 1;
+            }
+        }
+        if a == n || b == m {
+            (a, b) = (n, m);
+        }
+        if a - i == b - j {
+            for k in 0..a - i {
+                out.push_str(&written(new[j + k]));
+                out.push_str(between(i + k));
+            }
+        } else {
+            out.push_str(&written(&new[j..b].join("\n\n")));
+            if a > i {
+                out.push_str(between(a - 1));
+            }
+        }
+        if a < n {
+            out.push_str(&was[mid[a].at.0..mid[a].at.1]);
+            out.push_str(between(a));
+        }
+        (i, j) = ((a + 1).min(n), (b + 1).min(m));
+    }
+    out.push_str(&was[last.at.1..]);
+    Some(out)
 }
 
 /// One stretch of Google's HTML that is edited by itself: a top-level piece, or one cell of a
@@ -1545,6 +1628,18 @@ mod tests {
             "<pre>let a = 1;<br><br>let *b* = _2_;</pre><p>Two</p>"
         );
         assert!(super::kept(between, fenced).is_err());
+        // Two paragraphs made one block of code and a later one changed: the paragraph between, not touched, keeps its colour.
+        let coloured =
+            "<p>One</p><p>Two</p><p><span style=\"color: #ff0000\">Three</span></p><p>Four</p>";
+        assert_eq!(source(coloured), "One\n\nTwo\n\nThree\n\nFour");
+        assert_eq!(
+            kept(coloured, &format!("{fenced}\n\nThree\n\nFour x")),
+            "<pre>let a = 1;<br><br>let *b* = _2_;</pre><p><span style=\"color: #ff0000\">Three</span></p><p>Four x</p>"
+        );
+        assert_eq!(
+            kept(coloured, "One\n\nThree\n\nnew\n\nFour"),
+            "<p>One</p><p><span style=\"color: #ff0000\">Three</span></p><p>new</p><p>Four</p>"
+        );
         // Every piece written anew still reads the same.
         let all = kept(was, &format!("{shown}\n\nmore"));
         assert_eq!(all, format!("{was}<p>more</p>"));
