@@ -81,13 +81,24 @@ function findBar(view: EditorView): Panel {
   };
   dom.append(input, tally, button("Previous match (Shift+Enter)", "↑", () => findPrevious(view)), button("Next match (Enter)", "↓", () => findNext(view)), button("Close (Escape)", "×", close));
   show(view.state);
+  // While the bar is open Cmd+G and Shift+Cmd+G are next and previous wherever the keyboard is: in the
+  // note, the sidebar or nowhere. The app's own Cmd+G steps aside for a bar that says so.
+  dom.dataset.keysOpen = "Mod-g Mod-Shift-g";
+  const step = (e: KeyboardEvent) => {
+    if (!(e.metaKey || e.ctrlKey) || e.altKey || e.key.toLowerCase() !== "g" || e.target === input || !dom.offsetParent) return;
+    e.preventDefault();
+    e.stopPropagation();
+    (e.shiftKey ? findPrevious : findNext)(view);
+  };
   return {
     dom,
     top: true,
     mount: () => {
       input.focus();
       input.select();
+      window.addEventListener("keydown", step, true);
     },
+    destroy: () => window.removeEventListener("keydown", step, true),
     update(u: ViewUpdate) {
       const query = getSearchQuery(u.state);
       if (query.search !== input.value && document.activeElement !== input) input.value = query.search;
