@@ -51,12 +51,53 @@ const FILE: &[Item] = &[
     item("note.save", "note", "Save", Some("CmdOrCtrl+S")),
 ];
 const CLOSE: Item = item("note.close", "app", "Close Tab", Some("CmdOrCtrl+W"));
-const EDIT: &[Item] = &[item(
-    "search.open",
-    "workspace",
-    "Search in All Notes…",
-    Some("CmdOrCtrl+Shift+F"),
-)];
+const EDIT: &[Item] = &[
+    item("note.find", "note", "Find in Note…", Some("CmdOrCtrl+F")),
+    item(
+        "search.open",
+        "workspace",
+        "Search in All Notes…",
+        Some("CmdOrCtrl+Shift+F"),
+    ),
+];
+const GO: &[Item] = &[
+    item("history.back", "workspace", "Back", Some("CmdOrCtrl+[")),
+    item(
+        "history.forward",
+        "workspace",
+        "Forward",
+        Some("CmdOrCtrl+]"),
+    ),
+    item(
+        "tasks.open",
+        "workspace",
+        "Tasks",
+        Some("CmdOrCtrl+Shift+T"),
+    ),
+    item(
+        "calendar.open",
+        "workspace",
+        "Calendar",
+        Some("CmdOrCtrl+Shift+L"),
+    ),
+    item(
+        "customers.open",
+        "workspace",
+        "Customers",
+        Some("CmdOrCtrl+Shift+C"),
+    ),
+    item(
+        "noticed.open",
+        "workspace",
+        "Noticed",
+        Some("CmdOrCtrl+Shift+I"),
+    ),
+];
+const HELP: &[Item] = &[
+    item("news.open", "app", "What’s New", None),
+    item("updates.check", "app", "Check for Updates…", None),
+    item("onboarding.open", "app", "Run the Setup Again", None),
+];
 const FORMAT: &[Item] = &[
     item("editor.toggleBold", "editor", "Bold", Some("CmdOrCtrl+B")),
     item(
@@ -133,6 +174,8 @@ const VIEW: &[Item] = &[
     ),
 ];
 const WINDOW: &[Item] = &[
+    item("tab.new", "workspace", "New Tab", Some("CmdOrCtrl+T")),
+    item("tab.reopen", "workspace", "Reopen Closed Tab", None),
     item("tab.next", "tabs", "Next Tab", Some("Ctrl+Tab")),
     item(
         "tab.previous",
@@ -151,7 +194,9 @@ pub fn menu_commands() -> Vec<Item> {
         EDIT,
         FORMAT,
         VIEW,
+        GO,
         WINDOW,
+        HELP,
     ]
     .concat()
 }
@@ -306,16 +351,29 @@ pub fn build(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
     for item in WINDOW {
         window = window.item(&native(item)?);
     }
+    let mut go = SubmenuBuilder::new(app, "Go");
+    for item in GO {
+        if item.id == "tasks.open" {
+            go = go.separator();
+        }
+        go = go.item(&native(item)?);
+    }
+    let mut help = SubmenuBuilder::new(app, "Help");
+    for item in HELP {
+        help = help.item(&native(item)?);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        help = help.separator().about(None);
+    }
     menu = menu.items(&[
         &file.build()?,
         &edit.build()?,
         &format.build()?,
         &view.build()?,
+        &go.build()?,
         &window.build()?,
+        &help.build()?,
     ]);
-    #[cfg(not(target_os = "macos"))]
-    {
-        menu = menu.item(&SubmenuBuilder::new(app, "Help").about(None).build()?);
-    }
     menu.build()
 }

@@ -126,8 +126,10 @@ Small things that make it a daily driver, all plain commands over plain files:
 - **Right-click menus:** every surface that shows a thing has one menu, drawn by the shared
   `ui/src/shell/contextMenu.ts` (`openMenu`), and every item in it is a registered command sent
   the captured thing and the folder that was open, never the current selection. A note or file
-  has the same menu wherever it is shown (`fileMenu`): Open (Close tab on a tab), Reveal in
-  sidebar, Rename, Ask the assistant about this (files that are not notes), Move to trash. That
+  has the same menu wherever it is shown (`fileMenu`): Open (Close tab, Close others and Close
+  to the right on a tab), Open in new tab, Reveal in sidebar, Rename, Move to…, Duplicate
+  (notes), Copy link (notes), Show in Finder, Ask the assistant about this (files that are not
+  notes), Move to trash. A picture in a note offers Edit picture link and Copy picture address. That
   covers sidebar files, tabs, the file viewer, linked mentions and the assistant's file cards (a
   file still on an unsent message offers Remove from message in place of Rename and the
   trash). A sidebar
@@ -151,6 +153,40 @@ Small things that make it a daily driver, all plain commands over plain files:
   stopping sync. `tree.revealActive` (**Reveal active file in sidebar**) reopens the active
   file's parents and brings its row into view. Folder choices belong to the current workspace
   and window; switching workspaces starts a fresh tree, not another workspace's choices.
+- **Moving a note or folder:** dragging its sidebar row onto a folder (or onto the empty space,
+  for the top of the workspace) and **Move to…** in its menu (a list of the folders, filtered as
+  you type) are the same command, `note.move` `{path, to}`. It is a rename to the new place, so
+  links to the note keep working exactly as they do after a rename; a name already taken there
+  is refused. The box for choosing a folder closes when another workspace opens. A move never
+  writes into a note.
+- **Tabs:** a tab is never narrower than its name can be read in (136 px); more tabs than fit
+  scroll sideways and the open one is kept in view. The full name is the tab's tooltip. A tab is
+  dragged to a new place. The strip is one stop for the Tab key (arrow keys move inside it).
+  Cmd+T opens Go to note for a new tab; `tab.reopen` brings back the tab closed last (it has no
+  key: Cmd+Shift+T is Tasks); Cmd+[ and Cmd+] go back and forward through the notes shown in
+  this window. None of this is kept after the window closes, or when another workspace opens.
+- **Find in a note:** Cmd+F opens a bar over the note (CodeMirror's own search, with our bar):
+  the count ("3 of 12", "No matches"), next and previous (Enter, Shift+Enter, Cmd+G and Cmd+Shift+G, which open the graph only
+  while the bar is not open), Escape
+  closes it. It never changes the note. `ui/src/editor/find.ts`.
+- **Go to note, the command list and search:** a box opened by a shortcut takes every key from
+  the shortcut on, and Return only opens what is chosen; nothing typed reaches a note. Go to
+  note matches folder names too. A query matching nothing says so and chooses nothing. Search
+  shows how many notes it found, scrolls, and names a note as the sidebar does. The command
+  list has Theme: light, dark and match the system (the Appearance setting, no new one). "New
+  note from a template" with no template yet offers to create one: a note in `Templates`,
+  named by what was typed (leading dots left off). A folder the user spelled `templates` is that
+  same folder: it is used as it is, never renamed, and no second one is made.
+- **Pictures in a note:** `![words](path)` is looked for beside the note, then from the top of
+  the workspace; `../` is followed, and a path that would leave the workspace is never loaded.
+  A note moved to another folder keeps its text, so its `../assets/x.png` may no longer lead
+  to the picture: when the path as written finds nothing, the picture is the file of the
+  workspace whose path ends with it less the leading `../` (the first such file, as for any
+  path not found beside the note). A picture found nowhere stays as text. The note's file
+  still says the old path, so another program reading the folder may not find the picture. A click on a picture leaves it drawn; a double click, or the arrow keys,
+  put the caret in it and show its markdown. A first heading that only repeats the note's name
+  is not drawn a second time under the title (it is still in the file, and shown when the
+  caret is moved into it).
 - **Links inside a note:** `[[Note#Heading]]` and `[[Note^block]]` open the note at that place;
   `![[Note#Heading]]` embeds just that part. "Go to a heading" lists the open note's headings.
   A link to a web page, `[words](https://…)`, opens in the browser on a click, as a link to a
@@ -158,7 +194,9 @@ Small things that make it a daily driver, all plain commands over plain files:
   A picture, `![words](file)`, is shown when its file name has brackets in it too.
   A link whose address is on the line below, or a picture written over two lines, stays as text.
   A note that cannot be drawn does not open, and the note on screen stays as it was.
-- **Tables:** a table in a note is edited as a table. A click in a cell types into that cell (the
+- **Tables:** a table in a note is edited as a table. A table wider than the note's column
+  scrolls sideways by itself; the text around it keeps wrapping to the column, and a cell never
+  breaks inside a word. A click in a cell types into that cell (the
   cell shows its own markdown while typed in, the rest stay drawn), Tab and Enter move on and make
   a new row past the last one, and a right-click adds or removes a row or a column. Shift+F10 or
   the Menu key opens the same command menu from a cell. Arrow keys, Home and End move through

@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { formatKeys, listCommands, runCommand } from "./commands";
-import { allNotes, app, createFromTemplate, createNote, getEditor, openNote, type NoteVersion, restoreFromTrash, restoreVersion, templates, type TrashedFile, trashed, versions } from "./workspace";
+import { allFolders, allNotes, app, moveEntry, createFromTemplate, createNote, getEditor, openNote, type NoteVersion, restoreFromTrash, restoreVersion, templateFolder, templates, type TrashedFile, trashed, versions } from "./workspace";
 
 interface Item {
   key: string;
@@ -11,25 +11,31 @@ interface Item {
   run(): void;
 }
 
-/** Characters of `query` in order; tighter matches score higher. */
+/**
+ * How well `text` answers `query`; 0 is no match. Every word typed must be in the text. Letters
+ * merely in order count only when they sit close together, so "theme" never picks a long title
+ * that happens to hold t, h, e, m, e somewhere.
+ */
 function score(query: string, text: string): number {
   if (!query) return 1;
   const q = query.toLowerCase();
   const t = text.toLowerCase();
   const at = t.indexOf(q);
   if (at >= 0) return 1000 - at;
+  const words = q.split(/\s+/);
+  if (words.length > 1 && words.every((w) => t.includes(w))) return 700 - t.indexOf(words[0]);
   let i = 0;
   let gaps = 0;
   for (const ch of q) {
     const found = t.indexOf(ch, i);
     if (found < 0) return 0;
-    gaps += found - i;
+    if (i > 0) gaps += found - i;
     i = found + 1;
   }
-  return Math.max(1, 500 - gaps);
+  return gaps <= q.length ? 500 - gaps : 0;
 }
 
-type Mode = "commands" | "notes" | "headings" | "templates" | "trash" | "history";
+type Mode = "commands" | "notes" | "headings" | "templates" | "trash" | "history" | "move";
 
 const PLACEHOLDER: Record<Mode, string> = {
   commands: "Run a command…",
@@ -38,14 +44,16 @@ const PLACEHOLDER: Record<Mode, string> = {
   templates: "New note from a template…",
   trash: "Restore from the trash…",
   history: "Restore an earlier version of this note…",
+  move: "Move to a folder…",
 };
 const EMPTY: Record<Mode, string> = {
-  commands: "Nothing matches.",
-  notes: "Nothing matches.",
+  commands: "No commands match.",
+  notes: "No notes match.",
   headings: "This note has no headings.",
   templates: "No templates yet. Notes in a folder called Templates show up here.",
   trash: "The trash is empty.",
   history: "No earlier versions yet. One is kept when a note changes, at most every few minutes.",
+  move: "No folders match.",
 };
 
 const noteName = (path: string) => path.split("/").pop()!.replace(/\.md$/i, "");
@@ -63,6 +71,9 @@ export function Palette({ mode }: { mode: Mode }) {
     if (mode === "trash") void trashed().then(setTrash, () => setTrash([]));
     if (mode === "history") void versions().then(setHistory, () => setHistory([]));
   }, [mode]);
+  const moving = app.get().moving;
+  // The folder that was open when the box opened; a move chosen here is for a note of that one only.
+  const [root] = useState(() => app.get().vault?.root);
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
   const list = useRef<HTMLDivElement>(null);
@@ -72,13 +83,18 @@ export function Palette({ mode }: { mode: Mode }) {
     const source: Item[] =
       mode === "commands"
         ? listCommands()
-            .filter((c) => !c.hidden)
+            // The palette does not offer to open itself.
+            .filter((c) => !c.hidden && c.id !== "palette.commands")
             .map((c) => ({
               key: c.id,
               label: c.title,
               hint: c.keys ? formatKeys(c.keys) : undefined,
               run: () => void runCommand(c.id),
             }))
+        : mode === "move"
+          ? ["", ...allFolders()]
+              .filter((folder) => moving !== null && folder !== (folderOf(moving) ?? "") && folder !== moving && !folder.startsWith(`${moving}/`))
+              .map((folder) => ({ key: folder || "/", label: folder || "Top of the vault", run: () => void (moving && moveEntry(moving, folder, root)) }))
         : mode === "headings"
           ? (getEditor()?.headings() ?? []).map((h, i) => ({
               key: `${i}`,
@@ -105,7 +121,8 @@ export function Palette({ mode }: { mode: Mode }) {
     // A note's headings stay in reading order; everything else is ranked by the match.
     if ((mode === "headings" || mode === "history") && !query.trim()) return source;
     const ranked = source
-      .map((item) => ({ item, s: score(query.trim(), item.label) }))
+      // A note is also found by the folder it is in, behind a match on its own name.
+      .map((item) => ({ item, s: score(query.trim(), item.label) || (mode === "notes" && item.hint ? score(query.trim(), `${item.hint}/${item.label}`) / 2 : 0) }))
       .filter((r) => r.s > 0)
       .sort((a, b) => b.s - a.s)
       .slice(0, 50)
@@ -114,8 +131,15 @@ export function Palette({ mode }: { mode: Mode }) {
     if (mode === "notes" && name && !ranked.some((i) => i.label.toLowerCase() === name.toLowerCase())) {
       ranked.push({ key: "+new", label: `Create “${name}”`, run: () => void createNote(name) });
     }
+    // No templates yet: the one thing to do here is to make the first.
+    if (mode === "templates" && source.length === 0) {
+      // A name that starts with a dot would be a hidden file no list shows; the dots are left off.
+      const title = name.replace(/^\.+/, "");
+      const folder = templateFolder();
+      ranked.push({ key: "+template", label: title ? `Create template “${title}”` : "Create a template", hint: `A note in ${folder}`, run: () => void createNote(`${folder}/${title || "Untitled"}`) });
+    }
     return ranked;
-  }, [mode, query, trash, history]);
+  }, [mode, query, trash, history, moving]);
 
   useEffect(() => setIndex(0), [query]);
   useEffect(() => {
@@ -133,12 +157,20 @@ export function Palette({ mode }: { mode: Mode }) {
       <div className="palette" onMouseDown={(e) => e.stopPropagation()}>
         <input
           autoFocus
+          spellCheck={false}
+          autoCorrect="off"
+          autoCapitalize="off"
+          autoComplete="off"
           value={query}
           placeholder={PLACEHOLDER[mode]}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Escape") close();
-            else if (e.key === "Enter") choose(items[index]);
+            else if (e.key === "Enter") {
+              // The key is used up here: left alone, it went on to add a line to the note that opened.
+              e.preventDefault();
+              if (!e.nativeEvent.isComposing) choose(items[index]);
+            }
             else if (e.key === "ArrowDown") {
               e.preventDefault();
               setIndex((i) => Math.min(i + 1, items.length - 1));
@@ -160,7 +192,7 @@ export function Palette({ mode }: { mode: Mode }) {
               {item.hint && <span className="palette-hint">{item.hint}</span>}
             </button>
           ))}
-          {items.length === 0 && <p className="palette-empty">{query.trim() ? "Nothing matches." : EMPTY[mode]}</p>}
+          {items.length === 0 && <p className="palette-empty">{query.trim() ? (mode === "commands" ? "No commands match." : "Nothing matches.") : EMPTY[mode]}</p>}
         </div>
       </div>
     </div>

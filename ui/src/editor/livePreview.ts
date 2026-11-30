@@ -84,12 +84,32 @@ class Picture extends WidgetType {
   eq(other: Picture) {
     return other.url === this.url && other.alt === this.alt;
   }
-  toDOM() {
+  toDOM(view: EditorView) {
     const img = document.createElement("img");
     img.className = "cm-image";
     img.src = this.url;
     img.alt = this.alt;
     img.draggable = false;
+    const edit = () => {
+      view.dispatch({ selection: { anchor: view.posAtDOM(img) } });
+      view.focus();
+    };
+    // A click looks at the picture and leaves the caret where it was; a double click (or the
+    // arrow keys) puts the caret on it, which is what shows its Markdown.
+    img.addEventListener("mousedown", (e) => {
+      // The right button leaves the caret alone too, so the picture's own menu opens.
+      e.preventDefault();
+      if (e.button === 0 && e.detail === 2 && !view.state.readOnly) edit();
+    });
+    img.addEventListener("contextmenu", (e) => {
+      if (view.state.readOnly) return;
+      const at = view.posAtDOM(img);
+      const written = /^!\[[^\]]*\]\(<?([^)>\s]+)/.exec(view.state.sliceDoc(at, view.state.doc.lineAt(at).to))?.[1] ?? this.url;
+      openMenu(e, this.alt || "Picture", [
+        { id: "editor.select", label: "Edit picture link" },
+        { id: "clipboard.copy", label: "Copy picture address" },
+      ], { element: img, args: { anchor: at, text: written }, valid: () => img.isConnected, focus: () => view.focus() });
+    });
     return img;
   }
 }
@@ -119,7 +139,11 @@ function build(view: EditorView, hooks: PreviewHooks): DecorationSet {
 
         if (name.startsWith("ATXHeading")) {
           const level = name.slice(-1);
-          out.push(Decoration.line({ class: `cm-heading cm-h${level}` }).range(state.doc.lineAt(node.from).from));
+          const line = state.doc.lineAt(node.from);
+          // The page already shows its name above the note. A first heading that only repeats it
+          // is folded away until the caret is put on it.
+          const twin = level === "1" && !state.readOnly && !touches(state, line.from, line.to) && sameTitle(line.text, hooks.title?.()) && !state.sliceDoc(0, line.from).replace(/^---\n[\s\S]*?\n---\n?/, "").trim();
+          out.push(Decoration.line({ class: `cm-heading cm-h${level}${twin ? " cm-title-twin" : ""}` }).range(line.from));
           return;
         }
         if (name === "HeaderMark") {
@@ -129,6 +153,19 @@ function build(view: EditorView, hooks: PreviewHooks): DecorationSet {
             out.push(hide.range(node.from, node.to + (end ? end[0].length : 0)));
           }
           return;
+        }
+        // HTML is not run in a note. It is shown as what it is: source, in the code face.
+        if (name === "HTMLBlock") {
+          for (let pos = node.from; pos <= node.to; ) {
+            const line = state.doc.lineAt(pos);
+            out.push(Decoration.line({ class: "cm-html" }).range(line.from));
+            pos = line.to + 1;
+          }
+          return false;
+        }
+        if (name === "HTMLTag" && node.to > node.from) {
+          out.push(Decoration.mark({ class: "cm-html-tag" }).range(node.from, node.to));
+          return false;
         }
         if (name === "Blockquote") {
           for (let pos = node.from; pos <= node.to; ) {
@@ -185,7 +222,9 @@ function build(view: EditorView, hooks: PreviewHooks): DecorationSet {
           if (checked) out.push(Decoration.line({ class: "cm-task-done" }).range(line.from));
           const markStart = line.from + (/^\s*/.exec(line.text)?.[0].length ?? 0);
           if (!touches(state, markStart, node.to)) {
-            out.push(Decoration.replace({ widget: new Checkbox(checked, node.from) }).range(node.from, node.to));
+            // The space after the box goes with it, so a done task's line starts at its first word.
+            const gap = state.sliceDoc(node.to, node.to + 1) === " " && node.to < line.to ? 1 : 0;
+            out.push(Decoration.replace({ widget: new Checkbox(checked, node.from) }).range(node.from, node.to + gap));
           }
           return;
         }
@@ -841,7 +880,14 @@ function linkClicks(open: (target: string, newTab: boolean) => void) {
   });
 }
 
+/** Whether a heading line says only what the note is called. */
+export function sameTitle(line: string, title: string | null | undefined): boolean {
+  return Boolean(title) && /^#\s/.test(line) && line.replace(/^#\s+/, "").replace(/\s+#*\s*$/, "").trim().toLowerCase() === title!.trim().toLowerCase();
+}
+
 export interface PreviewHooks {
+  /** What the note on screen is called, where the page shows that name itself. */
+  title?(): string | null;
   /** Follow a link to a note; `newTab` when the person asked for it to open beside this one. */
   openLink(target: string, newTab?: boolean): void;
   resolveImage(src: string): string | null;
