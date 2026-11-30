@@ -276,9 +276,12 @@ function build(view: EditorView, hooks: PreviewHooks): DecorationSet {
             out.push(Decoration.replace({ widget: new NoPicture(address(state, named)) }).range(node.from, node.to));
           }
           // A picture written over two lines stays as text: a line break cannot be folded away here.
-          if (named && url && !touches(state, node.from, node.to) && !state.sliceDoc(node.from, node.to).includes("\n")) {
+          if (named && url && !state.sliceDoc(node.from, node.to).includes("\n")) {
             const text = state.sliceDoc(node.from, named.from);
-            out.push(Decoration.replace({ widget: new Picture(url, text.slice(2, text.lastIndexOf("]("))) }).range(node.from, node.to));
+            const widget = new Picture(url, text.slice(2, text.lastIndexOf("](")));
+            // With the caret in it the Markdown shows and the picture stays under it, so what follows
+            // moves by one line of text, not by the height of the picture.
+            out.push(touches(state, node.from, node.to) ? Decoration.widget({ widget, side: 1 }).range(node.to) : Decoration.replace({ widget }).range(node.from, node.to));
           }
           return false;
         }
