@@ -651,10 +651,8 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
       // As a stray click: nothing while a new event with something typed in it is open.
       if (selected === DRAFT && typed) return;
       // The next event from now, among those on this device; on an invitation N stays the answer "No".
-      // The next event with hours, wherever it is in the copy kept on this device (a year ahead is read), not only in the days shown.
-      const now = Date.now();
-      void runCalendar<{ events: CalEvent[] }>("calendar.events", { from: stamp(now), to: stamp(now + 366 * 86_400_000) }).then((r) => {
-        const next = r.events.filter((x) => !x.all_day && Date.parse(x.start) > now).sort((a, b) => Date.parse(a.start) - Date.parse(b.start))[0];
+      // The next event with hours, wherever it is in the copy kept on this device, not only in the days shown: Rust finds it.
+      void runCalendar<{ event: CalEvent | null }>("calendar.next", {}).then(({ event: next }) => {
         if (!next) return setNothingNext(true), void window.setTimeout(() => setNothingNext(false), 3000);
         setEvents((old) => (old.some((x) => x.key === next.key) ? old : [...old, next]));
         goTo(dayStart(Date.parse(next.start), zone));

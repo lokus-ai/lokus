@@ -78,6 +78,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec { name: "calendar.account.cancel", about: "Stop waiting for a sign-in that was started and not finished in the browser.", args: &[], writes: true },
     Spec { name: "calendar.account.remove", about: "Disconnect a calendar account and forget its sign-in and local copy.", args: &[("account", "string", "The account, like google:ana@acme.test")], writes: true },
     Spec { name: "calendar.calendars.set", about: "Hide or show a calendar, change its colour, or make it where new events go.", args: &[("account", "string", "The account"), ("calendar", "string", "The calendar's id"), ("hidden", "boolean", "Hide it"), ("color", "string", "A colour like #4f7cff"), ("default", "boolean", "New events go here")], writes: true },
+    Spec { name: "calendar.next", about: "The next event with hours after now, among those kept on this device (a year ahead).", args: &[], writes: false },
     Spec { name: "calendar.shift", about: "Where a drag on the week puts an event, without changing it.", args: &[("start", "string", "The event's start"), ("end", "string", "Its end"), ("shift", "object", "{zone, start} minutes along the wall clock for the start, or {zone, end} for the end")], writes: false },
     Spec { name: "calendar.events", about: "The events between two times, from the local copy.", args: &[("from", "string", "Start, like 2026-12-01T00:00:00Z"), ("to", "string", "End")], writes: false },
     Spec { name: "calendar.event.get", about: "One event.", args: &[("key", "string", "The event's key")], writes: false },
@@ -1050,6 +1051,19 @@ async fn run_one(
                 store.set_setting("default", &format!("{account}|{id}"))?;
             }
             Ok(json!({ "calendars": store.calendars()? }))
+        }
+        "calendar.next" => {
+            // Events come in order of their start; one under way is not the next one.
+            let now = stamp(Utc::now());
+            let next = if Store::exists(dir) {
+                Store::open(dir)?
+                    .events(&now, &stamp(Utc::now() + Duration::days(366)), false)?
+                    .into_iter()
+                    .find(|e| !e.all_day && e.start > now)
+            } else {
+                None
+            };
+            Ok(json!({ "event": next }))
         }
         "calendar.shift" => {
             let (start, end) = dragged(

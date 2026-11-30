@@ -632,6 +632,7 @@ turned off in the assistant's settings.
 | `calendar.event.send`, `.discard`, `.retry` | send or drop an event's held changes; try a refused one again |
 | `calendar.sync` | send the queue, read what changed |
 | `calendar.busy` | people's busy times from the provider |
+| `calendar.next` | the next event with hours after now in the local copy, a year ahead; none when there is none |
 | `calendar.shift` | where a drag of so many wall-clock minutes puts an event; changes nothing |
 | `calendar.people` | people met in the events kept here, for suggesting a guest (read when an event is opened, not on every refresh) |
 | `calendar.team.publish`, `calendar.team` | write own busy times to the team folder; read everyone's |
