@@ -139,6 +139,8 @@ div.cal-person { color: var(--fg); }
 .cal-top { position: sticky; top: 0; z-index: 20; background: var(--bg); box-shadow: 0 1px 0 var(--border); }
 /* The rows hold more days than are seen, the same number either side: they are as much wider than the week, and moved across it as one. The column of hours is moved back by as much, so it stays. */
 .cal-head, .cal-allday, .cal-hours { display: grid; grid-template-columns: var(--gutter) repeat(var(--days), minmax(0, 1fr)); width: calc(var(--gutter) + (100% - var(--gutter)) * var(--days) / var(--seen)); }
+/* The rows moved across with two fingers, and the hours moved back, are each kept as one drawn sheet, so moving them draws nothing anew. */
+.cal-head, .cal-allday, .cal-hours, .cal-grid .cal-gutter { will-change: transform; }
 .cal-grid .cal-gutter { z-index: 21; background: var(--bg); align-self: stretch; }
 .cal-head .cal-gutter { display: flex; align-items: center; justify-content: flex-end; }
 .cal-head { height: 36px; align-items: center; }

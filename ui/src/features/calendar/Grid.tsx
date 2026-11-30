@@ -1,7 +1,7 @@
 /** @part-of ui.calendar */
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { runCalendar, type CalEvent } from "../../bridge/calendar";
-import { addDays, addMinutes, clock, DAY, dateOf, dayLabel, dayStart, hourName, MINUTE, minutesInto, place, stamp, wall, weekday } from "./time";
+import { addDays, addMinutes, clock, DAY, dateOf, dayLabel, dayStart, hourName, MINUTE, minutesInto, once, place, stamp, wall, weekday } from "./time";
 
 const HOUR = 60;
 const PX = HOUR / 60;
@@ -63,7 +63,7 @@ function widthOf(word: string): number {
     pen = document.createElement("canvas").getContext("2d");
     if (pen) pen.font = `550 12px ${getComputedStyle(document.body).fontFamily}`;
   }
-  return pen ? pen.measureText(word).width : word.length * 6.6;
+  return pen ? once(`wide ${word}`, () => pen!.measureText(word).width) : word.length * 6.6;
 }
 const nextDate = (date: string) => new Date(Date.parse(`${date}T00:00:00Z`) + DAY).toISOString().slice(0, 10);
 /** A person's initials, from a name or the start of an email. */
@@ -270,7 +270,7 @@ export function Grid({ days, lead, seen, zone, events, selected, fresh, overlays
   const spoken = (e: CalEvent) =>
     [
       e.title || "No title",
-      new Date(e.start).toLocaleDateString([], { timeZone: zone, weekday: "long", month: "long", day: "numeric" }),
+      once(`date ${zone} ${e.start}`, () => new Date(e.start).toLocaleDateString([], { timeZone: zone, weekday: "long", month: "long", day: "numeric" })),
       e.all_day ? "all day" : `${clock(e.start, zone)} to ${clock(e.end, zone)}`,
       e.guests.length ? `${e.guests.length} ${e.guests.length === 1 ? "guest" : "guests"}` : "",
       e.unsent ? "invitation not sent" : e.pending ? "changes not sent" : e.queued ? "waiting to be sent" : "",

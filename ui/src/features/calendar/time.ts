@@ -17,11 +17,23 @@ function format(zone: string): Intl.DateTimeFormat {
   return f;
 }
 
+/** What a clock or a calendar says of an instant is asked for again and again while the days are drawn, and asking is slow: each answer is worked out once and kept. */
+const said = new Map<string, unknown>();
+export function once<T>(key: string, make: () => T): T {
+  if (said.has(key)) return said.get(key) as T;
+  if (said.size > 50_000) said.clear();
+  const made = make();
+  said.set(key, made);
+  return made;
+}
+
 /** The wall clock in `zone` at an instant, as if it were UTC. */
 export function wall(at: number, zone: string): number {
-  const p: Record<string, number> = {};
-  for (const part of format(zone).formatToParts(at)) if (part.type !== "literal") p[part.type] = Number(part.value);
-  return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
+  return once(`wall ${zone} ${at}`, () => {
+    const p: Record<string, number> = {};
+    for (const part of format(zone).formatToParts(at)) if (part.type !== "literal") p[part.type] = Number(part.value);
+    return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
+  });
 }
 
 /** The instant at which the wall clock in `zone` reads `clock` (given as if UTC). */
@@ -71,18 +83,23 @@ export const stamp = (at: number) => new Date(at).toISOString().replace(/\.\d+Z$
 
 /** 12 or 24 hours as the Mac is set (the status says which); the language's own habit when it is not set there. */
 let cycle: { hourCycle?: "h23" | "h12" } = {};
-export const setHours24 = (on: boolean | null | undefined) => void (cycle = on == null ? {} : { hourCycle: on ? "h23" : "h12" });
+export const setHours24 = (on: boolean | null | undefined) => {
+  const to = on == null ? undefined : on ? "h23" : "h12";
+  // What was said on the other clock is said anew.
+  if (to !== cycle.hourCycle) said.clear();
+  cycle = to ? { hourCycle: to } : {};
+};
 
 export function clock(at: number | string, zone: string): string {
-  return new Date(at).toLocaleTimeString([], { timeZone: zone, hour: "numeric", minute: "2-digit", ...cycle });
+  return once(`clock ${zone} ${at}`, () => new Date(at).toLocaleTimeString([], { timeZone: zone, hour: "numeric", minute: "2-digit", ...cycle }));
 }
 
 /** An hour of the day as the grid's left column names it: "1 PM", or "13" on a 24-hour Mac. */
-export const hourName = (h: number) => new Date(Date.UTC(2026, 0, 5, h)).toLocaleTimeString([], { timeZone: "UTC", hour: "numeric", ...cycle });
+export const hourName = (h: number) => once(`hour ${h}`, () => new Date(Date.UTC(2026, 0, 5, h)).toLocaleTimeString([], { timeZone: "UTC", hour: "numeric", ...cycle }));
 
 export function dayLabel(at: number, zone: string): { name: string; number: string } {
   const d = new Date(at);
-  return { name: d.toLocaleDateString([], { timeZone: zone, weekday: "short" }), number: d.toLocaleDateString([], { timeZone: zone, day: "numeric" }) };
+  return once(`day ${zone} ${at}`, () => ({ name: d.toLocaleDateString([], { timeZone: zone, weekday: "short" }), number: d.toLocaleDateString([], { timeZone: zone, day: "numeric" }) }));
 }
 
 /** For a `datetime-local` input: the wall clock in `zone`. */

@@ -366,6 +366,7 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
       const width = all[0]?.getBoundingClientRect().width ?? 0;
       return { width, home: Math.round((all.length / 3) * width) };
     };
+    let sizes = { width: 0, home: 0 };
     const put = (x: number) => (rows().forEach((r) => (r.style.transform = `translateX(${-x}px)`)), gutters().forEach((g) => (g.style.transform = `translateX(${x}px)`)));
     const passed = (days: number) => flushSync(() => pass.current(days));
     const rest = () => {
@@ -390,7 +391,9 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
       axis ||= Math.abs(across) > Math.abs(e.shiftKey ? 0 : e.deltaY) ? "x" : "y";
       if (axis === "y") return;
       e.preventDefault();
-      const { width, home } = measure();
+      // Measured once as a movement begins, not at each step of it.
+      if (!sliding.current || !sizes.width) sizes = measure();
+      const { width, home } = sizes;
       if (!width) return;
       // Caught while still coming to rest: it goes on from where it is drawn.
       if (stop) (stop(), (stop = null), (off = -new DOMMatrixReadOnly(getComputedStyle(rows()[0]).transform).m41 - home));
