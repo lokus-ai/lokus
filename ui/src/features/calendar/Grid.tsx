@@ -44,6 +44,8 @@ interface Drag {
   event?: CalEvent;
   /** Where the pointer went down, and where it is: a day and a minute of that day; `out` when it is over no day in sight. */
   from: { day: number; minute: number; out?: boolean };
+  /** The date it went down on: the days drawn can change under a held event (they are moved across with two fingers), and `from.day` is counted anew from this. */
+  on: number;
   to: { day: number; minute: number; out?: boolean };
   moved: boolean;
   /** Where on the screen the pointer went down: a new event is drawn out only once it has left that spot. */
@@ -122,11 +124,12 @@ export function Grid({ days, lead, seen, zone, events, selected, fresh, overlays
   const at = (e: { clientX: number; clientY: number }) => {
     const box = hours.current!.getBoundingClientRect();
     const width = (box.width - GUTTER) / days.length;
-    const day = Math.min(lead + seen - 1, Math.max(lead, Math.floor((e.clientX - box.left - GUTTER) / width)));
+    const day = Math.min(days.length - 1, Math.max(0, Math.floor((e.clientX - box.left - GUTTER) / width)));
     const minute = Math.min(24 * 60, Math.max(0, (e.clientY - box.top) / PX));
-    // Only the days in sight can be pointed at: the hour labels, the days kept ready on either side and whatever lies beside the grid are no day.
+    // Only what is seen of the days can be pointed at (a day half in sight, where it shows): the hour labels, the days' names and the all-day row above, the days kept ready on either side and whatever lies beside the grid are no day.
     const sight = hours.current!.parentElement!.getBoundingClientRect();
-    const out = e.clientX < sight.left + GUTTER || e.clientX >= sight.right;
+    const [above, pane] = [hours.current!.previousElementSibling!.getBoundingClientRect().bottom, scroll.current!.getBoundingClientRect()];
+    const out = e.clientX < sight.left + GUTTER || e.clientX >= sight.right || e.clientY < above || e.clientY > pane.bottom;
     return { day, minute: Math.round(minute / SNAP) * SNAP, out };
   };
   /** A minute of a shown day as an instant: by the wall clock, so it is right across a clock change. */
@@ -134,16 +137,28 @@ export function Grid({ days, lead, seen, zone, events, selected, fresh, overlays
 
   // The drag as it is this instant: a press and release can arrive before the next draw.
   const held = useRef<Drag | null>(null);
+  const letGo = useRef<(() => void) | null>(null);
+  useEffect(() => () => letGo.current?.(), []);
   const begin = (kind: Drag["kind"], e: PointerEvent, event?: CalEvent) => {
     if (e.button !== 0) return;
     e.stopPropagation();
     const from = at(e);
-    held.current = { kind, event, from, to: from, moved: false, x: e.clientX, y: e.clientY };
+    held.current = { kind, event, from, on: days[from.day], to: from, moved: false, x: e.clientX, y: e.clientY };
     setDrag(held.current);
     // The pointer is followed over the whole window until it is let go: a card that goes to another day is drawn anew and no longer holds the pointer, and a release over the hour labels or beside the grid must still end the drag.
-    const [onMove_, onUp] = [(ev: globalThis.PointerEvent) => follow.current.move(ev), () => follow.current.finish()];
+    // Where it is let go counts too: outside the window no move is told of, only the release. A drag the system takes away, or one whose grid is gone, is given up.
+    const onMove_ = (ev: globalThis.PointerEvent) => follow.current.move(ev);
+    const end = (ev?: globalThis.PointerEvent) => {
+      for (const kind of ["pointerup", "pointercancel"] as const) window.removeEventListener(kind, end);
+      window.removeEventListener("pointermove", onMove_);
+      letGo.current = null;
+      if (ev?.type === "pointerup") return follow.current.move(ev), follow.current.finish();
+      held.current = null;
+      setDrag(null);
+    };
+    letGo.current?.();
+    letGo.current = end;
     window.addEventListener("pointermove", onMove_);
-    const end = () => (window.removeEventListener("pointermove", onMove_), window.removeEventListener("pointerup", end), window.removeEventListener("pointercancel", end), onUp());
     window.addEventListener("pointerup", end);
     window.addEventListener("pointercancel", end);
     // A pointer that is not really down (a scripted one) cannot be captured; the drag still works inside the column.
@@ -153,8 +168,17 @@ export function Grid({ days, lead, seen, zone, events, selected, fresh, overlays
       /* nothing to capture */
     }
   };
-  const move = (e: { clientX: number; clientY: number }) => {
+  /** The held drag, its first day counted in the days drawn now; given up when that day is no longer among them. */
+  const holding = () => {
     const drag = held.current;
+    if (!drag || days[drag.from.day] === drag.on) return drag;
+    const day = days.indexOf(drag.on);
+    if (day < 0) return letGo.current?.(), null;
+    setDrag((held.current = { ...drag, from: { ...drag.from, day } }));
+    return held.current;
+  };
+  const move = (e: { clientX: number; clientY: number }) => {
+    const drag = holding();
     if (!drag) return;
     // An empty time is only dragged across once the pointer has left where it went down.
     if (drag.kind === "new" && !drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < DRAGGED) return;
@@ -193,7 +217,7 @@ export function Grid({ days, lead, seen, zone, events, selected, fresh, overlays
     return placed?.key === d.event!.key ? placed.at : null;
   };
   const finish = () => {
-    const drag = held.current;
+    const drag = holding();
     if (!drag) return;
     held.current = null;
     setDrag(null);
