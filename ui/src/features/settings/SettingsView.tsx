@@ -41,10 +41,12 @@ function Assistant() {
   const hasKey = settings.keys[config.provider];
   const save = async (patch: Partial<AiConfig>) => {
     setNote(null);
-    const next = { ...config, ...patch };
-    setSettings({ ...settings, config: next });
+    setSettings({ ...settings, config: { ...config, ...patch } });
     saving.current += 1;
-    await saveAiConfig(next)
+    // Only what was changed here is written, onto the settings as they are saved by now:
+    // the rest of this form may be older than what another window or a key being kept has saved.
+    await aiSettings()
+      .then((saved) => saveAiConfig({ ...saved.config, ...patch }))
       .catch((e) => setNote(message(e)))
       .finally(() => (saving.current -= 1));
   };
