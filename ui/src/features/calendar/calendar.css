@@ -16,6 +16,10 @@
 .cal-icon { width: 28px; height: 28px; display: inline-grid; place-items: center; border-radius: var(--radius-sm); color: var(--fg-3); flex: none; transition: background var(--fast), color var(--fast); }
 .cal-icon:hover { background: var(--bg-hover); color: var(--fg); }
 .cal-icon:active { background: var(--bg-active); }
+/* A button whose side is open stays pressed. */
+.cal-icon[aria-pressed="true"] { background: var(--bg-active); color: var(--fg); }
+.cal-icon:disabled { opacity: 0.4; pointer-events: auto; }
+.cal-icon:disabled:hover { background: none; color: var(--fg-3); }
 .cal-button, .cal-pick.outlined { height: 28px; padding: 0 10px; display: inline-flex; align-items: center; gap: 6px; border-radius: var(--radius-sm); box-shadow: inset 0 0 0 1px var(--border); color: var(--fg); white-space: nowrap; transition: background var(--fast); }
 .cal-button:hover, .cal-pick.outlined:hover { background: var(--bg-hover); }
 .cal-button:active, .cal-pick.outlined:active { background: var(--bg-active); }
@@ -36,6 +40,12 @@
 .cal-split { display: inline-flex; gap: 1px; }
 .cal-split .primary:first-child { border-radius: var(--radius-sm) 0 0 var(--radius-sm); }
 .cal-split .primary:last-child { border-radius: 0 var(--radius-sm) var(--radius-sm) 0; padding: 0 7px; }
+/* A sign-in open in the browser: what is being waited for, and the way out of it. */
+.cal-signing { min-height: var(--row-height); padding: 0 8px; display: flex; align-items: center; gap: 8px; color: var(--fg-2); }
+.cal-signing > .cal-pick, .cal-side .cal-signing > .cal-pick { flex: none; width: auto; color: var(--fg-2); }
+.cal-signing > span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; animation: cal-wait 1.6s ease-in-out infinite; }
+@keyframes cal-wait { 50% { opacity: 0.5; } }
+@media (prefers-reduced-motion: reduce) { .cal-signing > span { animation: none; } }
 .cal-error { margin: 0; padding: 0 8px; color: var(--danger); overflow-wrap: anywhere; }
 .cal-waiting { margin: 0; padding: 0 8px; color: var(--warn); overflow-wrap: anywhere; }
 .cal-dot { width: 10px; height: 10px; border-radius: 3px; flex: none; display: block; }
@@ -50,11 +60,10 @@
 /* ---- The list on the left: a small month, then the accounts and people. ---- */
 .cal-side { position: relative; width: var(--cal-side-wide, 220px); flex: none; min-width: 0; display: flex; flex-direction: column; background: var(--bg-sidebar); border-right: 1px solid var(--border); }
 .cal-side.away { display: none; }
-.cal-side.over { position: absolute; z-index: 25; top: 0; bottom: 0; left: 0; box-shadow: var(--shadow-pop); border-right: 0; }
-.cal-scrim { position: absolute; inset: 0; z-index: 24; }
 .cal-side-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 8px 16px; display: flex; flex-direction: column; gap: 12px; border-top: 1px solid var(--border); scrollbar-width: none; }
 .cal-side section { display: flex; flex-direction: column; min-width: 0; }
-.cal-month { padding: 10px 12px 12px; flex: none; }
+/* The small month's name stands on the line the days' own month stands on, across the edge between them. */
+.cal-month { padding: 12px; flex: none; }
 .cal-month-bar { display: flex; align-items: center; height: 28px; padding-left: 4px; }
 .cal-month-bar b { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cal-month-bar .cal-icon { width: 24px; height: 24px; }
@@ -112,9 +121,9 @@ div.cal-person { color: var(--fg); }
 /* ---- The bar: one row, every item 28 high on one line, 8 apart. What gives way, and in what order, is CalendarView's. ---- */
 .cal-main { position: relative; overflow-x: clip; flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .cal-undo { position: absolute; z-index: 30; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; padding: 6px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); box-shadow: 0 4px 16px rgb(0 0 0 / 0.18); font-size: var(--text-caption); }
-.cal-bar { height: var(--cal-bar); flex: none; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 0 12px 0 10px; }
+.cal-bar { height: var(--cal-bar); flex: none; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 0 12px 0 16px; }
 .cal-bar > * { flex: none; }
-.cal-bar h2 { flex: 0 1 auto; min-width: 0; margin: 0 0 0 2px; font-size: var(--text-h3); line-height: 28px; font-weight: 650; letter-spacing: -0.015em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cal-bar h2 { flex: 0 1 auto; min-width: 0; margin: 0; font-size: var(--text-h3); line-height: 28px; font-weight: 650; letter-spacing: -0.015em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cal-bar h2 span { font-weight: 400; color: var(--fg-2); }
 .cal-spacer { flex: 1 1 0 !important; min-width: 0; }
 .cal-status { flex: 0 1 auto !important; min-width: 0; color: var(--fg-3); font-size: var(--text-caption); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
@@ -124,10 +133,16 @@ div.cal-person { color: var(--fg); }
 .cal-steps { display: inline-flex; }
 
 /* ---- The week. One grid for the day names, the all-day row and the hours, so they line up. ---- */
-.cal-grid { flex: 1; min-height: 0; display: flex; flex-direction: column; --gutter: 56px; }
-.cal-scroll { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; position: relative; }
+.cal-grid { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.cal-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; position: relative; }
+.cal-across { overflow: clip; min-height: 100%; }
 .cal-top { position: sticky; top: 0; z-index: 20; background: var(--bg); box-shadow: 0 1px 0 var(--border); }
-.cal-head, .cal-allday, .cal-hours { display: grid; grid-template-columns: var(--gutter) repeat(var(--days), minmax(0, 1fr)); }
+/* The rows hold more days than are seen, the same number either side: they are as much wider than the week, and moved across it as one. The column of hours is moved back by as much, so it stays. */
+.cal-head, .cal-allday, .cal-hours { display: grid; grid-template-columns: var(--gutter) repeat(var(--days), var(--day)); width: calc(var(--gutter) + var(--days) * var(--day)); }
+/* The rows moved across with two fingers, and the hours moved back, are each kept as one drawn sheet, so moving them draws nothing anew. */
+.cal-head, .cal-allday, .cal-hours, .cal-grid .cal-gutter, .cal-column, .cal-now-week { will-change: transform; }
+.cal-grid .cal-gutter { z-index: 21; background: var(--bg); align-self: stretch; }
+.cal-head .cal-gutter { display: flex; align-items: center; justify-content: flex-end; }
 .cal-head { height: 36px; align-items: center; }
 .cal-gutter { position: relative; padding-right: 8px; text-align: right; color: var(--fg-3); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .cal-hours > .cal-gutter span { position: absolute; right: 8px; line-height: 14px; margin-top: -7px; }
@@ -141,8 +156,11 @@ div.cal-person { color: var(--fg); }
 .cal-allday { border-top: 1px solid var(--border); align-items: start; }
 .cal-allday .cal-gutter { line-height: 26px; }
 .cal-allday-cell { min-width: 0; min-height: 26px; padding: 3px 8px 3px 1px; display: flex; flex-direction: column; gap: 2px; border-left: 1px solid var(--border); }
-.cal-hours { position: relative; background-image: linear-gradient(to bottom, var(--border) 1px, transparent 1px); background-size: 100% 60px; background-position: 0 -1px; }
-.cal-column { position: relative; min-width: 0; border-left: 1px solid var(--border); touch-action: none; }
+/* The hour lines begin where the first day does: the column of hours has no line behind its numbers. */
+.cal-hours { position: relative; }
+.cal-column { position: relative; min-width: 0; border-left: 1px solid var(--border); touch-action: none; background-image: linear-gradient(to bottom, var(--border) 1px, transparent 1px); background-size: 100% 60px; background-position: 0 -1px; background-repeat: repeat-y; }
+/* Each day is a sheet of its own, so what opens out of one (the list of more, the time beside a new event) is lifted over the days after it. */
+.cal-column:has(.cal-more-list, .cal-tip) { z-index: 20; }
 .cal-column.weekend, .cal-allday-cell.weekend { background-color: color-mix(in srgb, var(--fg) calc(2.5% + 2% * var(--cal-dark)), transparent); }
 
 /* An event: one box, one radius, the calendar's colour as a straight strip the box clips. */
@@ -192,6 +210,9 @@ div.cal-person { color: var(--fg); }
 /* Maybe: hatched and outlined in its colour, as Google and Cron draw it; a plain fill means Going. */
 .cal-event.tentative:not(.selected) { --fill: var(--bg); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 70%, var(--bg)), 0 0 0 1px var(--bg); background-image: repeating-linear-gradient(135deg, color-mix(in srgb, var(--c) calc(30% + 10% * var(--cal-dark)), transparent) 0 4px, transparent 4px 8px); }
 .cal-event.pending:not(.selected, .tentative) { background-image: repeating-linear-gradient(135deg, transparent 0 5px, color-mix(in srgb, var(--c) 12%, transparent) 5px 10px); }
+/* A new event not sent yet, set aside while something else is open: a dashed outline, no bar, so it is not taken for one that is on the calendar. */
+.cal-event.draft:not(.selected), .cal-chip.draft:not(.selected) { --fill: var(--bg); outline: 1px dashed color-mix(in srgb, var(--c) 80%, var(--bg)); outline-offset: -1px; }
+.cal-event.draft:not(.selected)::before, .cal-chip.draft:not(.selected)::before { display: none; }
 .cal-event.dragged { z-index: 17 !important; box-shadow: 0 0 0 1px var(--bg), var(--shadow-pop); transition: none; }
 .cal-event.ghost { --c: var(--accent); z-index: 17; pointer-events: none; }
 .cal-resize { position: absolute; left: 0; right: 0; bottom: 0; height: 5px; cursor: ns-resize; }
@@ -200,12 +221,10 @@ div.cal-person { color: var(--fg); }
 .cal-busy { position: absolute; left: 1px; right: 8px; background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--c) 30%, transparent) 0 4px, color-mix(in srgb, var(--c) 10%, transparent) 4px 8px); border-radius: var(--radius-xs); pointer-events: none; }
 .cal-busy i { position: absolute; z-index: 15; top: 2px; right: 2px; min-width: 16px; height: 16px; padding: 0 3px; display: grid; place-items: center; border-radius: 8px; background: color-mix(in srgb, var(--c) 30%, var(--bg)); color: color-mix(in oklab, var(--c) 55%, var(--fg)); box-shadow: 0 0 0 1px var(--bg); font-style: normal; font-size: 9px; font-weight: 600; line-height: 1; opacity: 0; transition: opacity var(--dur-fast, 120ms); }
 .cal-column:hover .cal-busy i { opacity: 1; }
-/* Beneath the events: the line shows between them and its dot at the day's edge, and never runs through a title. */
-/* The time now: its own label in the hours, a faint line across the days shown, a full line with a dot at its start over today. All under the cards. */
-.cal-now { position: absolute; left: 0; right: 0; height: 2px; margin-top: -1px; background: var(--danger); z-index: 0; pointer-events: none; }
-.cal-now::before { content: ""; position: absolute; left: 0; top: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--danger); }
-.cal-now-week { position: absolute; left: var(--gutter); right: 0; height: 1px; background: color-mix(in srgb, var(--danger) 35%, transparent); pointer-events: none; }
-.cal-hours > .cal-gutter .cal-now-at { position: absolute; right: 6px; line-height: 14px; margin-top: -7px; font-size: 10px; font-weight: 600; color: var(--danger); }
+/* The time now: its own label in the hours, where the hour's own would be; a line one pixel thin across the days, faint but for today's. Over the cards, and never over the hours. */
+.cal-now { position: absolute; left: 0; right: 0; height: 2px; margin-top: -1px; background: var(--danger); z-index: 19; pointer-events: none; }
+.cal-now-week { position: absolute; left: var(--gutter); right: -100%; height: 1px; background: color-mix(in srgb, var(--danger) 65%, var(--bg)); z-index: 19; pointer-events: none; }
+.cal-hours > .cal-gutter .cal-now-at { position: absolute; right: 8px; line-height: 14px; margin-top: -7px; font-weight: 600; color: var(--danger); }
 
 /* ---- The panel on the right: the event, or today. A row per property: a 16 px icon, then what it is. ---- */
 .cal-panel { width: var(--cal-panel-wide, 300px); flex: none; min-width: 0; display: flex; flex-direction: column; border-left: 1px solid var(--border); background: var(--bg); user-select: text; -webkit-user-select: text; }
@@ -280,7 +299,6 @@ div.cal-person { color: var(--fg); }
 .cal-edge.panel::after { left: -1px; }
 .cal-edge:hover::after { opacity: 0.5; transition-delay: 120ms; }
 .cal-edge.held::after { opacity: 1; }
-.cal-side.over .cal-edge { display: none; }
 .cal-avatar { position: relative; width: 22px; height: 22px; margin: 0 5px; flex: none; display: grid; place-items: center; border-radius: 50%; background: color-mix(in srgb, var(--c) 22%, var(--bg)); color: color-mix(in oklab, var(--c) 62%, var(--fg)); font-size: 10px; font-weight: 600; line-height: 1; }
 .cal-answer { position: absolute; right: -4px; bottom: -4px; width: 11px; height: 11px; display: grid; place-items: center; border-radius: 50%; background: var(--bg); color: #fff; box-shadow: inset 0 0 0 1.5px var(--fg-3), 0 0 0 1.5px var(--bg); font-style: normal; font-size: 8px; font-weight: 700; line-height: 1; }
 .cal-guest:hover .cal-answer { box-shadow: inset 0 0 0 1.5px var(--fg-3), 0 0 0 1.5px var(--bg-hover); }
@@ -376,9 +394,13 @@ div.cal-person { color: var(--fg); }
 .cal-event.wraps b { display: block; max-height: none; flex: none; white-space: pre; }
 .cal-event.tight { padding-top: 2px; line-height: 13px; }
 .cal-event.tight span { height: 13px; }
-/* The event panel comes and goes over a moment; nothing else moves. */
-@keyframes cal-panel-in { from { opacity: 0; transform: translateX(10px); } }
-@keyframes cal-panel-out { to { opacity: 0; transform: translateX(10px); } }
+/* The event panel comes and goes over a moment. Beside the week it takes its room over the same 140 ms, so the day columns glide narrower and wider instead of jumping; over the week (a narrow window) it slides in and nothing else moves. */
+@keyframes cal-panel-in { from { opacity: 0; margin-right: calc(-1 * var(--cal-panel-wide, 300px)); } }
+@keyframes cal-panel-out { to { opacity: 0; margin-right: calc(-1 * var(--cal-panel-wide, 300px)); } }
+@keyframes cal-panel-over-in { from { opacity: 0; transform: translateX(10px); } }
+@keyframes cal-panel-over-out { to { opacity: 0; transform: translateX(10px); } }
+.cal-panel.over:not(.cal-idle) { animation-name: cal-panel-over-in; }
+.cal-panel.over.leaving { animation-name: cal-panel-over-out; }
 .cal-panel:not(.cal-idle) { animation: cal-panel-in 140ms ease-out; }
 .cal-panel.leaving { animation: cal-panel-out 140ms ease-in forwards; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { .cal-panel, .cal-panel.leaving { animation: none; } }
@@ -394,4 +416,10 @@ div.cal-person { color: var(--fg); }
 /* What a control is for, shown on hover in the app's look. */
 .cal-hint { position: fixed; z-index: 1000; max-width: min(280px, calc(100vw - 16px)); white-space: pre-line; opacity: 1; padding: 4px 8px; border-radius: var(--radius-sm); background: var(--bg); color: var(--fg); font-size: var(--text-caption); line-height: 16px; box-shadow: var(--shadow-pop); pointer-events: none; overflow-wrap: anywhere; }
 .cal-pending .cal-split { margin-top: auto; }
+/* Undo is there for five seconds, and says so: the words, and a line under them that runs out with the time. */
+.cal-undo small { color: var(--fg-3); font-variant-numeric: tabular-nums; }
+.cal-undo.timed { overflow: hidden; }
+.cal-undo.timed::after { content: ""; position: absolute; left: 0; bottom: 0; width: 100%; height: 2px; background: var(--fg-3); transform-origin: left; animation: cal-undo-left 5s linear forwards; }
+@keyframes cal-undo-left { to { transform: scaleX(0); } }
+@media (prefers-reduced-motion: reduce) { .cal-undo.timed::after { display: none; } }
 .cal-undo span { max-width: 260px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

@@ -155,7 +155,7 @@ pub fn near(limit: Option<u64>, used: u64) -> bool {
 
 /// Whether a provider's refusal says the conversation no longer fits.
 pub fn overflowed(error: &AiError) -> bool {
-    let AiError::Provider(message) = error else {
+    let (AiError::Provider(message) | AiError::NotThere(message)) = error else {
         return false;
     };
     let said = message.to_lowercase();

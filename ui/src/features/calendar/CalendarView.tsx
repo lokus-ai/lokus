@@ -1,15 +1,19 @@
 /** @part-of ui.calendar */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { glide, restAt } from "../../shell/glide";
 import { onCalendarSynced, runCalendar, syncCalendar, type CalBlock, type CalBusy, type CalEvent, type CalMember, type CalSlot, type CalStatus } from "../../bridge/calendar";
 import { formatKeys } from "../../shell/commands";
+import { ownUndo } from "../../shell/workspace";
 import { Icon } from "../../shell/Icon";
 import { EventPanel, hours, type Scope } from "./EventPanel";
-import { Grid, type Overlay } from "./Grid";
+import { Grid, turnedBy, type Overlay } from "./Grid";
+import { showContextMenu } from "../../shell/contextMenu";
 import { pickMenu } from "./menu";
 import { MiniMonth } from "./MiniMonth";
 import { Pick } from "./Pick";
 import { ZonePick } from "./ZonePick";
-import { addDays, age, clock, dayStart, instant, localZone, offsetName, span, stamp, weekday, WEEK_STARTS } from "./time";
+import { addDays, age, clock, dayStart, instant, localZone, offsetName, setHours24, span, stamp, weekday, WEEK_STARTS } from "./time";
 import { ownTips } from "./tips";
 import "./calendar.css";
 
@@ -19,10 +23,8 @@ const DRAFT = "draft";
 const COLORS: [string, string][] = [["#4f7cff", "Blue"], ["#b266d9", "Purple"], ["#e2674a", "Red"], ["#d9a400", "Yellow"], ["#3aa675", "Green"], ["#2a9d9d", "Teal"], ["#8d8c87", "Grey"]];
 /** The narrowest a day is drawn. */
 /** What a sign-in button says while the sign-in is open in the browser: pressing it starts the sign-in again. */
-const WAITING = "Start sign-in again";
 const DAY_MIN = 136;
-/** Calendar widths at which the list on the left, and the event on the right, fit beside the week. */
-const SIDE_FITS = 1230;
+/** The calendar width at which the event on the right fits beside the week. */
 const PANEL_FITS = 1530;
 const SIDE_WIDE = 220;
 const PANEL_WIDE = 300;
@@ -32,6 +34,8 @@ const [SIDE_LEAST, SIDE_MOST, PANEL_LEAST, PANEL_MOST] = [180, 360, 280, 480];
 const PANEL_OVER = 320;
 /** The least the week keeps beside the event panel: its bar still shows the month, Today, the arrows and New. */
 const BAR_MIN = 600;
+/** The list on the left is beside the week or not there, never over it: it needs its least width beside the least the week keeps. */
+const SIDE_FITS = SIDE_LEAST + BAR_MIN;
 const kept = (name: string, fallback: string) => localStorage.getItem(`lokus.calendar.${name}`) ?? fallback;
 const keep = (name: string, value: string) => localStorage.setItem(`lokus.calendar.${name}`, value);
 
@@ -48,6 +52,22 @@ interface Props {
 }
 
 /** The calendar: accounts and people on the left, the week in the middle, the event on the right. */
+/** The month the days seen begin in. It can be told a day by itself, so it follows the days while they are moved across without the week being drawn anew. */
+function Month({ day, zone, tight, tell }: { day: number; zone: string; tight: number; tell: { current: (day: number) => void } }) {
+  const [at, setAt] = useState(day);
+  useEffect(() => setAt(day), [day]);
+  tell.current = setAt;
+  const noon = new Date(at + 12 * 3_600_000);
+  const month = noon.toLocaleDateString([], { timeZone: zone, month: tight ? "short" : "long" });
+  const year = noon.toLocaleDateString([], { timeZone: zone, year: "numeric" });
+  return (
+    <h2 title={`${month} ${year}`}>
+      {month}
+      {tight < 3 && <span> {year}</span>}
+    </h2>
+  );
+}
+
 export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   const [status, setStatus] = useState<CalStatus | null>(null);
   const [events, setEvents] = useState<CalEvent[]>([]);
@@ -60,7 +80,9 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   }, [members, met]);
   const [zone, setZone] = useState(() => kept("zone", localZone));
   const [count, setCount] = useState(() => Number(kept("days", "7")));
-  const [anchor, setAnchor] = useState(() => Date.now());
+  const [anchor, setAnchorNow] = useState(() => Date.now());
+  /** The days were moved across by hand: a week then starts on the day they were left at, not on the week's first day. */
+  const [loose, setLoose] = useState(false);
   const [selected, setSelected] = useState<string | null>(() => (unsaved ? DRAFT : null));
   const [draft, setDraft] = useState<CalEvent | null>(unsaved);
   useEffect(() => void (unsaved = draft), [draft]);
@@ -90,7 +112,7 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
     watch.observe(mainEl);
     return () => watch.disconnect();
   }, [rootEl, mainEl]);
-  /** The calendar list sits beside the week; below this it is opened over it from the bar. */
+  /** The calendar list sits beside the week, which shows fewer days for it; narrower than this there is no list. */
   const sideFits = width >= SIDE_FITS;
   /** The event and today's summary sit beside the week; below this the event opens over it. */
   const wide = width >= PANEL_FITS;
@@ -109,7 +131,7 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
       // Neither is dragged past what fits: the week keeps its least width, and an event beside it stays beside it.
       const [from, set, least, most] =
         which === "side"
-          ? ([sideWide, setSideWide, SIDE_LEAST, Math.max(SIDE_LEAST, Math.min(SIDE_MOST, width - BAR_MIN - (beside && panel ? PANEL_LEAST : 0)))] as const)
+          ? ([sideNow, setSideWide, SIDE_LEAST, Math.max(SIDE_LEAST, Math.min(SIDE_MOST, width - BAR_MIN - (beside && panel ? PANEL_LEAST : 0)))] as const)
           : ([panelNow, setPanelWide, PANEL_LEAST, Math.min(PANEL_MOST, spare)] as const);
       let last = from;
       handle.setPointerCapture(down.pointerId);
@@ -127,11 +149,12 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
     onDoubleClick: () => (which === "side" ? (setSideWide(SIDE_WIDE), keep("side-width", String(SIDE_WIDE))) : (setPanelWide(PANEL_WIDE), keep("panel-width", String(PANEL_WIDE)))),
   });
   const [side, setSide] = useState(() => kept("side", "1") === "1");
-  const [sideOpen, setSideOpen] = useState(false);
+  /** The list's width now: the one it was dragged to, or less when the week would be left under its least. */
+  const sideNow = Math.min(sideWide, Math.max(SIDE_LEAST, width - BAR_MIN));
   /** Today's summary, opened over the week when it has no room beside it. */
   const [dayOpen, setDayOpen] = useState(false);
   /** An open event takes its own column while a readable day still fits beside it, so its own day is never covered; narrower, it lies over the week. */
-  const spare = width - (sideFits && side ? sideWide : 0) - BAR_MIN;
+  const spare = width - (sideFits && side ? sideNow : 0) - BAR_MIN;
   const beside = spare >= PANEL_LEAST;
   /** The event's width now: the one it was dragged to, or less when the window has no room for that. */
   const panelNow = Math.min(panelWide, Math.max(PANEL_LEAST, spare));
@@ -146,19 +169,15 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   const panelOpen = panelDrawn.current;
   if (!panelOpen) roomFree.current = roomNow;
   const room = panelOpen && beside ? Math.max(roomNow, Math.min(roomFree.current, Math.floor((weekWidth + panelNow - 56) / DAY_MIN))) : roomNow;
-  const fit = count <= room ? count : count === 7 ? ([5, 3, 2, 1].find((n) => n <= room) ?? 1) : room;
-
-  // A week that shows only its working days still turns a whole week at a time, from its first day.
-  const week = count === 7 && fit >= 5;
-  const turn = week ? 7 : fit;
+  // The view chosen is never changed by the window: when not all its days fit, as many as do are drawn, from the day in view.
+  const fit = Math.min(count, room);
+  const week = fit === 7;
+  const turn = fit;
 
   const days = useMemo(() => {
     const day = dayStart(anchor, zone);
-    // A whole week starts on the first weekday where the person lives; the working week it shrinks to on Monday; fewer days on the day in view.
-    const starts = fit === 7 ? WEEK_STARTS : 1;
-    const monday = week ? addDays(day, -((weekday(day + 3_600_000 * 12, zone) - starts + 7) % 7), zone) : day;
-    // A working week ends on the day in view when that day is at the weekend.
-    let first = day >= addDays(monday, fit, zone) ? addDays(day, 1 - fit, zone) : monday;
+    // A whole week starts on the first weekday where the person lives; fewer days start on the day in view.
+    let first = week && !loose ? addDays(day, -((weekday(day + 3_600_000 * 12, zone) - WEEK_STARTS + 7) % 7), zone) : day;
     // A panel lying over the week covers its last days: the open event's day is kept among the ones still seen.
     if (pin !== null) {
       const clear = Math.max(1, Math.floor((weekWidth - PANEL_OVER - 56) / ((weekWidth - 56) / fit)));
@@ -166,22 +185,63 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
       if (at >= clear && at < fit) first = addDays(first, at - clear + 1, zone);
     }
     return Array.from({ length: fit }, (_, i) => addDays(first, i, zone));
-  }, [anchor, fit, week, zone, pin, weekWidth]);
+  }, [anchor, fit, week, loose, zone, pin, weekWidth]);
   const from = days[0];
+  // As many days again are drawn either side of the ones seen, so the days can be moved across by hand with no gap coming into view.
+  const strip = useMemo(() => Array.from({ length: 3 * fit }, (_, i) => addDays(days[0], i - fit, zone)), [days, fit, zone]);
   const to = addDays(days[days.length - 1], 1, zone);
 
   const fail = useCallback((e: unknown) => onNotice(e instanceof Error ? e.message : "The calendar could not do that."), [onNotice]);
-  const range = useRef({ from, to, zone });
-  range.current = { from, to, zone };
+  // The days asked for reach four turns either side of the ones shown: the next days are drawn from what is already here the moment they are turned to, and days moved across by hand never come into view empty.
+  const range = useRef({ from, to, zone, reach: 4 * turn, turn });
+  range.current = { from, to, zone, reach: 4 * turn, turn };
+  const asked = useRef(0);
+  /** The stretch of days whose events are kept, and the latest far turn asked for. */
+  const have = useRef([0, 0]);
+  const going = useRef(0);
+  /** Turns to a moment. Days whose events are kept are drawn at once; days further off are read first, so the week never draws empty and then fills. */
+  const setAnchor = useCallback((at: number, keep = false) => {
+    const mine = ++going.current;
+    // Today, a day picked in the small month and the like show a week from its first day again; the arrows keep the days as they were left.
+    if (!keep) setLoose(false);
+    const { zone } = range.current;
+    if (addDays(at, -7, zone) >= have.current[0] && addDays(at, 8, zone) <= have.current[1]) return setAnchorNow(at);
+    const [from, to] = [addDays(at, -21, zone), addDays(at, 22, zone)];
+    void runCalendar<{ events: CalEvent[] }>("calendar.events", { from: stamp(from), to: stamp(to) }).then(
+      (e) => {
+        if (mine !== going.current) return;
+        // The open event is kept through the turn, as it is on a near one.
+        setEvents((old) => [...e.events, ...old.filter((x) => x.key === openKey.current && !e.events.some((y) => y.key === x.key))]);
+        have.current = [from, to];
+        setAnchorNow(at);
+      },
+      () => mine === going.current && setAnchorNow(at),
+    );
+  }, []);
+  const openKey = useRef(selected);
+  openKey.current = selected;
 
   const refresh = useCallback(async () => {
-    const { from, to, zone } = range.current;
+    const { from, to, zone, reach } = range.current;
+    const mine = ++asked.current;
     try {
-      const [s, e] = await Promise.all([runCalendar<CalStatus>("calendar.status"), runCalendar<{ events: CalEvent[] }>("calendar.events", { from: stamp(from), to: stamp(to) })]);
-      setStatus(s);
+      // The events are drawn as soon as they are read: the accounts' state, which takes longer, is not waited for.
+      const state = runCalendar<CalStatus>("calendar.status");
+      const e = await runCalendar<{ events: CalEvent[] }>("calendar.events", { from: stamp(addDays(from, -reach, zone)), to: stamp(addDays(to, reach, zone)) });
+      // The open event stays open however far the days are turned from it: it is read by itself once it is outside the stretch kept.
+      const key = openKey.current;
+      const far = key && key !== DRAFT && !e.events.some((x) => x.key === key) ? (await runCalendar<{ event: CalEvent | null }>("calendar.event.get", { key })).event : null;
+      if (far) e.events.push(far);
+      // An answer for days since turned away from is dropped: the newer one is on its way.
+      if (mine !== asked.current) return void state.catch(() => undefined);
       // Hours kept for a whole-day event are no use once it has hours again, wherever that was done.
       for (const event of e.events) if (!event.all_day) hours.delete(event.key);
       setEvents(e.events);
+      have.current = [addDays(from, -reach, zone), addDays(to, reach, zone)];
+      const s = await state;
+      if (mine !== asked.current) return;
+      setHours24(s.hours24);
+      setStatus(s);
       setBriefing(await runCalendar<{ text: string; events: CalEvent[] }>("calendar.briefing", { zone }));
       // The open folder may not be a team's, or there may be none: then nobody is listed.
       setMembers(await runCalendar<{ members: CalMember[] }>("calendar.team").then((t) => t.members, () => []));
@@ -190,7 +250,19 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
     }
   }, [fail]);
 
-  useEffect(() => void refresh(), [refresh, from, to, zone]);
+  /** While the days are being moved across by hand: the accounts are not asked again for every day passed, only the events further on are read. */
+  const sliding = useRef(false);
+  const ahead = useCallback(() => {
+    const { from, to, zone, reach, turn } = range.current;
+    if (addDays(from, -2 * turn, zone) >= have.current[0] && addDays(to, 2 * turn, zone) <= have.current[1]) return;
+    const [a, b] = [addDays(from, -reach, zone), addDays(to, reach, zone)];
+    have.current = [a, b];
+    void runCalendar<{ events: CalEvent[] }>("calendar.events", { from: stamp(a), to: stamp(b) }).then(
+      (e) => setEvents((old) => [...e.events, ...old.filter((x) => x.key === openKey.current && !e.events.some((y) => y.key === x.key))]),
+      () => undefined,
+    );
+  }, []);
+  useEffect(() => (sliding.current ? ahead() : void refresh()), [refresh, ahead, from, to, zone]);
   useEffect(() => onCalendarSynced((changed, off) => (off !== undefined && setOffline(off), changed && void refresh())), [refresh]);
   useEffect(() => {
     syncCalendar();
@@ -198,7 +270,8 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
 
   // A colleague's busy times, asked of the provider for the days in view.
   useEffect(() => {
-    if (!people.length || !status?.accounts.length) return setBusy([]);
+    // Nobody to ask about: the list stays the empty one it is, so a day passed is not drawn twice.
+    if (!people.length || !status?.accounts.length) return setBusy((was) => (was.length ? [] : was));
     let stale = false;
     // Asked once the days in view have settled: turning the week is one question, not one per step.
     const ask = window.setTimeout(() => void runCalendar<{ busy: CalBusy[] }>("calendar.busy", { emails: people, from: stamp(from), to: stamp(to) }).then((b) => !stale && setBusy(b.busy), () => undefined), 150);
@@ -220,7 +293,12 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   const gone = useRef<{ args: Record<string, unknown>; timer: number } | null>(null);
   const [hidden, setHidden] = useState<{ key?: string; series?: string; title: string } | null>(null);
   const kept_ = hidden ? events.filter((e) => (hidden.series ? e.series !== hidden.series : e.key !== hidden.key)) : events;
-  const shown = draft ? [...kept_, draft] : kept_;
+  /** The events of the days drawn (the ones seen and as many either side), out of the wider stretch kept. A whole-day event is held as dates, so a day either side is let through; the week places it. */
+  const shown = useMemo(() => {
+    const [first, last] = [strip[0], addDays(strip[strip.length - 1], 1, zone)];
+    const seen = kept_.filter((e) => Date.parse(e.end) > first - (e.all_day ? 86_400_000 : 0) && Date.parse(e.start) < last + (e.all_day ? 86_400_000 : 0));
+    return draft ? [...seen, draft] : seen;
+  }, [kept_, draft, strip, zone]);
   const current = selected === DRAFT ? draft : (events.find((e) => e.key === selected) ?? null);
 
   // When a panel takes room and fewer days fit, the open event's day stays among them.
@@ -245,7 +323,8 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   // The event panel leaves over a moment: the event it showed is kept that long.
   const [left, setLeft] = useState<CalEvent | null>(null);
   const before = useRef<CalEvent | null>(null);
-  useEffect(() => {
+  // Before the window is drawn again: the panel is never gone for one picture and back for its leaving.
+  useLayoutEffect(() => {
     const was = before.current;
     before.current = current;
     if (current || !was || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return setLeft(null);
@@ -265,37 +344,83 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
     const shift = column && from ? from.left - column.getBoundingClientRect().left : 0;
     mainEl.querySelector(".cal-grid")?.animate([{ opacity: 0.35, transform: `translateX(${shift}px)` }, { opacity: 1, transform: "none" }], { duration: 140, easing: "ease-out" });
   }, [fit]);
-  /** Turn the days shown: a week at a time for a week, otherwise as many days as are shown. The new days slide in from the side they came from. */
-  const slide = useRef(0);
-  const turnBy = (by: number) => ((slide.current = by), setAnchor(addDays(from, by * turn, zone)));
-  useLayoutEffect(() => {
-    const by = slide.current;
-    slide.current = 0;
-    if (!by || !mainEl || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    mainEl.querySelector(".cal-hours")?.animate([{ opacity: 0.4, transform: `translateX(${by * 28}px)` }, { opacity: 1, transform: "none" }], { duration: 160, easing: "cubic-bezier(0.2, 0, 0, 1)" });
-  }, [from]);
-  // A sideways swipe of two fingers, or the wheel with Shift held, turns the days: once per swipe, so its coasting does not run through the months.
-  const turnRef = useRef(turnBy);
-  turnRef.current = turnBy;
+  /** Turn the days shown: a week at a time for a week, otherwise as many days as are shown. They are drawn at once, with nothing moving. */
+  const turnBy = (by: number) => setAnchor(addDays(from, by * turn, zone), true);
+
+  // Two fingers moved sideways, or the wheel with Shift held, move the days across: they follow the fingers exactly, and what the trackpad sends
+  // after the fingers lift carries them on. Once it is still they come to rest on a day, eased; how far and how fast they were going decides which.
+  // Nothing is drawn anew while they move but one day at a time as it is passed: the rows are moved, and the column of hours moved back.
+  const tellMonth = useRef((_day: number) => {});
+  const pass = useRef((_days: number) => {});
+  const [ring, setRing] = useState(0);
+  const ringNow = useRef(ring);
+  ringNow.current = ring;
+  pass.current = (by) => (setAnchorNow(addDays(from, by, zone)), setLoose(true), setRing(ring + by));
+  const refreshNow = useRef(refresh);
+  refreshNow.current = refresh;
   useEffect(() => {
     if (!mainEl) return;
-    let sum = 0;
-    let turned = false;
-    let rest = 0;
+    let [off, speed, last, axis, idle, named] = [0, 0, 0, "", 0, 0];
+    /** Stops the days where they are, while they are coming to rest. */
+    let stop: (() => void) | null = null;
+    const rows = () => [...mainEl.querySelectorAll<HTMLElement>(".cal-head, .cal-allday, .cal-hours")];
+    // A day's width, and how far left the rows stand at rest (the days drawn before the ones seen).
+    const measure = () => {
+      const all = mainEl.querySelectorAll(".cal-day-name");
+      const width = all[0]?.getBoundingClientRect().width ?? 0;
+      return { width, home: Math.round((all.length / 3) * width), drawn: all.length };
+    };
+    let sizes = { width: 0, home: 0, drawn: 1 };
+    // Where each row and its column of hours stand when the days are `x` across. The hours' row stands further on by the places its days have gone round (see Grid).
+    const where = (x: number, { width, drawn } = sizes) =>
+      rows().flatMap((el) => {
+        const by = x + (el.classList.contains("cal-hours") ? turnedBy(ringNow.current, drawn, width) : 0);
+        return [{ el, to: -by }, { el: el.querySelector<HTMLElement>(":scope > .cal-gutter")!, to: by }];
+      });
+    const put = (x: number) => where(x).forEach(({ el, to }) => (el.style.transform = `translateX(${to}px)`));
+    const passed = (days: number) => flushSync(() => pass.current(days));
+    const rest = () => {
+      [axis, last] = ["", 0];
+      if (!sliding.current) return;
+      const { width, home } = (sizes = measure());
+      const by = restAt(off, speed, width);
+      const to = home + by * width;
+      stop = glide(where(to), () => {
+        if (by) passed(by);
+        put(home);
+        [off, speed, named, sliding.current, stop] = [0, 0, 0, false, null];
+        // The accounts are asked again once the days have lain still a moment, not in the frame they come to rest in; a hand that moves them again first puts it off.
+        idle = window.setTimeout(() => void refreshNow.current(), 90);
+      });
+    };
     const wheel = (e: WheelEvent) => {
+      if (e.ctrlKey || !(e.target as HTMLElement).closest(".cal-grid")) return;
       const across = e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX;
-      if (e.ctrlKey || Math.abs(across) <= Math.abs(e.shiftKey ? 0 : e.deltaY) || !(e.target as HTMLElement).closest(".cal-grid")) return;
+      // A movement keeps the direction it began in: one that began up or down never moves the days, and one that began sideways never scrolls the hours.
+      window.clearTimeout(idle);
+      idle = window.setTimeout(rest, 90);
+      axis ||= Math.abs(across) > Math.abs(e.shiftKey ? 0 : e.deltaY) ? "x" : "y";
+      if (axis === "y") return;
       e.preventDefault();
-      window.clearTimeout(rest);
-      rest = window.setTimeout(() => ((sum = 0), (turned = false)), 120);
-      if (turned) return;
-      sum += across;
-      if (Math.abs(sum) < 40) return;
-      turned = true;
-      turnRef.current(Math.sign(sum));
+      // Measured once as a movement begins, not at each step of it.
+      if (!sliding.current || !sizes.width) sizes = measure();
+      const { width, home } = sizes;
+      if (!width) return;
+      // Caught while still coming to rest: it goes on from where it is drawn.
+      if (stop) (stop(), (stop = null), (off = -new DOMMatrixReadOnly(getComputedStyle(rows()[0]).transform).m41 - home));
+      sliding.current = true;
+      off += across;
+      speed = last ? 0.6 * speed + (0.4 * across) / Math.min(50, Math.max(8, e.timeStamp - last)) : across / 16;
+      last = e.timeStamp;
+      // The month named above follows each day as it is half passed. Each whole day passed, the days drawn begin a day on and the rows are put back
+      // by as much, so nothing is seen to jump: a day at a time, the one new day is all there is to draw (many at once held a frame up).
+      const [days, whole] = [Math.round(off / width), Math.trunc(off / width)];
+      if (days !== named) tellMonth.current(addDays(range.current.from, (named = days), range.current.zone));
+      if (whole) ((off -= whole * width), (named = 0), passed(whole));
+      put(home + off);
     };
     mainEl.addEventListener("wheel", wheel, { passive: false });
-    return () => (mainEl.removeEventListener("wheel", wheel), window.clearTimeout(rest));
+    return () => (mainEl.removeEventListener("wheel", wheel), window.clearTimeout(idle), stop?.());
   }, [mainEl]);
   useEffect(() => {
     if (!current || beside) return setPin(null);
@@ -315,12 +440,12 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   // Just edited, the notes show as they last read until they are read again: never as their source.
   const rich = richOf && panel && richOf.key === panel.key && panel.description ? richOf.blocks : [];
   // For a date of a series: the series' own guests and notes, which is what "All events" shows and changes.
-  const [wholeOf, setWhole] = useState<{ key: string; guests: CalEvent["guests"]; description: string; rich: CalBlock[]; source?: string } | null>(null);
+  const [wholeOf, setWhole] = useState<{ key: string; guests: CalEvent["guests"]; added: string[]; description: string; rich: CalBlock[]; source?: string } | null>(null);
   useEffect(() => {
     setSeriesReply(null);
     if (!current || selected === DRAFT || (!current.series && !current.description)) return;
     let stale = false;
-    void runCalendar<{ series_reply: string | null; held_scope: Scope | null; rich: CalBlock[]; source?: string; whole: { guests: CalEvent["guests"]; description: string; rich: CalBlock[]; source?: string } | null }>("calendar.event.get", { key: current.key }).then((r) => {
+    void runCalendar<{ series_reply: string | null; held_scope: Scope | null; rich: CalBlock[]; source?: string; whole: { guests: CalEvent["guests"]; added: string[]; description: string; rich: CalBlock[]; source?: string } | null }>("calendar.event.get", { key: current.key }).then((r) => {
       if (stale) return;
       setWhole(r.whole ? { key: current.key, ...r.whole } : null);
       setRich({ key: current.key, of: current.description, blocks: r.rich ?? [], source: r.source });
@@ -340,11 +465,15 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
     setScope("this");
     setDeleting(false);
     setNoteAsk(null);
-    if (key !== DRAFT) setDraft(null);
+    // A new event with something typed in it is parked, never thrown away, by anything done here: it stays on the week as a dashed card, a click away,
+    // whatever else is opened or closed. Only Discard in its own panel, or its being sent, ends it (`discard`, `create`).
+    if (key !== DRAFT && !typed) setDraft(null);
   };
 
   /** A draft's id is chosen when it is opened: however often it is sent, it is one event. */
   const draftId = useRef(unsavedId);
+  /** The draft, while something has been put in it. */
+  const typed = draft && (draft.title || draft.location || draft.description || draft.guests.length || draft.want_meeting || draft.repeat) ? draft : null;
   const madeAt = useRef(0);
   const [sending, setSending] = useState(false);
   const startDraft = (start: string, end: string, guest?: string, allDay = false) => {
@@ -353,12 +482,16 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
     const home = status?.calendars.find((c) => c.default) ?? status?.calendars[0];
     if (!home) return;
     const member = members.find((m) => m.member === guest);
+    const invited = guest ? [{ email: guest, name: member?.name ?? "", optional: false, reply: "needsAction" }] : [];
+    // There is one new event at a time, and one with something typed in it is not thrown away for another: it is given the new time,
+    // and a teammate dropped on the week joins its guests.
+    if (typed) return setDraft({ ...typed, start, end, all_day: allDay, guests: [...typed.guests, ...invited.filter((g) => !typed.guests.some((x) => x.email === g.email))] }), setSelected(DRAFT);
     // A new draft has no earlier hours: the ones remembered for the draft before it are not its own.
     hours.delete(DRAFT);
     setDraft({
       key: DRAFT, account: home.account, calendar: home.id, id: DRAFT, uid: "", title: "", start, end, all_day: allDay, zone, location: "", description: "",
-      guests: guest ? [{ email: guest, name: member?.name ?? "", optional: false, reply: "needsAction" }] : [],
-      organizer: "", mine: true, guests_can_invite: false, reply: "", meeting: null, want_meeting: false, repeat: null, series: null, link: "", pending: false, unsent: false, changes: [], queued: false, error: null, note: null,
+      guests: invited,
+      organizer: "", mine: true, guests_can_invite: false, reply: "", meeting: null, want_meeting: false, repeat: null, series: null, link: "", pending: false, unsent: false, changes: [], added: [], queued: false, error: null, note: null,
     });
     draftId.current = unsavedId = crypto.randomUUID().replace(/-/g, "");
     setSelected(DRAFT);
@@ -395,8 +528,13 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
       return setDraft({ ...draft, ...(rest as Partial<CalEvent>), ...(meeting === undefined ? {} : { want_meeting: !!meeting }), ...(repeat === undefined ? {} : { repeat: (repeat as string) || null }) });
     }
     // "All events" shows the series' guests: the list just given is shown at once, so the next change starts from it and not from the one before.
-    if (current && scope === "all" && fields.guests && wholeOf?.key === current.key) setWhole({ ...wholeOf, guests: fields.guests as CalEvent["guests"] });
-    if (current) void act("calendar.event.update", { key: current.key, scope, ...fields });
+    if (current && scope === "all" && fields.guests && wholeOf?.key === current.key) {
+      // Who she types into the series' list is hers to take back from it, as Rust says again when the event is next read.
+      const list = fields.guests as CalEvent["guests"];
+      setWhole({ ...wholeOf, guests: list, added: [...wholeOf.added, ...list.filter((g) => !wholeOf.guests.some((x) => x.email === g.email)).map((g) => g.email)] });
+    }
+    // Handed back, so a field can tell a change that was refused (null) from one that was taken.
+    if (current) return act("calendar.event.update", { key: current.key, scope, ...fields });
   };
   /** The event last made here: a crowded slot shows it rather than putting it behind "+N" at once. */
   const [fresh, setFresh] = useState<string | null>(null);
@@ -416,8 +554,10 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
     // Made: it is no longer a new event to come back to, even if the calendar was left meanwhile.
     // Not made: it is, under the id it was tried with.
     unsaved = made ? null : draft;
-    if (made) (madeAt.current = Date.now()), setFresh(`${made.calendar} ${Date.parse(made.start)} ${made.title}`), select(null);
+    if (made) (madeAt.current = Date.now()), setFresh(`${made.calendar} ${Date.parse(made.start)} ${made.title}`), select(null), setDraft(null);
   };
+  /** Discard, in the new event's own panel: the one way, short of sending it, that what was typed goes. */
+  const discard = () => (select(null), setDraft(null));
   /** Delete. With guests who were told of it, the panel asks first, once: `notify` is the answer. */
   const settle = (undo = false) => {
     const was = gone.current;
@@ -427,6 +567,25 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
     if (undo) return setHidden(null);
     void act("calendar.event.delete", was.args).then(() => gone.current || setHidden(null));
   };
+  /** The latest drag on the week, for a few seconds: Undo puts the event back where it was, as one change. */
+  /** N found no event still to come: said for a moment. */
+  const [nothingNext, setNothingNext] = useState(false);
+  const [moved, setMoved] = useState<{ key: string; title: string; start: string; end: string } | null>(null);
+  const movedTimer = useRef(0);
+  const move = async (e: CalEvent, shift: { zone: string; start?: number; end?: number }) => {
+    window.clearTimeout(movedTimer.current);
+    setMoved(null);
+    const done = await act("calendar.event.update", { key: e.key, scope: "this", shift });
+    if (!done || (done.start === e.start && done.end === e.end)) return;
+    setMoved({ key: done.key, title: e.title || "(No title)", start: e.start, end: e.end });
+    movedTimer.current = window.setTimeout(() => setMoved(null), 5000);
+  };
+  const unmove = () => {
+    if (!moved) return;
+    window.clearTimeout(movedTimer.current);
+    setMoved(null);
+    void act("calendar.event.update", { key: moved.key, scope: "this", start: moved.start, end: moved.end });
+  };
   const settleRef = useRef(settle);
   settleRef.current = settle;
   useEffect(() => () => settleRef.current(), []);
@@ -435,6 +594,8 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   const goneAt = useRef(0);
   const picked = useRef(selected);
   picked.current = selected;
+  /** An event whose Delete was chosen from its menu: deleted as from its panel, once it is the open one. */
+  const [toDelete, setToDelete] = useState<string | null>(null);
   const remove = async (notify?: boolean) => {
     if (!current || selected === DRAFT) return select(null);
     // A second click on Delete or on its answer, while the first is at work or waiting for Undo, is the same delete.
@@ -466,6 +627,12 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
     goneAt.current = Date.now();
     select(null);
   };
+  // Asked once, on the draw the choice itself causes, and then forgotten: nothing is left to act on a later draw.
+  useEffect(() => {
+    if (!toDelete) return;
+    setToDelete(null);
+    if (current?.key === toDelete) void remove();
+  }, [toDelete]);
   const note = async (shared = false) => {
     if (!current) return;
     try {
@@ -489,11 +656,19 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
     setConnecting(provider);
     try {
       await runCalendar("calendar.account.add", { provider });
+      // Signed in: the waiting ends now, not once the new account's calendars have been read.
+      if (mine === attempt.current) setConnecting(null);
       await refresh();
     } catch (e) {
-      if (mine === attempt.current) fail(e);
+      if (mine === attempt.current) fail(e), setConnecting(null);
     }
-    if (mine === attempt.current) setConnecting(null);
+  };
+  /** Gives up a sign-in left in the browser, and closes the address it was to come back to. */
+  const cancelConnect = () => {
+    attempt.current++;
+    began.current = 0;
+    setConnecting(null);
+    void runCalendar("calendar.account.cancel", {}).catch(() => {});
   };
   const findTime = async (minutes: number) => {
     const emails = [...people, ...members.filter((m) => shownMembers.includes(m.member)).map((m) => m.member)];
@@ -546,11 +721,11 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
     if (e.key === "Escape" && (e.defaultPrevented || outside)) return;
     // Escape in a field leaves the field and nothing more (the event's own fields give up what was typed themselves); pressed again, it closes the event.
     if (e.key === "Escape" && typing) return (document.activeElement as HTMLElement | null)?.blur();
-    if (e.key === "Escape" && sideOpen && !sideFits) return setSideOpen(false);
     if (e.key === "Escape" && dayOpen && !selected) return setDayOpen(false);
     if (e.key === "Escape" && (deleting || noteAsk)) return (setDeleting(false), setNoteAsk(null));
     if (e.key === "Escape" && selected) return select(null);
     if (!typing && (e.metaKey || e.ctrlKey) && e.key === "z" && gone.current) return (e.preventDefault(), settle(true));
+    if (!typing && (e.metaKey || e.ctrlKey) && e.key === "z" && moved) return (e.preventDefault(), unmove());
     if (typing || e.metaKey || e.ctrlKey || e.altKey || document.querySelector(".palette, [role=dialog]")) return;
     const step = turnBy;
     if (/^[1-9]$/.test(e.key)) (setCount(Number(e.key)), keep("days", e.key));
@@ -563,18 +738,40 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
     } else if (e.key === "f") void findTime(30);
     else if (current && selected !== DRAFT && e.key === "o") void note();
     else if (current && selected !== DRAFT && current.mine && e.key === "Backspace") deleting || void remove();
-    else if (current && !current.mine && "ynm".includes(e.key)) void reply(({ y: "yes", n: "no", m: "maybe" } as const)[e.key as "y" | "n" | "m"]);
+    else if (e.key === "?") {
+      // The shortcuts are listed beside the week, where an open event would be.
+      if (selected === DRAFT) return;
+      select(null);
+      setDayOpen(true);
+      // Under a long day of events: brought into view once the side is drawn.
+      window.setTimeout(() => rootEl?.querySelector(".cal-keys")?.scrollIntoView({ block: "end" }), 200);
+    } else if (e.key === "n" && !(current && !current.mine && selected !== DRAFT)) {
+      // As a stray click: nothing while a new event with something typed in it is open.
+      if (selected === DRAFT && typed) return;
+      // The next event from now, among those on this device; on an invitation N stays the answer "No".
+      // The next event with hours, wherever it is in the copy kept on this device, not only in the days shown: Rust finds it.
+      void runCalendar<{ event: CalEvent | null }>("calendar.next", {}).then(({ event: next }) => {
+        if (!next) return setNothingNext(true), void window.setTimeout(() => setNothingNext(false), 3000);
+        setEvents((old) => (old.some((x) => x.key === next.key) ? old : [...old, next]));
+        goTo(dayStart(Date.parse(next.start), zone));
+        select(next.key);
+      });
+    } else if (current && !current.mine && "ynm".includes(e.key)) void reply(({ y: "yes", n: "no", m: "maybe" } as const)[e.key as "y" | "n" | "m"]);
     else return;
     e.preventDefault();
   };
+  // One Cmd+Z takes back one thing: while an event deleted or moved can still be taken back, the key is the calendar's and a moved note waits.
+  const undoable = useRef<() => boolean>(() => false);
+  undoable.current = () => Boolean(gone.current || moved);
   useEffect(() => {
     const on = (e: KeyboardEvent) => keys.current(e);
+    ownUndo(() => undoable.current());
     // The app's menu hangs off the page, not the calendar: a press in it belongs to whoever opened it.
     const where = (e: Event) => e.target instanceof Element && e.target.closest(".context-menu") ? undefined : (away.current = !(e.target instanceof Element && e.target.closest(".calendar")));
     window.addEventListener("keydown", on);
     window.addEventListener("pointerdown", where, true);
     window.addEventListener("focusin", where, true);
-    return () => (window.removeEventListener("keydown", on), window.removeEventListener("pointerdown", where, true), window.removeEventListener("focusin", where, true));
+    return () => (ownUndo(null), window.removeEventListener("keydown", on), window.removeEventListener("pointerdown", where, true), window.removeEventListener("focusin", where, true));
   }, []);
 
   if (!status) return <div className="calendar" />;
@@ -582,10 +779,16 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   const available = status.available;
   // Only the services this build can sign in to are offered; one that cannot is not shown at all.
   const offered = ([["google", "Google Calendar"], ["microsoft", "Microsoft 365"]] as ["google" | "microsoft", string][]).filter(([id]) => available[id]);
-  const connectors = offered.length ? (
+  const signing = (
+    <div className="cal-signing" role="status">
+      <span>Waiting for sign-in…</span>
+      <button className="cal-pick" title="Stop waiting for this sign-in" onClick={cancelConnect}>Cancel</button>
+    </div>
+  );
+  const connectors = connecting ? signing : offered.length ? (
     offered.map(([id, name]) => (
-      <button key={id} className="cal-button" disabled={!!connecting && connecting !== id} onClick={() => void connect(id)}>
-        <Icon name="plus" size={14} /> {connecting === id ? WAITING : name}
+      <button key={id} className="cal-button" onClick={() => void connect(id)}>
+        <Icon name="plus" size={14} /> {name}
       </button>
     ))
   ) : null;
@@ -608,19 +811,32 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   }
 
   const waiting = status.waiting.length;
-  const middle = days[Math.floor(days.length / 2)] + 12 * 3_600_000;
-  const month = new Date(middle).toLocaleDateString([], { timeZone: zone, month: tight ? "short" : "long" });
-  const year = new Date(middle).toLocaleDateString([], { timeZone: zone, year: "numeric" });
+  // The month named is the first day's, however many days fit: a week from Sunday Nov 29 is November at every width.
   const syncNote = `${offline ? "Offline" : status.synced ? `Synced ${clock(status.synced, zone)}` : "Not synced yet"}${waiting > 0 ? ` · ${waiting} waiting to be sent` : ""}`;
   /** The same in few words, for the bar: the whole of it is in the tooltip. */
   const syncShort = waiting > 0 ? `${offline ? "Offline · " : ""}${waiting} waiting` : offline ? "Offline" : status.synced ? `Synced ${clock(status.synced, zone)}` : "Not synced";
   const dayNames = (n: number) => (n === 7 ? "Week" : n === 1 ? "Day" : `${n} days`);
   /** What is shown, said truthfully: "Week" only for a whole week that was asked for. */
-  const shownName = fit === 1 ? "Day" : fit === 7 && count === 7 ? "Week" : `${fit} days`;
+  const shownName = dayNames(count);
   const goTo = (day: number) => setAnchor(day + 12 * 3_600_000);
-  const sideShown = sideFits ? side : sideOpen;
-  const toggleSide = () => (sideFits ? (setSide(!side), keep("side", side ? "0" : "1")) : setSideOpen(!sideOpen));
+  const sideShown = sideFits && side;
+  const toggleSide = () => (setSide(!side), keep("side", side ? "0" : "1"));
   const today = dayStart(Date.now(), zone);
+  /** An event's own menu, on a right-click. Delete asks what the panel's Delete asks. */
+  const eventMenu = (key: string, at: { x: number; y: number }) => {
+    const e = events.find((x) => x.key === key);
+    if (!e) return;
+    showContextMenu(at, e.title || "(No title)", [{ id: "open", label: "Open" }, ...(e.link ? [{ id: "copy", label: "Copy link" }] : []), ...(e.mine ? [null, { id: "delete", label: "Delete", danger: true }] : [])], {
+      valid: () => Boolean(rootEl?.isConnected),
+      subscribe: () => () => undefined,
+      restoreFocus: () => undefined,
+      run: (id) => {
+        if (id === "copy") return void navigator.clipboard.writeText(e.link).then(() => onNotice("Link copied."), fail);
+        select(key);
+        if (id === "delete") setToDelete(key);
+      },
+    });
+  };
   const calendarMenu = (el: HTMLElement, c: CalStatus["calendars"][number]) =>
     pickMenu(el, c.name, [...(c.default ? [] : [["default", "Make default"] as [string, string], null]), [c.hidden ? "show" : "hide", c.hidden ? "Show" : "Hide"], null, ...COLORS.map(([hex, name]): [string, string] => [hex, name])], c.color, (id) =>
       void act("calendar.calendars.set", { account: c.account, calendar: c.id, ...(id === "default" ? { default: true } : id === "hide" || id === "show" ? { hidden: id === "hide" } : { color: id }) }, false),
@@ -660,10 +876,12 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
               ["New event", "C"],
               ["Find a time", "F"],
               ["Go to today", "T"],
-              ["Earlier, later", "K  J"],
+              ["Earlier, later", "K  J  ←  →"],
+              ["Next event", "N"],
               ["Days shown", "1 – 9"],
               ["Send invite or update", formatKeys("Mod-Enter")],
               ["Meeting note", "O"],
+              ["These shortcuts", "?"],
             ] as const
           ).map(([name, key]) => (
             <div key={name}>
@@ -677,11 +895,10 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   );
 
   return (
-    <div className="calendar" ref={setRootEl} style={{ "--cal-side-wide": `${sideWide}px`, "--cal-panel-wide": `${panelNow}px` } as React.CSSProperties}>
-      {!sideFits && sideOpen && <div className="cal-scrim" onMouseDown={() => setSideOpen(false)} />}
-      <aside className={`cal-side${sideShown ? "" : " away"}${sideFits ? "" : " over"}`} aria-hidden={!sideShown} aria-label="Calendars">
+    <div className="calendar" ref={setRootEl} style={{ "--cal-side-wide": `${sideNow}px`, "--cal-panel-wide": `${panelNow}px` } as React.CSSProperties}>
+      <aside className={`cal-side${sideShown ? "" : " away"}`} aria-hidden={!sideShown} aria-label="Calendars">
         <MiniMonth zone={zone} shown={days} onPick={goTo} />
-        {sideFits && <div className="cal-edge" role="separator" aria-orientation="vertical" aria-label="Resize the calendar list" title="Drag to resize. Double-click to put back." {...resize("side")} />}
+        <div className="cal-edge" role="separator" aria-orientation="vertical" aria-label="Resize the calendar list" title="Drag to resize. Double-click to put back." {...resize("side")} />
         <div className="cal-side-scroll">
           {status.accounts.map((a) => (
             <section key={a.id} className="cal-account">
@@ -692,14 +909,14 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
                 </button>
               </div>
               {!a.signed_in && (
-                <button className="cal-button cal-signin" disabled={!!connecting && connecting !== a.provider} title={`Signed out of ${a.email}. Sign in again in your browser.`} onClick={() => void connect(a.provider)}>
-                  {connecting === a.provider ? WAITING : "Sign in again"}
+                <button className="cal-button cal-signin" disabled={!!connecting} title={`Signed out of ${a.email}. Sign in again in your browser.`} onClick={() => void connect(a.provider)}>
+                  Sign in again
                 </button>
               )}
               {status.calendars
                 .filter((c) => c.account === a.id)
                 .map((c) => (
-                  <div key={c.id} className={`cal-calendar${c.hidden ? " off" : ""}`}>
+                  <div key={c.id} className={`cal-calendar${c.hidden ? " off" : ""}`} onContextMenu={(ev) => (ev.preventDefault(), calendarMenu(ev.currentTarget, c))}>
                     <button className="cal-check" role="checkbox" aria-checked={!c.hidden} aria-label={`Show ${c.name}`} style={{ "--c": c.color } as React.CSSProperties} title={c.hidden ? "Show" : "Hide"} onClick={() => void act("calendar.calendars.set", { account: a.id, calendar: c.id, hidden: !c.hidden }, false)}>
                       {!c.hidden && <Icon name="check" size={10} />}
                     </button>
@@ -713,17 +930,19 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
                 ))}
             </section>
           ))}
-          {offered.length === 1 ? (
-            <button className="cal-pick" title={connecting ? "The sign-in is open in your browser. Click to start it again." : `Add a ${offered[0][1]} account`} onClick={() => void connect(offered[0][0])}>
+          {connecting ? (
+            signing
+          ) : offered.length === 1 ? (
+            <button className="cal-pick" title={`Add a ${offered[0][1]} account`} onClick={() => void connect(offered[0][0])}>
               <Icon name="plus" size={14} />
-              <span>{connecting ? WAITING : "Add calendar account"}</span>
+              <span>Add calendar account</span>
             </button>
           ) : offered.length ? (
             <Pick
               actions
               icon="plus"
               value=""
-              label={connecting ? WAITING : "Add calendar account"}
+              label="Add calendar account"
               title="Add calendar account"
               options={offered}
               onChange={(provider) => void connect(provider as "google" | "microsoft")}
@@ -803,7 +1022,7 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
                 }}
               >
               {slots.found?.map((s) => (
-                <button key={s.start} title={s.local} onClick={() => (setAnchor(Date.parse(s.start)), startDraft(s.start, s.end), setDraft((d) => d && { ...d, guests: [...people, ...shownMembers].map((email) => ({ email, name: "", optional: false, reply: "needsAction" })) }))}>
+                <button key={s.start} title={s.local} onClick={() => (setAnchor(Date.parse(s.start)), startDraft(s.start, s.end), setDraft((d) => d && { ...d, guests: [...d.guests, ...[...people, ...shownMembers].filter((email) => !d.guests.some((g) => g.email === email)).map((email) => ({ email, name: "", optional: false, reply: "needsAction" }))] }))}>
                   {s.local}
                 </button>
               ))}
@@ -817,13 +1036,7 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
 
       <section className="cal-main" ref={setMainEl}>
         <header className="cal-bar">
-          <button className="cal-icon" title={sideShown ? "Hide the calendar list" : "Show the calendar list"} aria-expanded={sideShown} onClick={toggleSide}>
-            <Icon name="sidebar" size={16} />
-          </button>
-          <h2 title={`${month} ${year}`}>
-            {month}
-            {tight < 3 && <span> {year}</span>}
-          </h2>
+          <Month day={days[0]} zone={zone} tight={tight} tell={tellMonth} />
           <span className="cal-spacer" />
           {tight >= 2 && !waiting && !offline ? (
             <span className={`cal-sync${offline || waiting ? " waiting" : ""}`} role="status" tabIndex={0} title={syncNote} aria-label={syncNote} />
@@ -833,10 +1046,13 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
             </small>
           )}
           {!wide && !current && (
-            <button className="cal-icon" title="Today's events and shortcuts" aria-expanded={dayOpen} onClick={() => setDayOpen(!dayOpen)}>
+            <button className="cal-icon" title={dayOpen ? "Hide today's events and shortcuts" : "Show today's events and shortcuts"} aria-pressed={dayOpen} onClick={() => setDayOpen(!dayOpen)}>
               <Icon name="overview" size={16} />
             </button>
           )}
+          <button className="cal-icon" title={!sideFits ? "The month and the calendar list need a wider window" : sideShown ? "Hide the month and the calendar list" : "Show the month and the calendar list"} aria-pressed={sideShown} disabled={!sideFits} onClick={toggleSide}>
+            <Icon name="calendar" size={16} />
+          </button>
           <Pick
             outlined
             value={String(count)}
@@ -865,14 +1081,29 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
           </button>
         </header>
         {hidden && (
-          <div className="cal-undo" role="status">
+          <div className="cal-undo timed" title="Undo is offered for 5 seconds" role="status">
             <span>Deleted “{hidden.title}”</span>
             <button className="link" onClick={() => settle(true)}>
               Undo <kbd>{formatKeys("Mod-Z")}</kbd>
             </button>
+            <small>5 s</small>
           </div>
         )}
-        <Grid days={days} zone={zone} zoneLabel={offsetName(zone, days[0])} events={shown} selected={selected} fresh={fresh} overlays={overlays} colorOf={colorOf} onSelect={select} onNew={(...at) => Date.now() - goneAt.current > 500 && startDraft(...at)} onMove={(e, start, end) => void act("calendar.event.update", { key: e.key, scope: "this", start, end })} />
+        {nothingNext && !hidden && !moved && (
+          <div className="cal-undo" role="status">
+            <span>No event coming up</span>
+          </div>
+        )}
+        {moved && !hidden && (
+          <div className="cal-undo timed" title="Undo is offered for 5 seconds" role="status">
+            <span>Moved “{moved.title}”</span>
+            <button className="link" onClick={unmove}>
+              Undo <kbd>{formatKeys("Mod-Z")}</kbd>
+            </button>
+            <small>5 s</small>
+          </div>
+        )}
+        <Grid days={strip} lead={fit} ring={ring} seen={fit} zone={zone} zoneLabel={offsetName(zone, days[0])} events={shown} selected={selected} fresh={fresh} overlays={overlays} colorOf={colorOf} onSelect={select} onMenu={eventMenu} onNew={(...at) => Date.now() - goneAt.current > 500 && startDraft(...at)} onBlank={() => void ((selected === DRAFT && typed) || select(null))} onMove={(e, shift) => void move(e, shift)} />
       </section>
 
       {(panel ? beside : wide) && <div className="cal-edge panel" role="separator" aria-orientation="vertical" aria-label="Resize the event" title="Drag to resize. Double-click to put back." {...resize("panel")} />}
@@ -883,7 +1114,7 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
           source={whole ? whole.source : rich.length ? richOf?.source : undefined}
           people={guestOffers}
           key={panel.key}
-          event={whole ? { ...panel, guests: whole.guests, description: whole.description } : panel}
+          event={whole ? { ...panel, guests: whole.guests, added: whole.added, description: whole.description } : panel}
           leaving={!current}
           seriesReply={seriesReply}
           draft={panel.key === DRAFT || selected === DRAFT}
@@ -897,7 +1128,7 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
           sending={sending}
           onRetry={() => void act("calendar.event.retry", { key: panel.key })}
           onSend={(notify) => void act("calendar.event.send", { key: panel.key, notify })}
-          onDiscard={() => void act("calendar.event.discard", { key: panel.key }, false)}
+          onDiscard={() => (panel.key === DRAFT ? discard() : void act("calendar.event.discard", { key: panel.key }, false))}
           onDelete={(notify) => void remove(notify)}
           deleting={deleting}
           onKeep={() => setDeleting(false)}

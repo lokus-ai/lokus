@@ -191,6 +191,9 @@ pub struct Event {
     /// What the held changes are: `time`, `title`, `guests`, …
     #[serde(default)]
     pub changes: Vec<String>,
+    /// Guests held here whom the provider has not heard of: anyone who may invite may take them back.
+    #[serde(default)]
+    pub added: Vec<String>,
     /// Waiting to reach the provider (offline, or not sent yet).
     #[serde(default)]
     pub queued: bool,

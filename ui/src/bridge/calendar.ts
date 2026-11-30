@@ -80,6 +80,8 @@ export interface CalEvent {
   /** An invitation that has never been sent. */
   unsent: boolean;
   changes: string[];
+  /** Guests typed here and not sent yet. */
+  added: string[];
   /** On its way to the provider (offline, or not sent this minute yet). */
   queued: boolean;
   error: string | null;
@@ -92,6 +94,8 @@ export interface CalStatus {
   waiting: { n: number; key: string; op: string; error: string | null }[];
   synced: string | null;
   available: { google: boolean; microsoft: boolean; stand_in: boolean };
+  /** The Mac's 12 or 24 hour choice, when it is set there (added by the desktop app). */
+  hours24?: boolean | null;
 }
 
 export interface CalMember {

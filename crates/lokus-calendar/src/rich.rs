@@ -5,6 +5,7 @@
 //! a style or an image in a description is only dropped words, and a link is kept only when
 //! it is http, https or mailto. The description itself is never changed by this.
 
+use crate::model::{bad, Result};
 use serde::Serialize;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -51,7 +52,9 @@ fn is_zero_32(n: &u32) -> bool {
 /// The description as blocks: HTML when it has tags, otherwise markdown (plain text is
 /// markdown with nothing marked).
 pub fn rich(description: &str) -> Vec<Block> {
-    let mut blocks = if looks_like_html(description) {
+    let mut blocks = if typed_with_tags(description) {
+        markdown(&tags_as_marks(description))
+    } else if looks_like_html(description) {
         html(description)
     } else {
         markdown(description)
@@ -66,7 +69,7 @@ pub fn rich(description: &str) -> Vec<Block> {
 /// What the description field shows for editing: Google's HTML as the markdown that reads the
 /// same, so nobody edits tags; anything else as it is.
 pub fn source(description: &str) -> String {
-    if !looks_like_html(description) {
+    if !looks_like_html(description) || typed_with_tags(description) {
         return description.to_string();
     }
     let parts: Vec<String> = pieces(description).into_iter().map(|p| p.1).collect();
@@ -74,12 +77,19 @@ pub fn source(description: &str) -> String {
 }
 
 /// What is kept when the description field is left holding `typed`: the description as it was
-/// when nothing was changed. HTML stays HTML, so Google shows the edit formatted, and only the
-/// top-level pieces (a paragraph, a whole list, a table) whose text was changed are written
-/// anew: every other piece keeps the HTML it had, whatever this module can or cannot say.
-pub fn kept(was: &str, typed: &str) -> String {
-    if !looks_like_html(was) {
-        return typed.to_string();
+/// when nothing was changed. HTML stays HTML, so Google shows the edit formatted. The pieces
+/// (a paragraph, a whole list, a table) not changed are told by where they stand, counted from
+/// the start and from the end, and keep the HTML they had; what stands between is written anew.
+///
+/// One rule guards it. What is written anew must lose nothing: every tag in the pieces it takes
+/// the place of must be one this module writes itself, with nothing on it but a link's address,
+/// and written back they must show the same in the field. Where they do not (a table, a picture, colours, a
+/// list that starts anew), the change is refused in words, naming `place` (the provider's own
+/// calendar), and the description stays as the provider has it. Pieces only taken out are not
+/// written anew, so that is never refused for what they held. Emptying the whole field empties the description: that is asked for.
+pub fn kept(was: &str, typed: &str, place: &str) -> Result<String> {
+    if !looks_like_html(was) || typed_with_tags(was) || typed.trim().is_empty() {
+        return Ok(typed.to_string());
     }
     let parts = pieces(was);
     let (mut rest, mut head, mut tail) = (typed, 0, parts.len());
@@ -100,12 +110,90 @@ pub fn kept(was: &str, typed: &str) -> String {
         tail -= 1;
     }
     let same = |from: &[(String, String)]| from.iter().map(|p| p.0.as_str()).collect::<String>();
-    format!(
+    let said: Vec<&str> = parts[head..tail].iter().map(|p| p.1.as_str()).collect();
+    let said = said.join("\n\n");
+    if rest.is_empty() {
+        // Pieces only taken out: nothing is written anew, so nothing can be lost. Which pieces
+        // must not be a guess: the ones taken out could as well be as many standing earlier for
+        // as long as each piece kept before them reads as the one taken out that far from the end
+        // does; if such a pair does not look the same, either could be meant.
+        if (1..=head)
+            .map(|back| (&parts[head - back], &parts[tail - back]))
+            .take_while(|(stays, goes)| stays.1 == goes.1)
+            .any(|(stays, goes)| stays.0 != goes.0)
+        {
+            return Err(bad(format!("Two parts of the notes here read the same but do not look the same, and it cannot be told which one was taken out. Take it out in {place}.")));
+        }
+    } else if !bare(&same(&parts[head..tail])) || source(&written(&said)) != said {
+        return Err(bad(format!("This part of the notes has formatting that cannot be kept here, such as a table, a picture, colours or a list that starts again, and changing it would lose that. Change it in {place}.")));
+    }
+    Ok(format!(
         "{}{}{}",
         same(&parts[..head]),
         written(rest),
         same(&parts[tail..])
-    )
+    ))
+}
+
+/// Whether every tag in `html_text` is one `written` writes or reads as one of those, and bare:
+/// nothing on it but, on a link, its address. Anything not surely so is not.
+fn bare(html_text: &str) -> bool {
+    const SAID: [&str; 26] = [
+        "p",
+        "div",
+        "br",
+        "b",
+        "strong",
+        "i",
+        "em",
+        "u",
+        "s",
+        "strike",
+        "del",
+        "a",
+        "ul",
+        "ol",
+        "li",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "blockquote",
+        "pre",
+        "code",
+        "span",
+        "html-blob",
+    ];
+    let mut at = 0;
+    while let Some(open) = html_text[at..].find('<').map(|n| at + n) {
+        let Some(end) = tag_end(&html_text[open..]).map(|n| open + n) else {
+            return false;
+        };
+        let tag = &html_text[open + 1..end];
+        let inner = tag.strip_prefix('/').unwrap_or(tag);
+        let (name, more) = inner.split_at(
+            inner
+                .find(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+                .unwrap_or(inner.len()),
+        );
+        // The one attribute a tag may carry: a link its address, anything its direction.
+        let only = |attr: &str| {
+            inner.len() == tag.len()
+                && held(more, attr).is_some_and(|(at, value)| {
+                    more[..at.start].trim().is_empty()
+                        && more.get(at.end..).is_some_and(|m| m.trim().is_empty())
+                        && !value.contains(['<', '>'])
+                })
+        };
+        let plain = matches!(more.trim(), "" | "/") || only("dir") || (name == "a" && only("href"));
+        if !SAID.contains(&name) || !plain {
+            return false;
+        }
+        at = end + 1;
+    }
+    true
 }
 
 /// Google's HTML cut into its top-level pieces, each with the markdown that reads the same.
@@ -330,8 +418,12 @@ fn marked(r: &Run) -> String {
         t = format!("**{t}**");
     }
     match &r.href {
-        // Read back, an address ends at a space: one inside it is written as the web does.
-        Some(h) if *h != r.text => format!("[{t}]({})", h.replace(char::is_whitespace, "%20")),
+        // Read back, an address ends at a plain space: one inside it is written as the web does.
+        // Any other space (a no-break one) is the address's own and is left as it is.
+        Some(h) if *h != r.text => format!(
+            "[{t}]({})",
+            h.replace(|c: char| c.is_ascii_whitespace(), "%20")
+        ),
         _ => t,
     }
 }
@@ -412,6 +504,92 @@ fn looks_like_html(text: &str) -> bool {
     })
 }
 
+/// Tags that begin a line of their own: HTML a provider's editor wrote has these where its lines end.
+const BREAKS: [&str; 17] = [
+    "br",
+    "p",
+    "div",
+    "ul",
+    "ol",
+    "li",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "blockquote",
+    "pre",
+    "table",
+    "html-blob",
+    "span",
+];
+
+/// Text somebody typed with a tag or two in it (`<b>bold</b>`): it has line ends and no tag
+/// that makes one, which a provider's HTML never has. Its lines are kept and it is read as
+/// markdown, the tags as the marks they mean.
+fn typed_with_tags(text: &str) -> bool {
+    if !text.trim().contains('\n') || !looks_like_html(text) {
+        return false;
+    }
+    let lower = text.to_ascii_lowercase();
+    !BREAKS.iter().any(|t| {
+        [format!("<{t}>"), format!("<{t} "), format!("<{t}/")]
+            .iter()
+            .any(|open| lower.contains(open.as_str()))
+    })
+}
+
+/// Typed text with its tags written as markdown's marks; a tag with no mark is left out.
+fn tags_as_marks(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    let mut href: Option<String> = None;
+    while let Some(at) = rest.find('<') {
+        let Some(end) = rest[at..].find('>').filter(|_| {
+            rest[at + 1..]
+                .chars()
+                .next()
+                .is_some_and(|c| c == '/' || c.is_ascii_alphabetic())
+        }) else {
+            out.push_str(&rest[..=at]);
+            rest = &rest[at + 1..];
+            continue;
+        };
+        out.push_str(&rest[..at]);
+        let tag = &rest[at + 1..at + end];
+        let closing = tag.starts_with('/');
+        let name: String = tag
+            .trim_start_matches('/')
+            .chars()
+            .take_while(char::is_ascii_alphanumeric)
+            .collect::<String>()
+            .to_ascii_lowercase();
+        match name.as_str() {
+            "b" | "strong" => out.push_str("**"),
+            "i" | "em" => out.push('_'),
+            "u" => out.push_str("++"),
+            "s" | "strike" | "del" => out.push_str("~~"),
+            "code" => out.push('`'),
+            "a" if !closing => {
+                href = attribute(tag, "href");
+                if href.is_some() {
+                    out.push('[');
+                }
+            }
+            "a" => {
+                if let Some(h) = href.take() {
+                    out.push_str(&format!("]({h})"));
+                }
+            }
+            _ => {}
+        }
+        rest = &rest[at + end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// A link a click may open: nothing that can run in the window.
 fn safe(href: &str) -> Option<String> {
     let href = href.trim();
@@ -448,13 +626,46 @@ fn entity(name: &str) -> Option<char> {
         "quot" => '"',
         "apos" => '\'',
         "nbsp" => ' ',
-        _ => {
-            let code = name.strip_prefix('#')?;
+        _ if name.starts_with('#') => {
+            let code = &name[1..];
             let n = match code.strip_prefix(['x', 'X']) {
                 Some(hex) => u32::from_str_radix(hex, 16).ok()?,
                 None => code.parse().ok()?,
             };
             char::from_u32(n).filter(|c| !c.is_control() || *c == '\n')?
+        }
+        _ => {
+            // The letters and signs of western Europe in the order Unicode has them from
+            // U+00A1, then the punctuation Google's editor writes by name.
+            const LATIN: &str = "iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml";
+            const OTHER: [(&str, char); 22] = [
+                ("ndash", '\u{2013}'),
+                ("mdash", '\u{2014}'),
+                ("lsquo", '\u{2018}'),
+                ("rsquo", '\u{2019}'),
+                ("sbquo", '\u{201a}'),
+                ("ldquo", '\u{201c}'),
+                ("rdquo", '\u{201d}'),
+                ("bdquo", '\u{201e}'),
+                ("dagger", '\u{2020}'),
+                ("bull", '\u{2022}'),
+                ("hellip", '\u{2026}'),
+                ("permil", '\u{2030}'),
+                ("lsaquo", '\u{2039}'),
+                ("rsaquo", '\u{203a}'),
+                ("euro", '\u{20ac}'),
+                ("trade", '\u{2122}'),
+                ("larr", '\u{2190}'),
+                ("rarr", '\u{2192}'),
+                ("minus", '\u{2212}'),
+                ("le", '\u{2264}'),
+                ("ge", '\u{2265}'),
+                ("ne", '\u{2260}'),
+            ];
+            match LATIN.split(' ').position(|n| n == name) {
+                Some(at) => char::from_u32(0xa1 + u32::try_from(at).ok()?)?,
+                None => OTHER.iter().find(|(n, _)| *n == name)?.1,
+            }
         }
     })
 }
@@ -484,6 +695,8 @@ fn decode(text: &str) -> String {
 /// What is being written while the text is walked: the blocks so far, and the marks in force.
 #[derive(Default)]
 struct Writer {
+    /// A table's cell began in the open block: its words are set apart from the ones before.
+    cell: bool,
     blocks: Vec<Block>,
     open: bool,
     mark: Run,
@@ -501,10 +714,36 @@ impl Writer {
     }
     fn end(&mut self) {
         self.open = false;
+        self.cell = false;
     }
     fn text(&mut self, text: &str) {
         if text.is_empty() {
             return;
+        }
+        // The mark between two cells is written with the next cell's first words: a cell that
+        // says nothing, or starts a paragraph of its own, leaves none hanging.
+        if self.open && std::mem::take(&mut self.cell) {
+            if text.trim().is_empty() {
+                self.cell = true;
+                return;
+            }
+            // The mark is nobody's words: it is no part of the link or the bold the cell opens with.
+            let mark = std::mem::take(&mut self.mark);
+            // The cell before ends at its last word, as it does when read by itself: a space
+            // before a picture there is not part of what it says.
+            if let Some(block) = self.blocks.last_mut() {
+                while let Some(last) = block.runs.last_mut() {
+                    last.text.truncate(last.text.trim_end().len());
+                    if !last.text.is_empty() {
+                        break;
+                    }
+                    block.runs.pop();
+                }
+            }
+            self.text(" | ");
+            self.mark = mark;
+            // A cell's words start at its first word, as they do when the cell is read by itself.
+            return self.text(text.trim_start());
         }
         if !self.open {
             if text.trim().is_empty() {
@@ -631,7 +870,13 @@ fn html(source: &str) -> Vec<Block> {
                 if closing {
                     lists.pop();
                 } else {
-                    lists.push(u32::from(name == "ol"));
+                    // A numbered list begins at 1, or where it says it starts.
+                    let first = attribute(body, "start").and_then(|n| n.trim().parse().ok());
+                    lists.push(if name == "ol" {
+                        first.unwrap_or(1).max(1)
+                    } else {
+                        0
+                    });
                 }
             }
             "li" => {
@@ -669,7 +914,7 @@ fn html(source: &str) -> Vec<Block> {
             // A table reads a row to a line, its cells set apart.
             "td" | "th" => {
                 if !closing && w.open && w.blocks.last().is_some_and(|b| !b.runs.is_empty()) {
-                    w.text(" | ");
+                    w.cell = true;
                 }
             }
             "p" | "div" | "tr" | "table" | "hr" | "section" | "article" => w.end(),
@@ -712,6 +957,11 @@ fn flow(w: &mut Writer, text: &str, pre: bool) {
 }
 
 fn attribute(tag: &str, name: &str) -> Option<String> {
+    held(tag, name).map(|(_, value)| decode(value))
+}
+
+/// Where an attribute stands in a tag, and its value as written.
+fn held<'a>(tag: &'a str, name: &str) -> Option<(std::ops::Range<usize>, &'a str)> {
     let lower = tag.to_ascii_lowercase();
     let mut from = 0;
     loop {
@@ -720,14 +970,19 @@ fn attribute(tag: &str, name: &str) -> Option<String> {
         if !lower[..at].ends_with(|c: char| c.is_whitespace()) {
             continue;
         }
-        let value = tag[from..].trim_start().strip_prefix('=')?.trim_start();
-        let value = match value.chars().next()? {
-            q @ ('"' | '\'') => value[1..].split(q).next()?,
-            _ => value
-                .split(|c: char| c.is_whitespace() || c == '>')
-                .next()?,
+        let rest = tag[from..].trim_start().strip_prefix('=')?.trim_start();
+        let start = tag.len() - rest.len();
+        let (value, end) = match rest.chars().next()? {
+            q @ ('"' | '\'') => {
+                let value = rest[1..].split(q).next()?;
+                (value, start + value.len() + 2)
+            }
+            _ => {
+                let value = rest.split(|c: char| c.is_whitespace() || c == '>').next()?;
+                (value, start + value.len())
+            }
         };
-        return Some(decode(value));
+        return Some((at..end, value));
     }
 }
 
@@ -860,17 +1115,24 @@ fn inline(w: &mut Writer, line: &str) {
                 // The address ends at the ")" that closes it: one inside it has its own "(".
                 // An address has no space in it; one whose brackets do not pair ends at the
                 // first ")".
-                let tail = &rest[mid + 2..];
+                // Spaces between the brackets and the address are not the address's.
+                let lead = rest.len() - mid - 2 - rest[mid + 2..].trim_start().len();
+                let tail = &rest[mid + 2 + lead..];
                 let mut depth = 0;
                 let paired = tail.find(|c: char| {
                     depth += i32::from(c == '(') - i32::from(c == ')');
-                    depth < 0 || c.is_whitespace()
+                    depth < 0 || c.is_ascii_whitespace()
                 });
+                let closed = |n: usize| {
+                    let after = tail[n..].trim_start();
+                    after.starts_with(')').then(|| tail.len() - after.len())
+                };
                 let end = mid
                     + 2
-                    + paired.filter(|n| tail[*n..].starts_with(')')).or_else(|| {
+                    + lead
+                    + paired.and_then(closed).or_else(|| {
                         tail.find(')')
-                            .filter(|n| !tail[..*n].contains(char::is_whitespace))
+                            .filter(|n| !tail[..*n].contains(|c: char| c.is_ascii_whitespace()))
                     })?;
                 (mid > 1 && !rest[1..mid].contains('[')).then_some((
                     1,
@@ -913,6 +1175,13 @@ fn inline(w: &mut Writer, line: &str) {
 mod tests {
     use super::*;
 
+    fn refused(was: &str, typed: &str) -> bool {
+        super::kept(was, typed, "Google Calendar").is_err()
+    }
+
+    fn kept(was: &str, typed: &str) -> String {
+        super::kept(was, typed, "Google Calendar").expect("the change is taken")
+    }
     fn said(blocks: &[Block]) -> String {
         blocks
             .iter()
@@ -925,6 +1194,22 @@ mod tests {
             })
             .collect::<Vec<_>>()
             .join("|")
+    }
+
+    #[test]
+    fn typed_lines_with_a_tag_keep_their_lines_and_marks() {
+        let typed = "First **markdown** line\nSecond <b>bold</b> line\n- item one";
+        let blocks = rich(typed);
+        // The two lines are one paragraph with its line end kept; the list item is its own block.
+        assert_eq!(blocks.len(), 2);
+        assert!(blocks[0].runs.iter().any(|r| r.text.contains('\n')));
+        for word in ["markdown", "bold"] {
+            assert!(blocks[0].runs.iter().any(|r| r.bold && r.text == word));
+        }
+        assert_eq!(source(typed), typed);
+        assert_eq!(kept(typed, "changed"), "changed");
+        // A provider's HTML is still HTML, however its source is wrapped.
+        assert_eq!(rich("<p>one\ntwo</p>").len(), 1);
     }
 
     #[test]
@@ -960,6 +1245,34 @@ mod tests {
     }
 
     #[test]
+    fn an_address_keeps_its_spaces() {
+        // Spaces around a Markdown address are not part of it: it is still a link.
+        let padded = rich("[mail]( mailto:a@b.test ) and [doc](https://e.test/d)");
+        let hrefs = |blocks: &[Block]| -> Vec<Option<String>> {
+            blocks[0].runs.iter().map(|r| r.href.clone()).collect()
+        };
+        assert_eq!(
+            hrefs(&padded),
+            [
+                Some("mailto:a@b.test".to_string()),
+                None,
+                Some("https://e.test/d".to_string())
+            ]
+        );
+        // One that never closes still does not take the next link's address.
+        assert_eq!(
+            hrefs(&rich("[a]( b [doc](https://e.test/d)")),
+            [None, Some("https://e.test/d".to_string())]
+        );
+        // A no-break space in an address is the address's own: an edit beside it leaves it be.
+        let wide = "<p>See <a href=\"https://e.test/a\u{a0}b\">Doc</a> now</p>";
+        assert_eq!(
+            kept(wide, &source(wide).replace("now", "soon")),
+            "<p>See <a href=\"https://e.test/a\u{a0}b\">Doc</a> soon</p>"
+        );
+    }
+
+    #[test]
     fn html_is_edited_as_markdown_and_kept_as_html() {
         let was = "<p>Hi <b>team</b>,</p><ul><li>Agenda &amp; goals</li><li><a href=\"https://example.com/doc\">Doc</a></li></ul>";
         let shown = source(was);
@@ -992,6 +1305,111 @@ mod tests {
             kept(was, &shown.replace("1. c", "1. cc")),
             was.replace("<li>c</li>", "<li>cc</li>")
         );
+        // Letters and signs written by name read as themselves; untouched, the names stay.
+        let named = "<p>Caf&eacute;&nbsp;&#8211; d&#xE9;j&agrave; &ldquo;vu&rdquo; &hellip; &euro;5 &unknown; R&D</p><p>x</p>";
+        assert_eq!(source(named), "Caf\u{e9} \u{2013} d\u{e9}j\u{e0} \u{201c}vu\u{201d} \u{2026} \u{20ac}5 &unknown; R&D\n\nx");
+        assert_eq!(kept(named, &source(named)), named);
+        assert_eq!(
+            kept(named, &source(named).replace("\n\nx", "\n\ny")),
+            named.replace("<p>x</p>", "<p>y</p>")
+        );
+        // What is written anew must lose nothing. A piece holding what cannot be said here (a
+        // table, a picture, colours, anything on a tag but a link's address) is kept as it was
+        // while it is not changed, and a change to it is refused, never sent as less.
+        let table =
+            "<p>Top</p><table border=\"1\"><tr><td>C1</td><td>C2</td></tr></table><p>End</p>";
+        let seen = source(table);
+        assert_eq!(seen, "Top\n\nC1 | C2\n\nEnd");
+        assert_eq!(kept(table, &seen), table);
+        assert_eq!(
+            kept(table, &seen.replace("End", "End y")),
+            table.replace("End", "End y")
+        );
+        assert!(refused(
+            table,
+            &seen.replace("Top", "Top x").replace("End", "End y")
+        ));
+        assert!(refused(table, &seen.replace("C2", "C2y")));
+        let between = "<p>One</p><table><tr><td><img src=\"https://e.test/i.png\"></td></tr></table><p>Two</p>";
+        assert_eq!(
+            kept(between, "One\n\nTwo y"),
+            between.replace("Two", "Two y")
+        );
+        assert!(refused(between, "One x\n\nTwo"));
+        assert!(refused(between, "One x\n\nTwo y"));
+        assert_eq!(kept(between, ""), "");
+        // The same for colours, however the tag is spaced, and for a list that starts anew.
+        let coloured = "<p>One</p><p><span style = \"color: #ff0000\">Two</span></p><p>Three</p>";
+        assert_eq!(
+            kept(coloured, "new\n\nOne\n\nTwo\n\nThree"),
+            format!("<p>new</p>{coloured}")
+        );
+        assert_eq!(
+            kept(coloured, "One\n\nTwo\n\nThree x"),
+            coloured.replace("Three", "Three x")
+        );
+        assert!(refused(coloured, "new\n\nOne\n\nTwo\n\nThree x"));
+        assert!(refused(coloured, "One x\n\nTwo\n\nThree y"));
+        assert!(refused(coloured, "One\n\nTwo y\n\nThree"));
+        let lists = "<p>One</p><ol><li>a</li></ol><ol><li>c</li></ol><p>End</p>";
+        assert_eq!(
+            kept(lists, "One\n\n1. a\n\n1. c\n\nEnd x"),
+            lists.replace("End", "End x")
+        );
+        assert!(refused(lists, "One x\n\n1. a\n\n1. c\n\nEnd x"));
+        // Lines the provider's editor wrote with no paragraph of their own are plain, and are changed.
+        assert_eq!(kept("a<br>b", "a x\nb"), "<p>a x<br>b</p>");
+        assert_eq!(
+            kept("<div>a</div><div><b>b</b></div>", "a x\n\n**b**"),
+            "<p>a x</p><div><b>b</b></div>"
+        );
+        // A fenced block of code with a blank line in it, put in place of two paragraphs, is one block of code.
+        let fenced = "```\nlet a = 1;\n\nlet *b* = _2_;\n```";
+        assert_eq!(
+            kept("<p>One</p><p>Two</p>", &format!("{fenced}\n\nTwo")),
+            "<pre>let a = 1;<br><br>let *b* = _2_;</pre><p>Two</p>"
+        );
+        // A link's address is read as everywhere else here: either quote, spaces round `=`.
+        for link in [
+            "<a href='https://x.test/d'>doc</a>",
+            "<a href = \"https://x.test/d\">doc</a>",
+        ] {
+            let was = format!("<p>See the {link} today</p><p>End</p>");
+            assert_eq!(
+                kept(&was, "See the [doc](https://x.test/d) tomorrow\n\nEnd"),
+                "<p>See the <a href=\"https://x.test/d\">doc</a> tomorrow</p><p>End</p>"
+            );
+        }
+        assert!(refused(
+            "<p>See the <a href='https://x.test/d' class=\"c\">doc</a></p>",
+            "See the [doc](https://x.test/d) x"
+        ));
+        assert!(refused(
+            "<p>See the <a href='https://x.test/d>doc</a></p>",
+            "See x"
+        ));
+
+        // Google Docs puts a direction on nearly every paragraph; it is no reason to refuse.
+        assert_eq!(
+            kept("<p dir=\"ltr\">a</p><p dir=\"ltr\">b</p>", "Xa\n\nb"),
+            "<p>Xa</p><p dir=\"ltr\">b</p>"
+        );
+        assert!(refused("<p dir=\"ltr\" style=\"color:red\">a</p>", "Xa"));
+
+        // Pieces only taken out are not written anew: whatever they held, the rest goes as it was.
+        let red = "<p>Normal</p><p><span style=\"color:red\">red words</span></p><p>End</p>";
+        assert_eq!(kept(red, "Normal\n\nEnd"), "<p>Normal</p><p>End</p>");
+        assert_eq!(kept(between, "Two"), "<p>Two</p>");
+        // But not a guess between two that read the same and look different.
+        let twins = "<p><span style=\"color:red\">Same</span></p><p><span style=\"color:blue\">Same</span></p>";
+        assert!(refused(twins, "Same"));
+        let pairs = "<p><span style=\"color:red\">X</span></p><p>Y</p><p><span style=\"color:blue\">X</span></p><p>Y</p>";
+        assert!(refused(pairs, "X\n\nY"));
+        assert_eq!(
+            kept("<p>X</p><p>Y</p><p>X</p><p>Y</p>", "X\n\nY"),
+            "<p>X</p><p>Y</p>"
+        );
+
         // Every piece written anew still reads the same.
         let all = kept(was, &format!("{shown}\n\nmore"));
         assert_eq!(all, format!("{was}<p>more</p>"));

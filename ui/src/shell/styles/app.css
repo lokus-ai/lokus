@@ -165,6 +165,10 @@ kbd { font-family: var(--font-ui); font-size: var(--text-caption); color: var(--
   overflow-x: auto; overflow-y: hidden; scrollbar-width: none; overscroll-behavior-x: contain;
 }
 .tab-strip::-webkit-scrollbar { display: none; }
+/* Tabs off either end of the strip: that end fades out. */
+.tab-strip.more-left { mask-image: linear-gradient(to right, transparent, #000 36px); }
+.tab-strip.more-right { mask-image: linear-gradient(to left, transparent, #000 36px); }
+.tab-strip.more-left.more-right { mask-image: linear-gradient(to right, transparent, #000 36px, #000 calc(100% - 36px), transparent); }
 .dragging-tab, .dragging-tab * { cursor: grabbing !important; }
 .tab {
   position: relative; flex: 0 1 auto; width: 200px; display: flex; align-items: center; gap: 6px;
@@ -293,7 +297,7 @@ kbd { font-family: var(--font-ui); font-size: var(--text-caption); color: var(--
 .page-ghosts button:hover { background: var(--bg-hover); color: var(--fg-2); }
 .page-title {
   display: block; width: 100%; border: 0; outline: 0; background: none; padding: 0; margin: 0 0 12px;
-  font-size: var(--text-title); line-height: 48px; font-weight: 700; letter-spacing: -0.02em;
+  font-size: var(--text-title); line-height: 48px; font-weight: 700; letter-spacing: -0.02em; text-overflow: ellipsis;
 }
 .page-title::placeholder { color: var(--fg-3); }
 .icon-picker {
@@ -354,8 +358,9 @@ kbd { font-family: var(--font-ui); font-size: var(--text-caption); color: var(--
 .dialog-message { margin: 0; font-size: var(--text-small); color: var(--fg-2); }
 .link { color: var(--fg-2); font-size: var(--text-small); }
 .link:hover { color: var(--fg); }
+.link:disabled, .link:disabled:hover { color: var(--fg-3); opacity: 0.55; cursor: default; }
 .toast {
-  position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 30; padding: 8px 14px;
+  position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 30; padding: 8px 14px; max-width: min(560px, calc(100vw - 48px));
   border-radius: var(--radius-md); background: var(--fg); color: var(--bg); font-size: var(--text-small); animation: fade var(--menu);
 }
 
@@ -458,6 +463,9 @@ kbd { font-family: var(--font-ui); font-size: var(--text-caption); color: var(--
 .team-code-row { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; }
 .team-code { flex: 1; padding: 7px 10px; border-radius: var(--radius-sm); background: var(--code-bg); font-family: var(--font-mono); font-size: var(--text-caption); user-select: all; -webkit-user-select: all; }
 .team-own { margin-top: 10px; }
+.team-loading { margin: 0 0 16px; color: var(--fg-3); font-size: var(--text-small); }
+.invite-as { align-self: flex-start; }
+.invite-as + .invite-note { margin-top: 8px; }
 .team-avatar.waiting { background: transparent; box-shadow: inset 0 0 0 1px var(--border); color: var(--fg-3); }
 .team-head { display: flex; align-items: center; gap: 12px; margin: 18px 0 20px; }
 .team-badge { width: 32px; height: 32px; border-radius: 8px; font-size: 15px; flex: none; display: grid; place-items: center; }
@@ -729,3 +737,5 @@ kbd { font-family: var(--font-ui); font-size: var(--text-caption); color: var(--
 }
 .boundary { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; text-align: center; color: var(--fg-3); font-size: var(--text-small); }
 .boundary p { margin: 0; color: var(--fg-2); font-size: var(--text-ui); font-weight: 550; }
+/* What can be done about a notice (a move's Undo) sits beside its words. */
+.toast button { margin-left: 12px; padding: 0; color: inherit; font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }

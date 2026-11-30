@@ -456,12 +456,15 @@ impl Index {
         for item in found {
             let (path, title) = item.map_err(db_err)?;
             let parent = path.rsplit_once('/').map(|(dir, _)| dir).unwrap_or("");
+            // Folder names match whatever their letter case: "Customers" is the folder "customers".
             let inside = deep
                 && (folder.is_empty()
                     || parent
-                        .strip_prefix(folder)
-                        .is_some_and(|rest| rest.starts_with('/')));
-            if parent == folder || inside {
+                        .split_at_checked(folder.len())
+                        .is_some_and(|(head, rest)| {
+                            head.eq_ignore_ascii_case(folder) && rest.starts_with('/')
+                        }));
+            if parent.eq_ignore_ascii_case(folder) || inside {
                 rows.push(Row {
                     path,
                     title,
@@ -721,6 +724,11 @@ mod tests {
             index.rows_under("wor", true).unwrap().len(),
             0,
             "a folder, not a prefix"
+        );
+        assert_eq!(
+            index.rows_under("Work", true).unwrap().len(),
+            2,
+            "a folder, whatever its letter case"
         );
 
         let graph = index.graph().unwrap();

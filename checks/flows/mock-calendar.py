@@ -8,7 +8,7 @@ change, delete, reply), free/busy and meeting links are answered under /google a
 the shapes the real services document. An event with guests appears on each guest's calendar, as
 an invitation does. Every request is written to the log as one JSON line; `mail` on a line is who
 would have been emailed. /_ctl?offline=1|0 makes it unreachable; /_ctl?log=1 returns the log;
-/_ctl?reset=1 forgets everything; /_ctl?delay=40 makes the next change answer that many seconds late
+/_ctl?reset=1 forgets everything; /_ctl?delay=40 makes the next change answer that many seconds late; /_ctl?slow=800 makes every request answer that many milliseconds late (0 stops it)
 (the change itself is made at once, as a slow provider does); /_ctl?fail=500 (or 429, with &after=3
 for Retry-After) refuses the next change that way without making it (&made=1: makes it, then
 answers that way; &also=someone@acme.test: someone else invites that person in between); /_ctl?drop=1 makes the next
@@ -310,6 +310,7 @@ class H(BaseHTTPRequestHandler):
                 global S
                 if "offline" in q: S["offline"] = q["offline"] == "1"
                 if "delay" in q: S["delay"] = int(q["delay"])
+                if "slow" in q: S["slow"] = int(q["slow"])
                 if "fail" in q: S["fail"] = [int(q["fail"]), q.get("after"), q.get("made") == "1"]
                 if "also" in q: S["also"] = q["also"]
                 if "drop" in q: S["drop"] = q["drop"] == "1"
@@ -325,6 +326,7 @@ class H(BaseHTTPRequestHandler):
             return self.out(200, {"ok": True, "offline": S["offline"]})
         if S["offline"]:
             self.close_connection = True; self.connection.close(); return
+        if S.get("slow"): time.sleep(S["slow"] / 1000)
         form = raw.decode() if "x-www-form-urlencoded" in self.headers.get("content-type", "") else None
         try: body = {k: v[0] for k, v in parse_qs(form).items()} if form is not None else (json.loads(raw) if raw else {})
         except ValueError: body = {}

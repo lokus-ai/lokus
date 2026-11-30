@@ -282,12 +282,27 @@ function Tabs() {
   const shown = view === "graph" ? GRAPH_TAB : view === "calendar" ? CALENDAR_TAB : view === "file" ? file : active;
   // The tab in front is never scrolled out of sight.
   useEffect(() => {
-    const show = () => strip.current?.querySelector(".tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    // An end with tabs off it is marked, so the strip fades there.
+    const ends = () => {
+      const el = strip.current;
+      if (!el) return;
+      el.classList.toggle("more-left", el.scrollLeft > 1);
+      el.classList.toggle("more-right", el.scrollLeft + el.clientWidth < el.scrollWidth - 1);
+    };
+    const show = () => {
+      strip.current?.querySelector(".tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      ends();
+    };
     show();
+    strip.current?.addEventListener("scroll", ends, { passive: true });
+    const el = strip.current;
     // A narrower window keeps it in sight too.
     const watch = new ResizeObserver(show);
     if (strip.current) watch.observe(strip.current);
-    return () => watch.disconnect();
+    return () => {
+      watch.disconnect();
+      el?.removeEventListener("scroll", ends);
+    };
   }, [shown, tabs.length]);
   return (
     <div className={`tabs${sidebar && !narrow ? "" : " inset"}`} data-tauri-drag-region>
@@ -337,7 +352,7 @@ function Tabs() {
           ) : !isNotePath(path) ? (
             <Icon name="file" size={14} />
           ) : isPicture(icons.current[path]) ? (
-            <img className="tab-icon picture" src={resolveImage(icons.current[path]) ?? ""} alt="" />
+            <img className="tab-icon picture" src={resolveImage(icons.current[path], path) ?? ""} alt="" />
           ) : icons.current[path] ? (
             <span className="tab-icon">{icons.current[path]}</span>
           ) : (
@@ -565,7 +580,7 @@ function Welcome() {
       <button className="primary" onClick={() => void chooseVault()}>
         Open a folder
       </button>
-      {notice && <div className="toast">{notice}</div>}
+      {notice && <div className="toast" title="Click to dismiss" onClick={() => app.set({ notice: null })}>{notice}</div>}
     </div>
   );
 }
@@ -661,6 +676,7 @@ function Workspace() {
   const open = useCallback((path: string) => void openNote(path), []);
   const settings = useStore(app, (s) => s.settings);
   const notice = useStore(app, (s) => s.notice);
+  const noticeAction = useStore(app, (s) => s.noticeAction);
 
   return (
     <div className={`app${narrow ? " narrow" : ""}`} inert={!!settings} style={{ "--sidebar-width": `${sidebarWidth}px` } as CSSProperties}>
@@ -696,7 +712,16 @@ function Workspace() {
       <NoticedDrawer />
       <UpdateCard />
       <WhatsNew />
-      {notice && <div className="toast">{notice}</div>}
+      {notice && (
+        <div className="toast" role="status" title="Click to dismiss" onClick={() => app.set({ notice: null, noticeAction: null })}>
+          {notice}
+          {noticeAction && (
+            <button type="button" onClick={() => void runCommand(noticeAction.command)}>
+              {noticeAction.label}
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

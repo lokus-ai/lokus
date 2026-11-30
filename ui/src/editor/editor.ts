@@ -4,7 +4,7 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirro
 import { markdown, markdownKeymap, markdownLanguage } from "@codemirror/lang-markdown";
 import { yamlFrontmatter } from "@codemirror/lang-yaml";
 import { indentUnit } from "@codemirror/language";
-import { EditorState, type Extension, Prec, type TransactionSpec } from "@codemirror/state";
+import { Compartment, EditorState, type Extension, Prec, type TransactionSpec } from "@codemirror/state";
 import { drawSelection, EditorView, keymap, placeholder, ViewPlugin } from "@codemirror/view";
 import { yCollab, yUndoManagerKeymap } from "y-codemirror.next";
 import type { Awareness } from "y-protocols/awareness";
@@ -12,7 +12,7 @@ import { type Text as YText, UndoManager } from "yjs";
 
 import { registerCommands, runCommand } from "../shell/commands";
 import { showContextMenu } from "../shell/contextMenu";
-import { differing, livePreview, reshapeTable, sameTitle, tableActions, tableMenuItems, type TableTarget } from "./livePreview";
+import { differing, livePreview, notePath, reshapeTable, sameTitle, tableActions, tableMenuItems, type TableTarget } from "./livePreview";
 import { insertLink, readFrontmatter, setFrontmatterKey, setHeading, toggleMark } from "./markdownCommands";
 import { markdownPairs, typeText } from "./pairs";
 import { completions } from "./slash";
@@ -22,10 +22,8 @@ import { editorTheme } from "./theme";
 export interface EditorHooks {
   onChange(text: string): void;
   onOpenLink(target: string, newTab?: boolean): void;
-  /** What the note on screen is called. */
-  title?(): string | null;
-  /** Turn an image path from a note into something the window can load. */
-  resolveImage(src: string): string | null;
+  /** Turn an image path from a note into something the window can load; `from` is that note's path. */
+  resolveImage(src: string, from?: string | null): string | null;
   /** Text of the note a link points at, for `![[embeds]]`. */
   loadNote(target: string): Promise<string | null>;
   /** Paths of every note, for `[[` suggestions. */
@@ -73,7 +71,8 @@ export class Editor {
   private hooks: EditorHooks;
   private menuChecks = new Set<() => void>();
   private closeMenu?: () => void;
-  private opening?: string;
+  /** Where each note's state keeps its path; changed in place when the note is renamed or moved. */
+  private at = new Compartment();
 
   constructor(parent: HTMLElement, hooks: EditorHooks) {
     this.hooks = hooks;
@@ -137,18 +136,25 @@ export class Editor {
     });
   }
 
-  createState(text: string, title?: string): EditorState {
-    this.opening = title;
-    return this.build(text, [history(), keymap.of(historyKeymap)]);
+  createState(text: string, path: string | null = null): EditorState {
+    return this.build(text, path, [history(), keymap.of(historyKeymap)]);
+  }
+
+  /** A note's state after the note was renamed or moved: what is drawn from its path follows at once. */
+  renamed(state: EditorState, path: string): EditorState {
+    const spec = { effects: this.at.reconfigure(notePath.of(path)) };
+    if (state !== this.view.state) return state.update(spec).state;
+    this.view.dispatch(spec);
+    return this.view.state;
   }
 
   /** A state bound to a shared document: edits, undo and cursors go through it. */
-  createSharedState(text: YText, awareness: Awareness): EditorState {
+  createSharedState(text: YText, awareness: Awareness, path: string | null = null): EditorState {
     const undoManager = new UndoManager(text);
-    return this.build(text.toString(), [yCollab(text, awareness, { undoManager }), keymap.of(yUndoManagerKeymap)]);
+    return this.build(text.toString(), path, [yCollab(text, awareness, { undoManager }), keymap.of(yUndoManagerKeymap)]);
   }
 
-  private build(text: string, editing: Extension[]): EditorState {
+  private build(text: string, path: string | null, editing: Extension[]): EditorState {
     const apply = (spec: (state: EditorState) => TransactionSpec) => (view: EditorView) => {
       view.dispatch(spec(view.state));
       return true;
@@ -157,13 +163,13 @@ export class Editor {
     let start = Math.min(readFrontmatter(text.slice(0, 20_000)).end, text.length);
     // A first heading that repeats the note's name is folded away; the caret starts below it.
     const first = /^\n*([^\n]*)(\n|$)/.exec(text.slice(start));
-    if (first && sameTitle(first[1], this.opening)) start = Math.min(start + first[0].length, text.length);
-    this.opening = undefined;
+    if (first && sameTitle(first[1], path?.replace(/^.*\//, "").replace(/\.md$/i, ""))) start = Math.min(start + first[0].length, text.length);
     return EditorState.create({
       doc: text,
       selection: { anchor: start },
       extensions: [
         editing,
+        this.at.of(path === null ? [] : notePath.of(path)),
         drawSelection(),
         EditorView.lineWrapping,
         indentUnit.of("    "),
@@ -174,11 +180,10 @@ export class Editor {
         yamlFrontmatter({ content: markdown({ base: markdownLanguage, addKeymap: false }) }),
         livePreview({
           openLink: (target, newTab) => this.hooks.onOpenLink(target, newTab),
-          resolveImage: (src) => this.hooks.resolveImage(src),
+          resolveImage: (src, from) => this.hooks.resolveImage(src, from),
           loadNote: (target) => this.hooks.loadNote(target),
           mountEmbed: (parent, text) => this.mountEmbed(parent, text),
           tableMenu: (cell, target, at) => this.tableMenu(cell, target, at),
-          title: () => this.hooks.title?.() ?? null,
         }),
         ViewPlugin.define(() => ({
           update: () => this.menuChecks.forEach((check) => check()),

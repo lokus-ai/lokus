@@ -65,13 +65,15 @@ export interface NoticedState {
   checked: number;
   /** Why the last look did not finish, in the assistant's own words; empty when it did. */
   problem: string;
+  /** True when that problem is a missing or refused key, which Settings can put right. */
+  fixable: boolean;
 }
 
 const EVERY = "lokus.watch.every";
 const CHECKED = "lokus.watch.checked";
 const DUE = "lokus.watch.due";
 
-export const noticed = createStore<NoticedState>({ items: [], open: false, checking: false, checked: Number(localStorage.getItem(CHECKED)) || 0, problem: "" });
+export const noticed = createStore<NoticedState>({ items: [], open: false, checking: false, checked: Number(localStorage.getItem(CHECKED)) || 0, problem: "", fixable: false });
 
 /** How often it looks on its own, in minutes. 0: never. */
 export const watchEvery = () => {
@@ -199,6 +201,7 @@ export async function check(reason = "This is a routine look.", asked = false): 
   const watches = await watchesDue(now);
   const since = state.checked ? new Date(state.checked).toLocaleString("en-CA", { dateStyle: "medium", timeStyle: "short" }) : "never before on this device, so look at the last few days";
   let problem = "";
+  let fixable = false;
   try {
     const briefing = await brief();
     const outcome = await aiSend(id, [{ role: "user", content: request(since, state.items, watches, reason) }], briefing, root, 0, true);
@@ -210,10 +213,12 @@ export async function check(reason = "This is a routine look.", asked = false): 
     localStorage.setItem(CHECKED, String(now));
   } catch (e) {
     problem = (e as { message?: string })?.message ?? String(e);
+    const code = (e as { code?: string })?.code;
+    fixable = code === "no_key" || code === "bad_key";
   }
   await loadNoticed();
   const fresh = waiting(noticed.get().items).filter((i) => !before.has(i.id));
-  noticed.set({ checking: false, checked: problem ? state.checked : now, problem });
+  noticed.set({ checking: false, checked: problem ? state.checked : now, problem, fixable });
   track("action", { feature: "watch", action: problem ? "failed" : "looked", found: fresh.length, watches: watches.length });
   const pressing = fresh.filter((i) => i.urgency === "now");
   if (pressing.length && !noticed.get().open) notify(pressing.length === 1 ? `Noticed: ${pressing[0].title ?? ""}` : `${pressing.length} things need you now`);
