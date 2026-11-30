@@ -80,7 +80,7 @@ export function ConnectModel({ onDone, from }: { onDone(): void; from: "panel" |
         >
           <div className="segmented">
             {(Object.keys(KEYS) as (keyof typeof KEYS)[]).map((k) => (
-              <button type="button" key={k} className={k === keyFor ? "active" : ""} onClick={() => setKeyFor(k)}>
+              <button type="button" key={k} className={k === keyFor ? "active" : ""} onClick={(e) => { setKeyFor(k); e.currentTarget.closest("form")?.querySelector("input")?.focus(); }}>
                 {KEYS[k]}
               </button>
             ))}

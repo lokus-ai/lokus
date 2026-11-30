@@ -321,6 +321,9 @@ export default function Onboarding() {
       const typing = e.target instanceof HTMLInputElement;
       if (e.key === "Enter" && step !== "building") {
         e.preventDefault();
+        // A key typed but not yet saved (the focus left its box): Return saves it rather than moving on without it.
+        const keyForm = document.querySelector<HTMLFormElement>(".ai-connect-key");
+        if (keyForm?.querySelector("input")?.value.trim()) return keyForm.requestSubmit();
         next();
       }
       if (e.key === "Escape" && typing) (e.target as HTMLInputElement).blur();
