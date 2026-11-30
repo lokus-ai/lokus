@@ -140,7 +140,7 @@ div.cal-person { color: var(--fg); }
 /* The rows hold more days than are seen, the same number either side: they are as much wider than the week, and moved across it as one. The column of hours is moved back by as much, so it stays. */
 .cal-head, .cal-allday, .cal-hours { display: grid; grid-template-columns: var(--gutter) repeat(var(--days), minmax(0, 1fr)); width: calc(var(--gutter) + (100% - var(--gutter)) * var(--days) / var(--seen)); }
 /* The rows moved across with two fingers, and the hours moved back, are each kept as one drawn sheet, so moving them draws nothing anew. */
-.cal-head, .cal-allday, .cal-hours, .cal-grid .cal-gutter { will-change: transform; }
+.cal-head, .cal-allday, .cal-hours, .cal-grid .cal-gutter, .cal-column, .cal-now-week { will-change: transform; }
 .cal-grid .cal-gutter { z-index: 21; background: var(--bg); align-self: stretch; }
 .cal-head .cal-gutter { display: flex; align-items: center; justify-content: flex-end; }
 .cal-head { height: 36px; align-items: center; }
@@ -157,8 +157,10 @@ div.cal-person { color: var(--fg); }
 .cal-allday .cal-gutter { line-height: 26px; }
 .cal-allday-cell { min-width: 0; min-height: 26px; padding: 3px 8px 3px 1px; display: flex; flex-direction: column; gap: 2px; border-left: 1px solid var(--border); }
 /* The hour lines begin where the first day does: the column of hours has no line behind its numbers. */
-.cal-hours { position: relative; background-image: linear-gradient(to bottom, var(--border) 1px, transparent 1px); background-size: calc(100% - var(--gutter)) 60px; background-position: var(--gutter) -1px; background-repeat: repeat-y; }
-.cal-column { position: relative; min-width: 0; border-left: 1px solid var(--border); touch-action: none; }
+.cal-hours { position: relative; }
+.cal-column { position: relative; min-width: 0; border-left: 1px solid var(--border); touch-action: none; background-image: linear-gradient(to bottom, var(--border) 1px, transparent 1px); background-size: 100% 60px; background-position: 0 -1px; background-repeat: repeat-y; }
+/* Each day is a sheet of its own, so what opens out of one (the list of more, the time beside a new event) is lifted over the days after it. */
+.cal-column:has(.cal-more-list, .cal-tip) { z-index: 20; }
 .cal-column.weekend, .cal-allday-cell.weekend { background-color: color-mix(in srgb, var(--fg) calc(2.5% + 2% * var(--cal-dark)), transparent); }
 
 /* An event: one box, one radius, the calendar's colour as a straight strip the box clips. */
@@ -221,7 +223,7 @@ div.cal-person { color: var(--fg); }
 .cal-column:hover .cal-busy i { opacity: 1; }
 /* The time now: its own label in the hours, where the hour's own would be; a line one pixel thin across the days, faint but for today's. Over the cards, and never over the hours. */
 .cal-now { position: absolute; left: 0; right: 0; height: 2px; margin-top: -1px; background: var(--danger); z-index: 19; pointer-events: none; }
-.cal-now-week { position: absolute; left: var(--gutter); right: 0; height: 1px; background: color-mix(in srgb, var(--danger) 65%, var(--bg)); z-index: 19; pointer-events: none; }
+.cal-now-week { position: absolute; left: var(--gutter); right: -100%; height: 1px; background: color-mix(in srgb, var(--danger) 65%, var(--bg)); z-index: 19; pointer-events: none; }
 .cal-hours > .cal-gutter .cal-now-at { position: absolute; right: 8px; line-height: 14px; margin-top: -7px; font-weight: 600; color: var(--danger); }
 
 /* ---- The panel on the right: the event, or today. A row per property: a 16 px icon, then what it is. ---- */

@@ -18,6 +18,8 @@ interface Props {
   /** The days drawn: the ones seen, with `lead` more before them and as many after, so the days can be moved across without a gap. */
   days: number[];
   lead: number;
+  /** How many days the ones drawn have been moved on by hand. A day keeps its place among the hours for as long as it is drawn, whatever is drawn or dropped beside it, so moving on draws only the days that are new. */
+  ring: number;
   seen: number;
   zone: string;
   events: CalEvent[];
@@ -76,7 +78,7 @@ const initials = (label: string) =>
     .map((w) => w[0].toUpperCase())
     .join("");
 
-export function Grid({ days, lead, seen, zone, events, selected, fresh, overlays, zoneLabel, colorOf, onSelect, onMenu, onNew, onBlank, onMove }: Props) {
+export function Grid({ days, lead, ring, seen, zone, events, selected, fresh, overlays, zoneLabel, colorOf, onSelect, onMenu, onNew, onBlank, onMove }: Props) {
   const scroll = useRef<HTMLDivElement>(null);
   const hours = useRef<HTMLDivElement>(null);
   /** A day's width in pixels: how many events fit side by side depends on it. */
@@ -124,7 +126,7 @@ export function Grid({ days, lead, seen, zone, events, selected, fresh, overlays
   const at = (e: { clientX: number; clientY: number }) => {
     const box = hours.current!.getBoundingClientRect();
     const width = (box.width - GUTTER) / days.length;
-    const day = Math.min(days.length - 1, Math.max(0, Math.floor((e.clientX - box.left - GUTTER) / width)));
+    const day = Math.min(days.length - 1, Math.max(0, Math.floor((e.clientX - box.left - GUTTER) / width) - turned));
     const minute = Math.min(24 * 60, Math.max(0, (e.clientY - box.top) / PX));
     // Only what is seen of the days can be pointed at (a day half in sight, where it shows): the hour labels, the days' names and the all-day row above, the days kept ready on either side and whatever lies beside the grid are no day.
     const sight = hours.current!.parentElement!.getBoundingClientRect();
@@ -416,6 +418,9 @@ export function Grid({ days, lead, seen, zone, events, selected, fresh, overlays
   };
 
   // The days seen stand between the ones before and after them: the rows are drawn that far to the left, and the column of hours that far back, so it stays where it is.
+  // Among the hours a day stands in the place its number gives it, round and round the places there are, and one that has gone round is moved on by the width of them all: so the first day drawn stands `turned` places in.
+  const turned = ((ring % days.length) + days.length) % days.length;
+  const [slidHours, staysHours] = [-1, 1].map((way) => ({ transform: `translateX(${way * (Math.round(lead * dayWidth) + Math.round(turned * dayWidth))}px)` }));
   const slid = { transform: `translateX(${-Math.round(lead * dayWidth)}px)` };
   const stays = { transform: `translateX(${Math.round(lead * dayWidth)}px)` };
   return (
@@ -470,8 +475,8 @@ export function Grid({ days, lead, seen, zone, events, selected, fresh, overlays
             ))}
           </div>
         </div>
-        <div className="cal-hours" ref={hours} style={{ ...slid, height: 24 * HOUR }}>
-          <div className="cal-gutter" style={stays}>
+        <div className="cal-hours" ref={hours} style={{ ...slidHours, height: 24 * HOUR }}>
+          <div className="cal-gutter" style={staysHours}>
             {Array.from({ length: 23 }, (_, h) => (
               // An hour's label gives way to the time now when the two would touch.
               <span key={h} style={{ top: (h + 1) * HOUR, visibility: nowTop !== null && Math.abs(nowTop - (h + 1) * HOUR) < 14 ? "hidden" : undefined }}>
@@ -488,7 +493,7 @@ export function Grid({ days, lead, seen, zone, events, selected, fresh, overlays
           {days.map((day, i) => {
             const next = days[i + 1] ?? addDays(day, 1, zone);
             return (
-              <div key={day} data-day={day} inert={i < lead || i >= lead + seen} className={`cal-column${weekend(day) ? " weekend" : ""}`} onPointerDown={(e) => begin("new", e)} onDoubleClick={twice}>
+              <div key={day} data-day={day} inert={i < lead || i >= lead + seen} className={`cal-column${weekend(day) ? " weekend" : ""}`} style={{ gridArea: `1 / ${((turned + i) % days.length) + 2}`, transform: turned + i >= days.length ? `translateX(${days.length}00%)` : undefined }} onPointerDown={(e) => begin("new", e)} onDoubleClick={twice}>
                 {overlays.map((o) =>
                   o.times
                     .filter(([s, e]) => Date.parse(s) < next && Date.parse(e) > day)

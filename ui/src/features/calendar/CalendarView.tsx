@@ -269,7 +269,8 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
 
   // A colleague's busy times, asked of the provider for the days in view.
   useEffect(() => {
-    if (!people.length || !status?.accounts.length) return setBusy([]);
+    // Nobody to ask about: the list stays the empty one it is, so a day passed is not drawn twice.
+    if (!people.length || !status?.accounts.length) return setBusy((was) => (was.length ? [] : was));
     let stale = false;
     // Asked once the days in view have settled: turning the week is one question, not one per step.
     const ask = window.setTimeout(() => void runCalendar<{ busy: CalBusy[] }>("calendar.busy", { emails: people, from: stamp(from), to: stamp(to) }).then((b) => !stale && setBusy(b.busy), () => undefined), 150);
@@ -350,7 +351,10 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   // Nothing is drawn anew while they move but one day at a time as it is passed: the rows are moved, and the column of hours moved back.
   const tellMonth = useRef((_day: number) => {});
   const pass = useRef((_days: number) => {});
-  pass.current = (by) => (setAnchorNow(addDays(from, by, zone)), setLoose(true));
+  const [ring, setRing] = useState(0);
+  const ringNow = useRef(ring);
+  ringNow.current = ring;
+  pass.current = (by) => (setAnchorNow(addDays(from, by, zone)), setLoose(true), setRing(ring + by));
   const refreshNow = useRef(refresh);
   refreshNow.current = refresh;
   useEffect(() => {
@@ -359,27 +363,33 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
     /** Stops the days where they are, while they are coming to rest. */
     let stop: (() => void) | null = null;
     const rows = () => [...mainEl.querySelectorAll<HTMLElement>(".cal-head, .cal-allday, .cal-hours")];
-    const gutters = () => [...mainEl.querySelectorAll<HTMLElement>(".cal-grid .cal-gutter")];
     // A day's width, and how far left the rows stand at rest (the days drawn before the ones seen).
     const measure = () => {
       const all = mainEl.querySelectorAll(".cal-day-name");
       const width = all[0]?.getBoundingClientRect().width ?? 0;
-      return { width, home: Math.round((all.length / 3) * width) };
+      return { width, home: Math.round((all.length / 3) * width), drawn: all.length };
     };
-    let sizes = { width: 0, home: 0 };
-    const put = (x: number) => (rows().forEach((r) => (r.style.transform = `translateX(${-x}px)`)), gutters().forEach((g) => (g.style.transform = `translateX(${x}px)`)));
+    let sizes = { width: 0, home: 0, drawn: 1 };
+    // Where each row and its column of hours stand when the days are `x` across. The hours' row stands further on by the places its days have gone round (see Grid).
+    const where = (x: number, { width, drawn } = sizes) =>
+      rows().flatMap((el) => {
+        const by = x + (el.classList.contains("cal-hours") ? Math.round((((ringNow.current % drawn) + drawn) % drawn) * width) : 0);
+        return [{ el, to: -by }, { el: el.querySelector<HTMLElement>(":scope > .cal-gutter")!, to: by }];
+      });
+    const put = (x: number) => where(x).forEach(({ el, to }) => (el.style.transform = `translateX(${to}px)`));
     const passed = (days: number) => flushSync(() => pass.current(days));
     const rest = () => {
       [axis, last] = ["", 0];
       if (!sliding.current) return;
-      const { width, home } = measure();
+      const { width, home } = (sizes = measure());
       const by = restAt(off, speed, width);
       const to = home + by * width;
-      stop = glide([...rows().map((el) => ({ el, to: -to })), ...gutters().map((el) => ({ el, to }))], () => {
+      stop = glide(where(to), () => {
         if (by) passed(by);
         put(home);
         [off, speed, named, sliding.current, stop] = [0, 0, 0, false, null];
-        void refreshNow.current();
+        // The accounts are asked again once the days have lain still a moment, not in the frame they come to rest in; a hand that moves them again first puts it off.
+        idle = window.setTimeout(() => void refreshNow.current(), 90);
       });
     };
     const wheel = (e: WheelEvent) => {
@@ -401,11 +411,11 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
       off += across;
       speed = last ? 0.6 * speed + (0.4 * across) / Math.min(50, Math.max(8, e.timeStamp - last)) : across / 16;
       last = e.timeStamp;
-      // The month named above follows each day as it is passed. The days themselves are drawn anew only when the ones kept ready either side
-      // are nearly used up: they then begin that many days on, and the rows are put back by as much, so nothing is seen to jump.
-      const days = Math.round(off / width);
+      // The month named above follows each day as it is half passed. Each whole day passed, the days drawn begin a day on and the rows are put back
+      // by as much, so nothing is seen to jump: a day at a time, the one new day is all there is to draw (many at once held a frame up).
+      const [days, whole] = [Math.round(off / width), Math.trunc(off / width)];
       if (days !== named) tellMonth.current(addDays(range.current.from, (named = days), range.current.zone));
-      if (Math.abs(days) >= Math.max(1, Math.round(home / width) - 1)) ((off -= days * width), (named = 0), passed(days));
+      if (whole) ((off -= whole * width), (named = 0), passed(whole));
       put(home + off);
     };
     mainEl.addEventListener("wheel", wheel, { passive: false });
@@ -1087,7 +1097,7 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
             <small>5 s</small>
           </div>
         )}
-        <Grid days={strip} lead={fit} seen={fit} zone={zone} zoneLabel={offsetName(zone, days[0])} events={shown} selected={selected} fresh={fresh} overlays={overlays} colorOf={colorOf} onSelect={select} onMenu={eventMenu} onNew={(...at) => Date.now() - goneAt.current > 500 && startDraft(...at)} onBlank={() => void ((selected === DRAFT && typed) || select(null))} onMove={(e, shift) => void move(e, shift)} />
+        <Grid days={strip} lead={fit} ring={ring} seen={fit} zone={zone} zoneLabel={offsetName(zone, days[0])} events={shown} selected={selected} fresh={fresh} overlays={overlays} colorOf={colorOf} onSelect={select} onMenu={eventMenu} onNew={(...at) => Date.now() - goneAt.current > 500 && startDraft(...at)} onBlank={() => void ((selected === DRAFT && typed) || select(null))} onMove={(e, shift) => void move(e, shift)} />
       </section>
 
       {(panel ? beside : wide) && <div className="cal-edge panel" role="separator" aria-orientation="vertical" aria-label="Resize the event" title="Drag to resize. Double-click to put back." {...resize("panel")} />}
