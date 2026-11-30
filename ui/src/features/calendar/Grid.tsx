@@ -161,9 +161,12 @@ export function Grid({ days, lead, ring, seen, zone, events, selected, fresh, ov
     // The pointer is followed over the whole window until it is let go: a card that goes to another day is drawn anew and no longer holds the pointer, and a release over the hour labels or beside the grid must still end the drag.
     // Where it is let go counts too: outside the window no move is told of, only the release. A drag the system takes away, or one whose grid is gone, is given up.
     const onMove_ = (ev: globalThis.PointerEvent) => follow.current.move(ev);
+    // While it is held nothing is selected: the pointer passes over words (the open event's panel) on its way.
+    const still = (ev: Event) => ev.preventDefault();
     const end = (ev?: globalThis.PointerEvent) => {
       for (const kind of ["pointerup", "pointercancel"] as const) window.removeEventListener(kind, end);
       window.removeEventListener("pointermove", onMove_);
+      window.removeEventListener("selectstart", still);
       letGo.current = null;
       if (ev?.type === "pointerup") return follow.current.move(ev), follow.current.finish();
       held.current = null;
@@ -172,6 +175,7 @@ export function Grid({ days, lead, ring, seen, zone, events, selected, fresh, ov
     letGo.current?.();
     letGo.current = end;
     window.addEventListener("pointermove", onMove_);
+    window.addEventListener("selectstart", still);
     window.addEventListener("pointerup", end);
     window.addEventListener("pointercancel", end);
     // A pointer that is not really down (a scripted one) cannot be captured; the drag still works inside the column.
