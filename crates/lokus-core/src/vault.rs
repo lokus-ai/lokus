@@ -551,8 +551,9 @@ pub const SETUP_PAGES: [&str; 3] = ["Customers.md", "Tasks.md", "Assistant.md"];
 /// page only the "About this workspace" lines setup makes from its questions. Anything else
 /// in it is the person's own writing, and the page counts as theirs.
 fn as_setup_wrote(name: &str, path: &Path) -> bool {
-    // Setup's pages are a few lines; a longer one has been written in.
-    if fs::metadata(path).map_or(true, |meta| meta.len() > 4096) {
+    // Setup's pages are plain files of a few lines: a longer one has been written in, and a
+    // link is not followed out of the folder.
+    if fs::symlink_metadata(path).map_or(true, |meta| !meta.is_file() || meta.len() > 4096) {
         return false;
     }
     let Ok(text) = fs::read_to_string(path) else {
