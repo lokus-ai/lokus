@@ -78,6 +78,8 @@ export function clock(at: number | string, zone: string): string {
 }
 
 /** An hour of the day as the grid's left column names it: "1 PM", or "13" on a 24-hour Mac. */
+/** What a typed time may be written with on the clock in use: digits and ":", and "am"/"pm" only on a 12-hour one. */
+export const notOfTime = () => (/[a-z]/i.test(hourName(13)) ? /[^\d: apm]/gi : /[^\d:]/g);
 export const hourName = (h: number) => new Date(Date.UTC(2026, 0, 5, h)).toLocaleTimeString([], { timeZone: "UTC", hour: "numeric", ...cycle });
 
 export function dayLabel(at: number, zone: string): { name: string; number: string } {
