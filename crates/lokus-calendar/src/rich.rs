@@ -88,7 +88,13 @@ pub fn kept(was: &str, typed: &str) -> Result<String> {
     if !looks_like_html(was) || typed_with_tags(was) || typed.trim().is_empty() {
         return Ok(typed.to_string());
     }
-    let out = anew(was, typed);
+    // The paragraphs not changed are told by where they stand, counted from the start and from
+    // the end. Where two that read the same but are not written the same stand together, the
+    // two ways of counting can disagree about which was changed; then it is not guessed.
+    let out = anew(was, typed, false)?;
+    if anew(was, typed, true)? != out {
+        return Err(bad("Two paragraphs here read the same but do not look the same, and this change could be to either. Change them one at a time, or change it where the event was made."));
+    }
     if unsaid(&out) != unsaid(was) {
         return Err(bad("This change would lose a picture or a table's layout, which cannot be shown here. Change only the words around it, or change it where the event was made."));
     }
@@ -140,30 +146,34 @@ fn outside_fence(text: &str, sep: &str) -> Option<usize> {
     None
 }
 
-/// The description with `typed` in the field, before the guard in `kept` looks at it.
-fn anew(was: &str, typed: &str) -> String {
+/// The description with `typed` in the field, before the guards in `kept` look at it. What was
+/// not changed is told by where it stands: the run that reads as it did from the start and the
+/// run that reads as it did up to the end keep their HTML; `from_end` counts the end's run first.
+fn anew(was: &str, typed: &str, from_end: bool) -> Result<String> {
     let parts = leaves(was);
     let before = |i: usize| if i > 0 { parts[i - 1].sep } else { "\n\n" };
     let (mut rest, mut head, mut tail) = (typed, 0, parts.len());
-    while head < tail {
-        match rest.strip_prefix(parts[head].said.as_str()) {
-            Some("") => rest = "",
-            Some(after) if after.starts_with(parts[head].sep) => {
-                rest = &after[parts[head].sep.len()..];
+    for front in [!from_end, from_end] {
+        while front && head < tail {
+            match rest.strip_prefix(parts[head].said.as_str()) {
+                Some("") => rest = "",
+                Some(after) if after.starts_with(parts[head].sep) => {
+                    rest = &after[parts[head].sep.len()..];
+                }
+                _ => break,
             }
-            _ => break,
+            head += 1;
         }
-        head += 1;
-    }
-    while tail > head {
-        match rest.strip_suffix(parts[tail - 1].said.as_str()) {
-            Some("") => rest = "",
-            Some(left) if left.ends_with(before(tail - 1)) => {
-                rest = &left[..left.len() - before(tail - 1).len()];
+        while !front && tail > head {
+            match rest.strip_suffix(parts[tail - 1].said.as_str()) {
+                Some("") => rest = "",
+                Some(left) if left.ends_with(before(tail - 1)) => {
+                    rest = &left[..left.len() - before(tail - 1).len()];
+                }
+                _ => break,
             }
-            _ => break,
+            tail -= 1;
         }
-        tail -= 1;
     }
     let mid = &parts[head..tail];
     let first_of_piece =
@@ -200,7 +210,7 @@ fn anew(was: &str, typed: &str) -> String {
             out.push_str(&was[mid[i].at.1..till]);
         }
         out.push_str(&was[mid[mid.len() - 1].at.1..]);
-        return out;
+        return Ok(out);
     }
     if mid.iter().all(|l| !l.cell) && (!mid.is_empty() || first_of_piece(head)) {
         let from = mid.first().map_or_else(
@@ -208,7 +218,7 @@ fn anew(was: &str, typed: &str) -> String {
             |l| l.at.0,
         );
         let to = mid.last().map_or(from, |l| l.at.1);
-        return format!("{}{}{}", &was[..from], written(rest), &was[to..]);
+        return Ok(format!("{}{}{}", &was[..from], written(rest), &was[to..]));
     }
     // Not to be told apart cell by cell (a line put in between two cells, a mark between cells
     // taken out): the whole pieces that were touched are written anew.
@@ -225,12 +235,12 @@ fn anew(was: &str, typed: &str) -> String {
         wide = format!("{wide}{}{}", before(tail), parts[tail].said);
         tail += 1;
     }
-    format!(
+    Ok(format!(
         "{}{}{}",
         &was[..parts[head].whole.0],
         written(&wide),
         &was[parts[tail - 1].whole.1..]
-    )
+    ))
 }
 
 /// `text` as the stretches a blank line parts it into; a blank line inside a fenced block of
@@ -245,13 +255,27 @@ fn stretches(text: &str) -> Vec<&str> {
     out
 }
 
-/// Paragraphs that were changed, with `typed` standing where they stood: the description with
-/// each paragraph that still reads as it did keeping the HTML it had, wherever it now stands
-/// among the others, and only the rest written anew. Changed ones that pair off one for one
-/// with what was typed are written each in its own place, so what stands between them stays;
-/// a run that does not pair off (two made one, one made three, some taken out) is written as
-/// one run. None when the stretches are not paragraphs (cells are told apart by their own marks).
-fn paired(was: &str, mid: &[Leaf], typed: &str) -> Option<String> {
+/// Whether a paragraph's HTML carries what the field cannot show and `written` cannot write
+/// again: colours, sizes, faces of letters.
+fn styled(html_text: &str) -> bool {
+    let low = html_text.to_ascii_lowercase();
+    low.contains("style=") || low.contains("<font")
+}
+
+/// The changed paragraphs `mid` (the ones between the run not changed at the start and the run
+/// not changed at the end), with `typed` standing where they stood. They are paired with what
+/// was typed by where they stand and by nothing else, never by looking for the same words:
+/// - as many typed as there were: the first with the first and so on; one that reads as it did
+///   keeps its HTML, the others are written anew, each in its own place, so what stands between
+///   them stays;
+/// - more or fewer: they are written anew as one run.
+///
+/// A paragraph written anew loses what the field cannot show (colours, sizes). That is given up
+/// only when it was certainly changed: its words no longer stand as a paragraph in what was
+/// typed. If they still do (it was moved, or too much changed around it to tell), the change is
+/// refused, not guessed at.
+/// None when the stretches are not paragraphs (cells are told apart by their own marks).
+fn paired(was: &str, mid: &[Leaf], typed: &str) -> Option<Result<String>> {
     let (last, rest) = mid.split_last()?;
     if last.cell || rest.iter().any(|l| l.cell || l.sep != "\n\n") {
         return None;
@@ -261,56 +285,34 @@ fn paired(was: &str, mid: &[Leaf], typed: &str) -> Option<String> {
     } else {
         stretches(typed)
     };
-    // The longest run of paragraphs, in order, that read as they did.
-    let (n, m) = (mid.len(), new.len());
-    let mut long = vec![vec![0usize; m + 1]; n + 1];
-    for i in (0..n).rev() {
-        for j in (0..m).rev() {
-            long[i][j] = if mid[i].said == new[j] {
-                long[i + 1][j + 1] + 1
-            } else {
-                long[i + 1][j].max(long[i][j + 1])
-            };
-        }
+    let html = |l: &Leaf| &was[l.at.0..l.at.1];
+    let stays = |i: usize| new.len() == mid.len() && new[i] == mid[i].said;
+    let anew: Vec<&str> = (0..new.len())
+        .filter(|i| !stays(*i))
+        .map(|i| new[i])
+        .collect();
+    let lost =
+        |(i, l): (usize, &Leaf)| !stays(i) && styled(html(l)) && anew.contains(&l.said.as_str());
+    if mid.iter().enumerate().any(lost) {
+        return Some(Err(bad("A paragraph with colours or sizes of letters, which cannot be shown here, would lose them: it still reads the same, but this change moves it or changes too much around it to tell. Make the changes one at a time, or change it where the event was made.")));
     }
-    let between = |i: usize| {
-        mid.get(i + 1)
-            .map_or("", |next| &was[mid[i].at.1..next.at.0])
-    };
     let mut out = was[..mid[0].at.0].to_string();
-    let (mut i, mut j) = (0, 0);
-    while i < n || j < m {
-        // Up to the next one that reads as it did: the paragraphs that were, and what was typed.
-        let (mut a, mut b) = (i, j);
-        while a < n && b < m && mid[a].said != new[b] {
-            if long[a + 1][b] >= long[a][b + 1] {
-                a += 1;
+    if new.len() == mid.len() {
+        for (i, leaf) in mid.iter().enumerate() {
+            if stays(i) {
+                out.push_str(html(leaf));
             } else {
-                b += 1;
+                out.push_str(&written(new[i]));
+            }
+            if let Some(next) = mid.get(i + 1) {
+                out.push_str(&was[leaf.at.1..next.at.0]);
             }
         }
-        if a == n || b == m {
-            (a, b) = (n, m);
-        }
-        if a - i == b - j {
-            for k in 0..a - i {
-                out.push_str(&written(new[j + k]));
-                out.push_str(between(i + k));
-            }
-        } else {
-            out.push_str(&written(&new[j..b].join("\n\n")));
-            if a > i {
-                out.push_str(between(a - 1));
-            }
-        }
-        if a < n {
-            out.push_str(&was[mid[a].at.0..mid[a].at.1]);
-            out.push_str(between(a));
-        }
-        (i, j) = ((a + 1).min(n), (b + 1).min(m));
+    } else {
+        out.push_str(&written(typed));
     }
     out.push_str(&was[last.at.1..]);
-    Some(out)
+    Some(Ok(out))
 }
 
 /// One stretch of Google's HTML that is edited by itself: a top-level piece, or one cell of a
@@ -1628,18 +1630,22 @@ mod tests {
             "<pre>let a = 1;<br><br>let *b* = _2_;</pre><p>Two</p>"
         );
         assert!(super::kept(between, fenced).is_err());
-        // Two paragraphs made one block of code and a later one changed: the paragraph between, not touched, keeps its colour.
+        // Paragraphs are paired by where they stand, never by their words. Two made one block of code and a later one
+        // changed, with a coloured one between them that may not have been touched: refused, not guessed at. One step at a time, it is kept.
         let coloured =
             "<p>One</p><p>Two</p><p><span style=\"color: #ff0000\">Three</span></p><p>Four</p>";
-        assert_eq!(source(coloured), "One\n\nTwo\n\nThree\n\nFour");
+        assert!(super::kept(coloured, &format!("{fenced}\n\nThree\n\nFour x")).is_err());
         assert_eq!(
-            kept(coloured, &format!("{fenced}\n\nThree\n\nFour x")),
-            "<pre>let a = 1;<br><br>let *b* = _2_;</pre><p><span style=\"color: #ff0000\">Three</span></p><p>Four x</p>"
+            kept(coloured, &format!("{fenced}\n\nThree\n\nFour")),
+            "<pre>let a = 1;<br><br>let *b* = _2_;</pre><p><span style=\"color: #ff0000\">Three</span></p><p>Four</p>"
         );
+        // Two that read the same and look different: the one changed is told by where it stands; when that cannot be told, it is refused.
+        let twins = "<p>Intro</p><p><span style=\"color: #ff0000\">Same</span></p><p><span style=\"color: #0000ff\">Same</span></p><p>End</p>";
         assert_eq!(
-            kept(coloured, "One\n\nThree\n\nnew\n\nFour"),
-            "<p>One</p><p><span style=\"color: #ff0000\">Three</span></p><p>new</p><p>Four</p>"
+            kept(twins, "Intro x\n\nSame\n\nSame y\n\nEnd z"),
+            "<p>Intro x</p><p><span style=\"color: #ff0000\">Same</span></p><p>Same y</p><p>End z</p>"
         );
+        assert!(super::kept(twins, "Intro\n\nSame\n\nEnd").is_err());
         // Every piece written anew still reads the same.
         let all = kept(was, &format!("{shown}\n\nmore"));
         assert_eq!(all, format!("{was}<p>more</p>"));
