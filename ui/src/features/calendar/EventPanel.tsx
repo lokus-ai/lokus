@@ -22,7 +22,8 @@ interface Props {
   zone: string;
   scope: Scope;
   onScope: (scope: Scope) => void;
-  onChange: (fields: Record<string, unknown>) => void;
+  /** Change the event. What it hands back resolves to null when the change was refused. */
+  onChange: (fields: Record<string, unknown>) => unknown;
   onCreate: () => void;
   /** The draft is on its way: it cannot be sent a second time. */
   sending: boolean;
@@ -89,11 +90,12 @@ function Text({ value, placeholder, onCommit, onRest, className, focus, grow, la
   const [text, setText] = useState(value);
   const field = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
   // A change that was refused leaves the event as it was: the field shows that again, not what was typed.
+  // Not the notes: they can be long, so what was typed stays in the field, to be copied or put right.
   const refused = useContext(Refused);
   const dropped = useRef(false);
   /** What a live field held when it was entered: Escape goes back to it. */
   const began = useRef(value);
-  useEffect(() => setText(value), [value, refused]);
+  useEffect(() => setText(value), [value, lines ? 0 : refused]);
   useEffect(() => {
     if (focus) field.current?.focus();
   }, [focus]);
@@ -570,7 +572,7 @@ function Fields(p: Props) {
           {
             <Row icon="text" top side>
               {can && (writing || !e.description || p.draft) ? (
-                <Text key={p.draft ? "d" : writing ? "w" : "e"} grow lines live={p.draft} focus={writing} onRest={() => setWriting(false)} value={p.source ?? e.description} placeholder="Description" onCommit={(description) => (setWriting(false), p.onChange({ description }))} />
+                <Text key={p.draft ? "d" : writing ? "w" : "e"} grow lines live={p.draft} focus={writing} onRest={() => setWriting(false)} value={p.source ?? e.description} placeholder="Description" onCommit={(description) => void Promise.resolve(p.onChange({ description })).then((taken) => taken !== null && setWriting(false))} />
               ) : p.rich.length ? (
                 <Rich blocks={p.rich} onEdit={can ? () => setWriting(true) : undefined} />
               ) : (

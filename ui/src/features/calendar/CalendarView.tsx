@@ -532,7 +532,8 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
       const list = fields.guests as CalEvent["guests"];
       setWhole({ ...wholeOf, guests: list, added: [...wholeOf.added, ...list.filter((g) => !wholeOf.guests.some((x) => x.email === g.email)).map((g) => g.email)] });
     }
-    if (current) void act("calendar.event.update", { key: current.key, scope, ...fields });
+    // Handed back, so a field can tell a change that was refused (null) from one that was taken.
+    if (current) return act("calendar.event.update", { key: current.key, scope, ...fields });
   };
   /** The event last made here: a crowded slot shows it rather than putting it behind "+N" at once. */
   const [fresh, setFresh] = useState<string | null>(null);

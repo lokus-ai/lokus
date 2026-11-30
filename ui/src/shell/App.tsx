@@ -565,7 +565,7 @@ function Welcome() {
       <button className="primary" onClick={() => void chooseVault()}>
         Open a folder
       </button>
-      {notice && <div className="toast">{notice}</div>}
+      {notice && <div className="toast" title="Click to dismiss" onClick={() => app.set({ notice: null })}>{notice}</div>}
     </div>
   );
 }
@@ -696,7 +696,7 @@ function Workspace() {
       <NoticedDrawer />
       <UpdateCard />
       <WhatsNew />
-      {notice && <div className="toast">{notice}</div>}
+      {notice && <div className="toast" title="Click to dismiss" onClick={() => app.set({ notice: null })}>{notice}</div>}
     </div>
   );
 }

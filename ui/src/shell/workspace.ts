@@ -236,7 +236,8 @@ export async function saveFile(file: File): Promise<string | null> {
 
 export function notify(message: string): void {
   app.set({ notice: message });
-  window.setTimeout(() => app.get().notice === message && app.set({ notice: null }), 4000);
+  // Long enough to read: four seconds, and longer for more words. A click on it takes it away sooner.
+  window.setTimeout(() => app.get().notice === message && app.set({ notice: null }), Math.max(4000, message.length * 75));
 }
 
 function report(e: unknown): void {
