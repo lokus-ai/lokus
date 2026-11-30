@@ -4,6 +4,7 @@ import { flushSync } from "react-dom";
 import { glide, restAt } from "../../shell/glide";
 import { onCalendarSynced, runCalendar, syncCalendar, type CalBlock, type CalBusy, type CalEvent, type CalMember, type CalSlot, type CalStatus } from "../../bridge/calendar";
 import { formatKeys } from "../../shell/commands";
+import { ownUndo } from "../../shell/workspace";
 import { Icon } from "../../shell/Icon";
 import { EventPanel, hours, type Scope } from "./EventPanel";
 import { Grid, turnedBy, type Overlay } from "./Grid";
@@ -759,14 +760,18 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
     else return;
     e.preventDefault();
   };
+  // One Cmd+Z takes back one thing: while an event deleted or moved can still be taken back, the key is the calendar's and a moved note waits.
+  const undoable = useRef<() => boolean>(() => false);
+  undoable.current = () => Boolean(gone.current || moved);
   useEffect(() => {
     const on = (e: KeyboardEvent) => keys.current(e);
+    ownUndo(() => undoable.current());
     // The app's menu hangs off the page, not the calendar: a press in it belongs to whoever opened it.
     const where = (e: Event) => e.target instanceof Element && e.target.closest(".context-menu") ? undefined : (away.current = !(e.target instanceof Element && e.target.closest(".calendar")));
     window.addEventListener("keydown", on);
     window.addEventListener("pointerdown", where, true);
     window.addEventListener("focusin", where, true);
-    return () => (window.removeEventListener("keydown", on), window.removeEventListener("pointerdown", where, true), window.removeEventListener("focusin", where, true));
+    return () => (ownUndo(null), window.removeEventListener("keydown", on), window.removeEventListener("pointerdown", where, true), window.removeEventListener("focusin", where, true));
   }, []);
 
   if (!status) return <div className="calendar" />;

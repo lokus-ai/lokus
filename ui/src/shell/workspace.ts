@@ -1424,8 +1424,14 @@ async function markOf(path: string, root: string): Promise<string | null> {
   return runCore<{ mark: string }>("note.mark", { path }, root).then((m) => m.mark, () => null);
 }
 
+/** What is in front with a thing of its own to take back (the calendar's deleted or moved event): Cmd+Z is its, before a moved note's. */
+let undoOwner: (() => boolean) | null = null;
+export function ownUndo(has: (() => boolean) | null): void {
+  undoOwner = has;
+}
+
 export function canUndoMove(): boolean {
-  return lastMove !== null && lastMove.root === app.get().vault?.root;
+  return !undoOwner?.() && lastMove !== null && lastMove.root === app.get().vault?.root;
 }
 
 /** Put the thing moved last back where it was. Never over something that has taken its place since. */
