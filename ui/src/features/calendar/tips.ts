@@ -32,7 +32,7 @@ export function ownTips(root: HTMLElement): () => void {
       shown = el;
       // Measured from the corner, so the edge of the window does not narrow it first.
       const box = el.getBoundingClientRect();
-      // A guest's line (`data-side="in"`) stays inside the panel: no wider than its row, over the row above it.
+      // A guest's line (`data-side="in"`) stays inside the panel and off the other guests: no wider than the line, over the line itself.
       const inside = el.dataset.side === "in";
       Object.assign(tip.style, { left: "0px", top: "0px", maxWidth: inside ? `${box.width}px` : "" });
       const mine = tip.getBoundingClientRect();
@@ -40,7 +40,7 @@ export function ownTips(root: HTMLElement): () => void {
       const below = !("cut" in el.dataset && box.top - 6 - mine.height >= 8) && box.bottom + 6 + mine.height <= window.innerHeight;
       // Beside a row of a list (`data-side` on it, or on the panel row it is the field of) when there is room, so the rows above and below it stay in view.
       const beside = !inside && ("side" in el.dataset || !!el.closest(".cal-row[data-side]")) && box.left - 8 - mine.width >= 8;
-      if (inside) return void Object.assign(tip.style, { left: `${box.left}px`, top: `${box.top - 4 - mine.height >= 8 ? box.top - 4 - mine.height : box.bottom + 4}px` });
+      if (inside) return void Object.assign(tip.style, { left: `${box.left}px`, top: `${box.top + box.height / 2 - mine.height / 2}px` });
       tip.style.left = `${beside ? box.left - 8 - mine.width : Math.max(8, Math.min(window.innerWidth - mine.width - 8, box.left + box.width / 2 - mine.width / 2))}px`;
       tip.style.top = `${Math.max(8, beside ? box.top + box.height / 2 - mine.height / 2 : below ? box.bottom + 6 : box.top - 6 - mine.height)}px`;
     }, 500);

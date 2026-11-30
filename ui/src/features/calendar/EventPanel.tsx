@@ -441,7 +441,7 @@ function Fields(p: Props) {
             const under = [organizer && "Organizer", g.optional && "Optional", g.name && g.email].filter(Boolean).join(" · ");
             return (
               <Fragment key={g.email}>
-                <div className="cal-guest" tabIndex={0} data-side="in" title={[g.name, g.email, REPLY[g.reply ?? "needsAction"]].filter(Boolean).join(" · ")}>
+                <div className="cal-guest" tabIndex={0}>
                   <span className="cal-avatar" style={{ "--c": hue(g.email) } as React.CSSProperties}>
                     {initial(g)}
                     {g.reply && g.reply !== "needsAction" && (
@@ -451,8 +451,9 @@ function Fields(p: Props) {
                     )}
                   </span>
                   <span className="cal-guest-name">
-                    <span>{g.name || g.email}</span>
-                    {under && <small>{under}</small>}
+                    {/* The row says it all; a line too long for it is said whole over itself, never over another guest. */}
+                    <span data-cut data-side="in" title={g.name || g.email}>{g.name || g.email}</span>
+                    {under && <small data-cut data-side="in" title={under}>{under}</small>}
                   </span>
                   {g.reply && g.reply !== "needsAction" && <small className="cal-guest-reply">{REPLY[g.reply] ?? g.reply}</small>}
                   {can && !organizer && (
