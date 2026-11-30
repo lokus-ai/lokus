@@ -371,7 +371,10 @@ The team's work, kept the way customers are: one note each.
   hand, two devices placing at once) are the cards sharing it on one side, whichever side has
   fewer, renumbered too: at most one note plus half the tied cards. When no number is left
   between two cards (some thirty drops into the very same gap), that column is numbered afresh,
-  once. Drops are written one after another, in the order they were made. A task's own page shows those as properties, changed in place, above its
+  once. Drops are written one after another, in the order they were made. The order the
+  cards stand in is decided in one place in Rust (place, then number, then path): the board
+  takes its tasks already in that order (`tasks.list`) and a drop uses the same, so cards that
+  share a place and a number stand the same way for both. A task's own page shows those as properties, changed in place, above its
   text, with a way back to the board.
 - **Edit without leaving the board or list.** Priority, assignee and due date are changed on the
   card and on the list row: the priority mark is a drop-down, the person opens the list of people

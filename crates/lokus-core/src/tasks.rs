@@ -79,7 +79,7 @@ struct Found {
 
 /// Where a card nobody has placed sits: by how pressing it is, then by its number. A placed card
 /// keeps the number it was given, which is chosen among these, so placing one card never needs
-/// the others written. The board sorts its cards by the same rule (`placeOf` in the UI).
+/// the others written.
 fn unplaced(priority: &str, number: i64) -> f64 {
     let weight = PRIORITIES
         .iter()
@@ -101,6 +101,36 @@ fn stem(path: &str) -> &str {
     name.strip_suffix(".md").unwrap_or(name)
 }
 
+/// Where a task's card stands, read from its note's properties: its place, and whether someone
+/// put it there by hand.
+fn standing(props: &serde_json::Map<String, Value>) -> (f64, bool) {
+    let position = props.get("position").and_then(Value::as_f64);
+    let number = props.get("number").and_then(Value::as_i64).unwrap_or(0);
+    let place =
+        position.unwrap_or_else(|| unplaced(&word(props.get("priority")).to_lowercase(), number));
+    (place, position.is_some())
+}
+
+/// The one order cards stand in, for the board and for a drop alike: by place, then by number,
+/// then by path, so cards that share both still have one order everywhere.
+fn in_order(a: (f64, i64, &str), b: (f64, i64, &str)) -> std::cmp::Ordering {
+    a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(b.2))
+}
+
+/// The tasks among a folder's `rows`, in the order their cards stand in.
+pub fn list(rows: Vec<crate::index::Row>) -> Vec<crate::index::Row> {
+    let mut tasks: Vec<((f64, i64), crate::index::Row)> = rows
+        .into_iter()
+        .filter(|row| row.props.get("type").and_then(Value::as_str) == Some("task"))
+        .map(|row| {
+            let number = row.props.get("number").and_then(Value::as_i64).unwrap_or(0);
+            ((standing(&row.props).0, number), row)
+        })
+        .collect();
+    tasks.sort_by(|(a, x), (b, y)| in_order((a.0, a.1, &x.path), (b.0, b.1, &y.path)));
+    tasks.into_iter().map(|(_, row)| row).collect()
+}
+
 /// Every task note directly in the tasks folder.
 fn all(vault: &Vault) -> Result<Vec<Found>> {
     let prefix = format!("{TASKS}/");
@@ -118,7 +148,7 @@ fn all(vault: &Vault) -> Result<Vec<Found>> {
         }
         let number = props.get("number").and_then(Value::as_i64).unwrap_or(0);
         let status = word(props.get("status")).to_lowercase();
-        let position = props.get("position").and_then(Value::as_f64);
+        let (place, placed) = standing(&props);
         found.push(Found {
             number,
             title: stem(&path).to_string(),
@@ -127,9 +157,8 @@ fn all(vault: &Vault) -> Result<Vec<Found>> {
             } else {
                 status
             },
-            place: position
-                .unwrap_or_else(|| unplaced(&word(props.get("priority")).to_lowercase(), number)),
-            placed: position.is_some(),
+            place,
+            placed,
             path,
         });
     }
@@ -233,7 +262,7 @@ pub fn place(vault: &Vault, task: &Value) -> Result<(i64, Vec<(String, f64)>)> {
         Some(_) => return Err(bad("before is the path of another task, or null")),
     };
     let mut tasks = all(vault)?;
-    tasks.sort_by(|a, b| a.place.total_cmp(&b.place).then(a.number.cmp(&b.number)));
+    tasks.sort_by(|a, b| in_order((a.place, a.number, &a.path), (b.place, b.number, &b.path)));
     let own = tasks
         .iter()
         .find(|t| t.path == path)
@@ -517,6 +546,46 @@ mod tests {
         assert_eq!(
             spread(0.0, &[1.0, next, f64::from_bits(next.to_bits() + 1)], 1),
             (2048.0, vec![(0, 1024.0), (1, 3072.0), (2, 4096.0)])
+        );
+    }
+
+    #[test]
+    fn tied_cards_stand_in_one_order_for_the_board_and_for_a_drop() {
+        let (dir, vault) = vault();
+        std::fs::create_dir_all(dir.path().join("tasks")).unwrap();
+        for name in ["a", "B", "c", "x"] {
+            let text = "---\ntype: task\nnumber: 50\nstatus: review\nposition: 5\n---\n";
+            vault
+                .write(&format!("tasks/{name}.md"), text, Eol::Lf, None)
+                .unwrap();
+        }
+        let board = |vault: &Vault| -> Vec<String> {
+            let rows = vault
+                .notes()
+                .unwrap()
+                .into_iter()
+                .map(|path| crate::index::Row {
+                    props: props(vault, &path),
+                    title: String::new(),
+                    path,
+                })
+                .collect();
+            list(rows).into_iter().map(|row| row.path).collect()
+        };
+        // The folder lists a before B; the cards stand B, a, c, x. Dropped above `a`, x lands
+        // between B and a, where the board showed the gap.
+        assert_eq!(
+            board(&vault),
+            ["tasks/B.md", "tasks/a.md", "tasks/c.md", "tasks/x.md"]
+        );
+        place(
+            &vault,
+            &json!({ "path": "tasks/x.md", "before": "tasks/a.md" }),
+        )
+        .unwrap();
+        assert_eq!(
+            board(&vault),
+            ["tasks/B.md", "tasks/x.md", "tasks/a.md", "tasks/c.md"]
         );
     }
 

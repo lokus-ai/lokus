@@ -37,14 +37,12 @@ interface Row {
 
 const word = (value: unknown) => (typeof value === "string" || typeof value === "number" ? String(value) : "");
 
-/** Every task, the most pressing first within whatever order the caller groups them in. */
+/** Every task, in the order Rust says the cards stand in (`tasks.list`). */
 export async function loadTasks(): Promise<Task[]> {
   const root = app.get().vault?.root;
   if (!root) return [];
-  const rows = await runCore<Row[]>("props.rows", { folder: TASKS_FOLDER }, root);
-  return rows
-    .filter((r) => r.props.type === "task")
-    .map((r) => {
+  const rows = await runCore<Row[]>("tasks.list", {}, root);
+  return rows.map((r) => {
       const number = typeof r.props.number === "number" ? r.props.number : 0;
       return {
         path: r.path,
@@ -61,22 +59,8 @@ export async function loadTasks(): Promise<Task[]> {
         labels: Array.isArray(r.props.labels) ? r.props.labels.map(String) : [],
         position: typeof r.props.position === "number" ? r.props.position : null,
       };
-    })
-    .sort(inOrder);
+    });
 }
-
-/**
- * The order cards are shown in: by the place their note keeps; one nobody has placed sits by how
- * pressing it is, then by its number. The same rule as `unplaced` in Rust, which gives a dropped card its place.
- */
-const placeOf = (task: Task) => task.position ?? weight(task.priority) * 1_000_000 + task.number;
-
-const inOrder = (a: Task, b: Task) => placeOf(a) - placeOf(b) || a.number - b.number;
-
-const weight = (priority: string) => {
-  const at = PRIORITIES.indexOf(priority);
-  return at < 0 ? PRIORITIES.length : at;
-};
 
 /** Add a task, or change one named by its key. Resolves to where its note is. */
 export async function recordTask(task: Partial<Omit<Task, "path" | "root" | "expected" | "number" | "labels">> & { labels?: string[]; text?: string }): Promise<string> {
