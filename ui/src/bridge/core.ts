@@ -97,10 +97,16 @@ export function makeVault(root: string): Promise<void> {
   return invoke("vault_make", { root });
 }
 
-/** How many files of the person's own a folder holds; `more` when there are more than were counted. */
+/**
+ * What of the person's own a folder holds: how many files (`more` when there are more than were
+ * counted), a `mark` that is the same when asked again only if it still holds the same things,
+ * and the file's place in the folder when there is exactly one.
+ */
 export interface Own {
   count: number;
   more: boolean;
+  mark: string;
+  only?: string | null;
 }
 
 /**

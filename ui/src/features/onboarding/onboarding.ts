@@ -1,12 +1,12 @@
 /** @part-of ui.onboarding */
 import { aiSettings, type Connector, mcpLogin } from "../../bridge/ai";
 import { track } from "../../bridge/analytics";
-import { defaultVault, runCore } from "../../bridge/core";
+import { defaultVault, type Own, runCore } from "../../bridge/core";
 import type { IconName } from "../../shell/Icon";
 import { type Preferences, setPreference } from "../../shell/preferences";
 import { createStore } from "../../shell/store";
 import { app, applyLayout, openCustomers, openTasks, refreshTree, setVault } from "../../shell/workspace";
-import { folderFor, join, lookForTeams, type Waiting } from "../teams/invites";
+import { folderFor, join, lookForTeams, UNCOUNTED, type Waiting } from "../teams/invites";
 
 /**
  * The first-run setup: a few questions, and a workspace made from the answers.
@@ -154,7 +154,7 @@ export interface Job {
  * What the answers turn into, in the order it is shown being done. Someone joining a team gets
  * a folder and the team's workspace in it; the pages are the team's, so none are made here.
  */
-export function jobs(a: Answers, joining: Waiting | null = null): Job[] {
+export function jobs(a: Answers, joining: Waiting | null = null, picked: Own | null = null): Job[] {
   const list: Job[] = [];
   if (!app.get().vault) {
     list.push({
@@ -170,7 +170,11 @@ export function jobs(a: Answers, joining: Waiting | null = null): Job[] {
   }
   if (joining) {
     // A folder picked on the folder question, which said what in it becomes the team's, is the person's choice.
-    list.push({ id: "join", says: `Joining ${joining.name}`, run: async () => void (await join(joining, "here", Boolean(a.folder))) });
+    list.push({ id: "join", says: `Joining ${joining.name}`, run: async () => {
+        // Joined in the picked folder only if it still holds what the folder question said.
+        if (await join(joining, "here", a.folder ? (picked ?? UNCOUNTED) : false)) throw new Error("the folder you picked holds something else than it said, so it was not shared");
+      },
+    });
     list.push({ id: "arrive", says: "Bringing the team’s notes to this computer", run: async () => {} });
     return list;
   }

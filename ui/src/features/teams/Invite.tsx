@@ -16,6 +16,7 @@ import {
   type Made,
   filesInWords,
   notNow,
+  single,
   ownHere,
   type Role,
   sharedAlready,
@@ -388,11 +389,11 @@ function Invitation({ w, onLater }: { w: Waiting; onLater?(): void }) {
   const go = () => {
     setProblem("");
     // The open folder was picked on what the card said it holds: joined only if it still holds that.
-    void join(w, where, home || (ask && where === "here" && mine ? { count: mine.count, more: mine.more } : false))
+    void join(w, where, home || (ask && where === "here" && mine ? mine : false))
       .then((now) => {
         if (!now) return;
         setOwn({ ...now, root });
-        setProblem(now.count ? `“${vault?.name}” holds ${now.count === 1 && !now.more ? "1 file" : filesInWords(now)} now, not what it said a moment ago. Nothing was joined: look again, then press Join.` : `“${vault?.name}” holds nothing of yours now. Nothing was joined: press Join again.`);
+        setProblem(now.count ? `What “${vault?.name}” holds changed since this was shown: ${filesInWords(now)} now. Nothing was joined: look again, then press Join.` : `“${vault?.name}” holds nothing of yours now. Nothing was joined: press Join again.`);
       })
       .catch((e) => setProblem(said(e)));
   };
@@ -439,7 +440,7 @@ function Invitation({ w, onLater }: { w: Waiting; onLater?(): void }) {
             <b>In “{vault?.name}”</b>
             <small>
               {mine && filesInWords(mine).replace(/^./, (c) => c.toUpperCase())} already here{" "}
-              {mine?.count === 1 && !mine.more ? "becomes" : "become"} the team’s too: notes, code, pictures, everything in it.
+              {mine && single(mine) ? "becomes" : "become"} the team’s too: notes, code, pictures, everything in it.
             </small>
           </button>
         </div>

@@ -177,7 +177,7 @@ fn vault_open(app: AppHandle, path: String, root: Option<String>) -> Result<Valu
 
 /// The folder notes are kept in when someone does not want to choose one: Documents, Lokus.
 /// With `open` it is made if need be and opened; without, only its place is told, and whether
-/// it is `free`: not there yet, or holding no file (`vault::own_files`, and no setup page). A `name`
+/// it is `free`: not there yet, or holding no file (`vault::own`, and no setup page). A `name`
 /// asks for a folder of that name instead, for a team's workspace.
 #[tauri::command(async)]
 fn vault_default(app: AppHandle, open: bool, name: Option<String>) -> Result<Value, Value> {
@@ -197,7 +197,7 @@ fn vault_default(app: AppHandle, open: bool, name: Option<String>) -> Result<Val
     if !open {
         // A folder nobody has open is given to a team only when nothing at all is in it: a
         // setup page there may have been written in.
-        let free = lokus_core::vault::own_files(&folder, 1) == 0
+        let free = lokus_core::vault::own(&folder, 1).count == 0
             && !lokus_core::vault::SETUP_PAGES
                 .iter()
                 .any(|(page, _)| folder.join(page).exists());
@@ -212,14 +212,18 @@ fn vault_default(app: AppHandle, open: bool, name: Option<String>) -> Result<Val
     open_vault(&app, &folder.to_string_lossy(), None)
 }
 
-/// How many files of the person's own a folder holds, which joining a team in it would give
-/// to the team: every file that is not hidden, notes or not, less the pages the app makes, untouched.
-/// Counted up to a ceiling; `more` says the ceiling was reached.
+/// What of the person's own a folder holds, which joining a team in it would give to the
+/// team: every file that is not hidden, notes or not, less the pages the app makes,
+/// untouched. Counted up to a ceiling (`more` says it was reached), with a `mark` that is
+/// the same when asked again only if the folder still holds the same things, and the file's
+/// name when there is one.
 #[tauri::command(async)]
 fn vault_own(root: String) -> Value {
-    let cap = lokus_core::vault::OWN_FILES_CAP;
-    let count = lokus_core::vault::own_files(std::path::Path::new(&root), cap + 1);
-    json!({ "count": count.min(cap), "more": count > cap })
+    let own = lokus_core::vault::own(
+        std::path::Path::new(&root),
+        lokus_core::vault::OWN_FILES_CAP,
+    );
+    json!(own)
 }
 
 /// Make a folder and put it on the workspace list without opening it: a team that arrives

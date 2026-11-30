@@ -1,5 +1,5 @@
 /** @part-of ui.teams */
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
 import { accessToken } from "../../bridge/auth";
 import { listVaults, type Own } from "../../bridge/core";
@@ -10,7 +10,7 @@ import { Avatar } from "../profile/Profile";
 import { fromEmail, useProfiles } from "../profile/profiles";
 import { Row, Section } from "../settings/parts";
 import { type Invite, InviteDialog, InvitedList, PendingRows } from "./Invite";
-import { bringTeams, filesInWords, HOME, lookForInvites, ownHere, type Role, whileMaking } from "./invites";
+import { bringTeams, filesInWords, HOME, lookForInvites, ownHere, type Role, sameAs, single, whileMaking } from "./invites";
 import { howMany, lookAtTeams, same, teams } from "./teams";
 
 interface Workspace {
@@ -71,13 +71,25 @@ function TeamPage() {
   /** The team of this name the account is already in, found when it asked to make another. */
   const [already, setAlready] = useState<Workspace | null>(null);
   /** The code whose joining here would share the folder's files, typed once and waiting for the second press. */
-  const [sharing, setSharing] = useState<string | null>(null);
+  const [sharing, setSharing] = useState<{ code: string; said: Own } | null>(null);
   /** What the open folder holds of the person's own, counted in Rust: what Share or a connection here gives the team. */
   const [holds, setHolds] = useState<Own | null>(null);
   const known = useStore(teams, (s) => s.known);
 
+  // A relay typed while signed out is not handed the account's sign-in by signing in with this page open:
+  // the page goes back to the folder's own relay, and the person types the address again if they mean it.
+  const hadAccount = useRef(false);
   useEffect(() => {
-    void accessToken().then(setAccountToken, () => setAccountToken(null));
+    void accessToken()
+      .catch(() => null)
+      .then((found) => {
+        if (found && !hadAccount.current && !linked) {
+          setServer(at);
+          setOwnServer(!HOME || at !== HOME);
+        }
+        hadAccount.current = Boolean(found);
+        setAccountToken(found);
+      });
   }, [account]);
 
   const refused = current.status === "refused";
@@ -181,7 +193,11 @@ function TeamPage() {
     const at = app.get().vault?.root;
     const holding = await ownHere();
     const elsewhere = server === HOME && accountToken;
-    if (holding.count > 0 && !elsewhere && sharing !== code.trim()) return setSharing(code.trim());
+    // The second press joins only if the folder still holds what the button said.
+    if (holding.count > 0 && !elsewhere && !(sharing?.code === code.trim() && sameAs(sharing.said, holding))) {
+      setHolds(holding);
+      return setSharing({ code: code.trim(), said: holding });
+    }
     setSharing(null);
     // A page drawn anew while the relay answers (another folder was opened) still knows the relay typed here.
     typedRelay = ownServer && !accountToken ? { server, token } : null;
@@ -257,6 +273,7 @@ function TeamPage() {
     return () => void (gone = true);
   }, [vault?.root, tree]);
   const all = holds && holds.count > 0 ? filesInWords(holds) : null;
+  const one = holds !== null && single(holds);
 
   // The account signed in is not in this folder's team. Said in those words, with the one thing
   // that helps; the folder is never shared anew from here, which would make a second team.
@@ -292,7 +309,7 @@ function TeamPage() {
               {size ? <span className="settings-version"> · {howMany(size)}</span> : null}
             </strong>
             <small>
-              <span className={`sync-dot ${current.status}`} /> {STATUS[current.status] ?? STATUS.connecting} {shared === 0 ? (all ? `${all === "the file" ? "1 file" : all.replace(/^./, (c) => c.toUpperCase())} in this workspace, no notes yet.` : "Nothing is in this workspace yet.") : `${shared} ${shared === 1 ? "note" : "notes"} in this workspace.`}
+              <span className={`sync-dot ${current.status}`} /> {STATUS[current.status] ?? STATUS.connecting} {shared === 0 ? (all ? `${one ? "1 file" : all.replace(/^./, (c) => c.toUpperCase())} in this workspace, no notes yet.` : "Nothing is in this workspace yet.") : `${shared} ${shared === 1 ? "note" : "notes"} in this workspace.`}
             </small>
           </div>
           {current.status === "signin" ? (
@@ -446,7 +463,7 @@ function TeamPage() {
         <>
           {all && (
             <p className="settings-hint">
-              “{vault?.name}” holds {all === "the file" ? "a file" : all} of your own. Sharing it, or syncing it with a team here, gives {all === "the file" ? "it" : "all of them"} to everyone in that team: notes, code, pictures, everything in it that is not hidden.
+              “{vault?.name}” holds {all} of your own. Sharing it, or syncing it with a team here, gives {one ? "it" : "all of them"} to everyone in that team: notes, code, pictures, everything in it that is not hidden.
             </p>
           )}
           {/* With a Lokus account, a team's folder connects by itself. A relay of one's own knows nobody until its address and token are typed, so there the folder is pointed at a team by hand. */}
@@ -491,12 +508,12 @@ function TeamPage() {
             <Row label="Join with a code" hint="For an invite that came as a link. One sent to your email shows up here by itself.">
               <input value={code} placeholder="Invite code" spellCheck={false} onChange={(e) => (setCode(e.target.value), setSharing(null))} />
               <button className="settings-button" disabled={!token || !code.trim()}>
-                {sharing && all ? `Join and share ${all}` : "Join"}
+                {sharing ? `Join and share ${filesInWords(sharing.said)}` : "Join"}
               </button>
             </Row>
-            {sharing && all && (
+            {sharing && (
               <p className="settings-hint">
-                Joining here gives {all} in “{vault?.name}” to the team: this relay is your own, so the team has no folder of its own to go to. Open an empty folder first to keep them yours.
+                Joining here gives {filesInWords(sharing.said)} in “{vault?.name}” to the team: this relay is your own, so the team has no folder of its own to go to. Open an empty folder first to keep {single(sharing.said) ? "it" : "them"} yours.
               </p>
             )}
           </form>

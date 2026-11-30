@@ -566,62 +566,123 @@ fn as_setup_wrote(name: &str, path: &Path) -> bool {
 
 /// Counting stops here: enough to say "more than this many", and a huge folder is not walked.
 pub const OWN_FILES_CAP: usize = 1000;
+/// The walk itself stops here, files or not: a folder of nothing but folders is not walked
+/// to its end either, and counts as holding something.
+pub const OWN_WALK_CAP: usize = 5000;
 
-/// How many files of the person's own a folder holds, up to `cap`: every file sync would send
-/// (anything whose name, and whose folders' names, do not start with a dot), notes or not,
-/// less the pages the app makes, untouched (`SETUP_PAGES`). The one answer to "would joining a team here give something
-/// away". A folder that cannot be read counts as holding something; one that is not there
-/// holds nothing.
-pub fn own_files(root: &Path, cap: usize) -> usize {
-    fn walk(dir: &Path, top: bool, deep: usize, cap: usize, found: &mut usize) {
-        let Ok(inside) = fs::read_dir(dir) else {
-            *found += 1;
-            return;
-        };
-        for item in inside {
-            if *found >= cap {
-                return;
+/// What a folder holds of the person's own: the one answer to "would joining a team here
+/// give something away".
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Own {
+    /// How many files, up to the cap asked for.
+    pub count: usize,
+    /// There are more than `count`, or the folder was too big to walk to its end.
+    pub more: bool,
+    /// A mark of which files those are (their paths, sizes and times of last change): the
+    /// same when asked again only if the folder still holds the same things.
+    pub mark: String,
+    /// The file, when there is exactly one.
+    pub only: Option<String>,
+}
+
+/// The files of the person's own a folder holds, counted up to `cap`: every file sync would
+/// send (anything whose name, and whose folders' names, do not start with a dot), notes or
+/// not, less the pages the app makes, untouched (`SETUP_PAGES`). A folder that cannot be
+/// read counts as holding something; one that is not there holds nothing.
+pub fn own(root: &Path, cap: usize) -> Own {
+    use std::hash::{Hash, Hasher};
+    struct Walk<'a> {
+        root: &'a Path,
+        cap: usize,
+        found: usize,
+        seen: usize,
+        mark: u64,
+        first: Option<String>,
+    }
+    impl Walk<'_> {
+        /// One more thing of the person's own: counted, and added to the mark in a way that
+        /// does not depend on the order the disk lists things in.
+        fn count(&mut self, path: &Path, meta: Option<fs::Metadata>) {
+            let rel = path.strip_prefix(self.root).unwrap_or(path);
+            let mut hash = std::collections::hash_map::DefaultHasher::new();
+            rel.hash(&mut hash);
+            if let Some(meta) = meta {
+                meta.len().hash(&mut hash);
+                meta.modified().ok().hash(&mut hash);
             }
-            let Ok(item) = item else {
-                *found += 1;
-                continue;
+            self.mark = self.mark.wrapping_add(hash.finish());
+            self.first
+                .get_or_insert_with(|| rel.to_string_lossy().replace('\\', "/"));
+            self.found += 1;
+        }
+        fn done(&self) -> bool {
+            self.found > self.cap || self.seen > OWN_WALK_CAP
+        }
+        fn walk(&mut self, dir: &Path, top: bool, deep: usize) {
+            let Ok(inside) = fs::read_dir(dir) else {
+                return self.count(dir, None);
             };
-            let name = item.file_name();
-            let name = name.to_string_lossy();
-            if name.starts_with('.') {
-                continue;
-            }
-            // A link to a folder counts as one thing and is not walked into (it may lead back
-            // here); one that leads nowhere is not a file.
-            let folder = match item.file_type() {
-                Ok(kind) if kind.is_symlink() => match fs::metadata(item.path()) {
-                    Ok(_) => false,
-                    Err(_) => continue,
-                },
-                Ok(kind) => kind.is_dir(),
-                Err(_) => false,
-            };
-            if !folder {
-                if !(top && as_setup_wrote(&name, &item.path())) {
-                    *found += 1;
+            for item in inside {
+                self.seen += 1;
+                if self.done() {
+                    return;
                 }
-            } else if deep == 0 {
-                // Deeper than any real folder (a link that leads back into itself): something is there.
-                *found += 1;
-            } else {
-                walk(&item.path(), false, deep - 1, cap, found);
+                let Ok(item) = item else {
+                    self.count(dir, None);
+                    continue;
+                };
+                let name = item.file_name();
+                let name = name.to_string_lossy();
+                if name.starts_with('.') {
+                    continue;
+                }
+                let path = item.path();
+                // A link to a folder counts as one thing and is not walked into (it may lead
+                // back here); one that leads nowhere is not a file.
+                let folder = match item.file_type() {
+                    Ok(kind) if kind.is_symlink() => match fs::metadata(&path) {
+                        Ok(_) => false,
+                        Err(_) => continue,
+                    },
+                    Ok(kind) => kind.is_dir(),
+                    Err(_) => false,
+                };
+                if !folder {
+                    if !(top && as_setup_wrote(&name, &path)) {
+                        self.count(&path, fs::metadata(&path).ok());
+                    }
+                } else if deep == 0 {
+                    // Deeper than any real folder: something is there.
+                    self.count(&path, None);
+                } else {
+                    self.walk(&path, false, deep - 1);
+                }
             }
         }
     }
-    if !root.exists() {
-        return 0;
+    let mut walk = Walk {
+        root,
+        cap,
+        found: 0,
+        seen: 0,
+        mark: 0,
+        first: None,
+    };
+    if root.is_dir() {
+        walk.walk(root, true, 64);
+    } else if root.exists() {
+        walk.count(root, None);
     }
-    if !root.is_dir() {
-        return 1;
+    // Too big to walk to its end: something is there, whatever was counted so far.
+    let unwalked = walk.seen > OWN_WALK_CAP;
+    let count = walk.found.min(cap).max(usize::from(unwalked));
+    let more = walk.found > cap || unwalked;
+    Own {
+        count,
+        more,
+        mark: format!("{:016x}", walk.mark),
+        only: walk.first.filter(|_| count == 1 && !more),
     }
-    let mut found = 0;
-    walk(root, true, 64, cap, &mut found);
-    found.min(cap)
 }
 
 pub fn is_note(path: &Path) -> bool {
@@ -725,7 +786,7 @@ mod tests {
         // were counted, so a team called Clean was joined in it and the code went to the team.
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        assert_eq!(own_files(&root.join("not there"), 10), 0);
+        assert_eq!(own(&root.join("not there"), 10).count, 0);
         fs::create_dir_all(root.join(".git")).unwrap();
         fs::write(root.join(".git/HEAD"), "ref").unwrap();
         fs::create_dir_all(root.join("empty/inside")).unwrap();
@@ -735,11 +796,11 @@ mod tests {
         )
         .unwrap();
         fs::write(root.join("Tasks.md"), "---\nview: tasks\n---\n").unwrap();
-        assert_eq!(own_files(root, 10), 0);
+        assert_eq!(own(root, 10).count, 0);
         // A setup page the person wrote in is theirs, and so is one that differs by a byte.
         fs::write(root.join("Customers.md"), "ACME 555-1234 secret deal").unwrap();
         fs::write(root.join("Tasks.md"), "---\r\nview: tasks\r\n---\r\n").unwrap();
-        assert_eq!(own_files(root, 10), 2);
+        assert_eq!(own(root, 10).count, 2);
         fs::remove_file(root.join("Customers.md")).unwrap();
         fs::write(root.join("Tasks.md"), "---\nview: tasks\n---\n").unwrap();
         // 2026-11-30: the assistant's page holds setup's questions answered in the person's
@@ -749,15 +810,38 @@ mod tests {
             "## About this workspace\n\n- Who uses it: just me.\n",
         )
         .unwrap();
-        assert_eq!(own_files(root, 10), 1);
+        assert_eq!(own(root, 10).count, 1);
         fs::remove_file(root.join("Assistant.md")).unwrap();
         fs::create_dir_all(root.join("src")).unwrap();
         fs::write(root.join("src/main.rs"), "fn main() {}").unwrap();
         fs::write(root.join("logo.png"), [0u8; 4]).unwrap();
         fs::write(root.join("src/Tasks.md"), "mine").unwrap();
-        assert_eq!(own_files(root, 10), 3);
-        assert_eq!(own_files(root, 2), 2);
-        assert_eq!(own_files(&root.join("logo.png"), 10), 1);
+        assert_eq!(own(root, 10).count, 3);
+        assert_eq!(own(root, 2).count, 2);
+        assert!(own(root, 2).more && !own(root, 3).more);
+        // Review of 2026-11-30: the card said three files; one was deleted and another
+        // written; the number was the same, so Join shared a file the card never counted.
+        let said = own(root, 10);
+        assert_eq!(said, own(root, 10));
+        fs::remove_file(root.join("logo.png")).unwrap();
+        fs::write(root.join("passwords.txt"), "x").unwrap();
+        assert_eq!(own(root, 10).count, said.count);
+        assert_ne!(own(root, 10).mark, said.mark);
+        fs::remove_file(root.join("passwords.txt")).unwrap();
+        fs::write(root.join("logo.png"), [0u8; 4]).unwrap();
+        // One file is named.
+        let one = tempfile::tempdir().unwrap();
+        fs::create_dir_all(one.path().join("keys")).unwrap();
+        fs::write(one.path().join("keys/id.pem"), "k").unwrap();
+        assert_eq!(own(one.path(), 10).only.as_deref(), Some("keys/id.pem"));
+        // A folder of nothing but folders is not walked to its end, and counts as holding something.
+        for n in 0..=OWN_WALK_CAP {
+            fs::create_dir(one.path().join(format!("d{n}"))).unwrap();
+        }
+        fs::remove_dir_all(one.path().join("keys")).unwrap();
+        let many = own(one.path(), 10);
+        assert!(many.count == 1 && many.more && many.only.is_none());
+        assert_eq!(own(&root.join("logo.png"), 10).count, 1);
     }
 
     #[test]

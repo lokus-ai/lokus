@@ -111,11 +111,21 @@ export function notNow(code: string): void {
  */
 export async function ownHere(): Promise<Own> {
   const root = app.get().vault?.root;
-  return root ? ownFiles(root).catch(() => ({ count: 1, more: false })) : { count: 0, more: false };
+  return root ? ownFiles(root).catch(() => UNCOUNTED) : { count: 0, more: false, mark: "" };
 }
 
-/** "the file", "12 files", "more than 1,000 files". */
-export const filesInWords = (own: Own) => (own.more ? `more than ${own.count.toLocaleString("en-US")} files` : own.count === 1 ? "the file" : `${own.count.toLocaleString("en-US")} files`);
+/** A folder Rust could not be asked about: taken to hold something, and never the same as what a screen said before. */
+export const UNCOUNTED: Own = { count: 1, more: false, mark: "?" };
+
+/** Whether a folder still holds what a screen said it did. */
+export const sameAs = (said: Own, now: Own) => said.mark === now.mark && said.count === now.count && said.more === now.more && now.mark !== UNCOUNTED.mark;
+
+/** Exactly one file, so it can be named. */
+export const single = (own: Own) => own.count === 1 && !own.more;
+
+/** "“keys.pem”" (the one file, named), "12 files", "more than 1,000 files"; a folder too big to walk through is "more files than can be counted". */
+export const filesInWords = (own: Own) =>
+  own.more ? (own.count > 1 ? `more than ${own.count.toLocaleString("en-US")} files` : "more files than can be counted") : own.count === 1 ? (own.only ? `“${own.only}”` : "the file") : `${own.count.toLocaleString("en-US")} files`;
 
 /** Whether the open folder is already shared with a workspace, so another cannot be joined in it. */
 export function sharedAlready(): boolean {
@@ -146,14 +156,15 @@ export async function folderFor(team: string, called: string): Promise<{ root: s
  * that, a folder holding files is left alone and the team gets its own.
  *
  * `chose` as a count is what that screen said: Rust counts again, and when the folder holds
- * something else by now nothing is joined and the new count comes back for the screen to say.
+ * something else by now (another number, or other files) nothing is joined and what it holds
+ * now comes back for the screen to say.
  */
 export async function join(w: Waiting, where: "here" | "new", chose: boolean | Own = false): Promise<Own | void> {
   // The folder open when it was pressed, not one opened while the relay answered.
   let root = where === "here" ? app.get().vault?.root : undefined;
   if (root && chose !== true) {
     const now = await ownHere();
-    if (chose && (now.count !== chose.count || now.more !== chose.more)) return now;
+    if (chose && !sameAs(chose, now)) return now;
     if (!chose && now.count > 0) root = undefined;
   }
   const token = await accessToken();
