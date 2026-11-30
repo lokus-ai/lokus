@@ -332,6 +332,8 @@ img.cust-logo { object-fit: cover; background: var(--bg-hover); }
 .ai-start h2 { margin: 0 16px 6px; font-size: var(--text-h3); letter-spacing: -0.015em; }
 .ai-start > p { margin: 0 16px 16px; color: var(--fg-2); }
 .ai-start .ai-connect { width: auto; max-width: 300px; margin: 6px 16px 0; }
+/* Not yet connected: laid out from the top, so the heading stays put when the key form opens. */
+.ai-start:has(.ai-connect) { justify-content: flex-start; padding-top: 26vh; }
 .ai-starters { flex-direction: column; flex-wrap: nowrap; gap: 0; margin: 4px 12px 0; }
 .ai-starters button { height: 34px; padding: 0 10px; border-radius: var(--radius-sm); box-shadow: none; text-align: left; color: var(--fg-2); font-size: var(--text-small); }
 .ai-starters button:hover { background: var(--bg-hover); color: var(--fg); }
