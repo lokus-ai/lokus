@@ -389,14 +389,16 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
     if (Date.now() - madeAt.current < 600) return;
     const home = status?.calendars.find((c) => c.default) ?? status?.calendars[0];
     if (!home) return;
-    // A draft with something typed in it is not thrown away for another: it is given the new time.
-    if (typed && !guest) return setDraft({ ...typed, start, end, all_day: allDay }), setSelected(DRAFT);
     const member = members.find((m) => m.member === guest);
+    const invited = guest ? [{ email: guest, name: member?.name ?? "", optional: false, reply: "needsAction" }] : [];
+    // There is one new event at a time, and one with something typed in it is not thrown away for another: it is given the new time,
+    // and a teammate dropped on the week joins its guests.
+    if (typed) return setDraft({ ...typed, start, end, all_day: allDay, guests: [...typed.guests, ...invited.filter((g) => !typed.guests.some((x) => x.email === g.email))] }), setSelected(DRAFT);
     // A new draft has no earlier hours: the ones remembered for the draft before it are not its own.
     hours.delete(DRAFT);
     setDraft({
       key: DRAFT, account: home.account, calendar: home.id, id: DRAFT, uid: "", title: "", start, end, all_day: allDay, zone, location: "", description: "",
-      guests: guest ? [{ email: guest, name: member?.name ?? "", optional: false, reply: "needsAction" }] : [],
+      guests: invited,
       organizer: "", mine: true, guests_can_invite: false, reply: "", meeting: null, want_meeting: false, repeat: null, series: null, link: "", pending: false, unsent: false, changes: [], added: [], queued: false, error: null, note: null,
     });
     draftId.current = unsavedId = crypto.randomUUID().replace(/-/g, "");
@@ -926,7 +928,7 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
                 }}
               >
               {slots.found?.map((s) => (
-                <button key={s.start} title={s.local} onClick={() => (setAnchor(Date.parse(s.start)), startDraft(s.start, s.end), setDraft((d) => d && { ...d, guests: [...people, ...shownMembers].map((email) => ({ email, name: "", optional: false, reply: "needsAction" })) }))}>
+                <button key={s.start} title={s.local} onClick={() => (setAnchor(Date.parse(s.start)), startDraft(s.start, s.end), setDraft((d) => d && { ...d, guests: [...d.guests, ...[...people, ...shownMembers].filter((email) => !d.guests.some((g) => g.email === email)).map((email) => ({ email, name: "", optional: false, reply: "needsAction" }))] }))}>
                   {s.local}
                 </button>
               ))}
