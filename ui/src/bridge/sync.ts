@@ -156,9 +156,9 @@ export async function syncLocal(id: string, update: Uint8Array, root: string): P
  * Rename a note or a folder in a shared vault, so the note keeps its shared document. Gives
  * false when the vault is not shared; the caller then renames it the ordinary way.
  */
-export async function syncRename(from: string, to: string, root: string): Promise<boolean> {
+export async function syncRename(from: string, to: string, root: string, only?: string): Promise<boolean> {
   try {
-    return await invoke<boolean>("sync_rename", { from, to, root });
+    return await invoke<boolean>("sync_rename", { from, to, root, only });
   } catch (raw) {
     throw toCoreError(raw);
   }

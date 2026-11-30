@@ -537,6 +537,14 @@ impl Engine {
     /// of a note that vanished; a note with nothing in it yet gives it nothing to match. So a
     /// new note given its title was taken for one note deleted and another made: the editor
     /// went on typing into the deleted one, and none of it reached a file or a teammate.
+    /// `rename`, but only if `from` is still the thing that had this mark (`Vault::still`).
+    pub fn rename_only(&mut self, from: &str, to: &str, only: Option<&str>) -> Result<()> {
+        if let Some(mark) = only {
+            self.vault.still(from, mark)?;
+        }
+        self.rename(from, to)
+    }
+
     pub fn rename(&mut self, from: &str, to: &str) -> Result<()> {
         self.vault.rename(from, to)?;
         let manifest = self.load(MANIFEST)?;

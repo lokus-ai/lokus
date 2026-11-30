@@ -352,6 +352,7 @@ pub fn sync_rename(
     from: String,
     to: String,
     root: String,
+    only: Option<String>,
 ) -> Result<bool, Value> {
     let Some(link) = sync.link() else {
         return Ok(false);
@@ -366,7 +367,14 @@ pub fn sync_rename(
             "The workspace changed. Try again in the original workspace.",
         ));
     }
-    engine.rename(&from, &to).map_err(|e| fail("sync", e))?;
+    engine
+        .rename_only(&from, &to, only.as_deref())
+        .map_err(|e| match e {
+            lokus_sync::Error::Core(lokus_core::error::CoreError::Conflict(_)) => {
+                fail("conflict", e)
+            }
+            e => fail("sync", e),
+        })?;
     drop(engine);
     link.nudge(Nudge::Changed);
     Ok(true)

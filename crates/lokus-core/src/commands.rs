@@ -372,10 +372,8 @@ fn dispatch(core: &Core, name: &str, args: Value) -> Result<Value> {
         "note.rename" => {
             let a: RenameArgs = parse(name, args)?;
             // With `only`, nothing moves unless `from` is still the thing that had that mark.
-            if a.only
-                .is_some_and(|mark| vault.mark(&a.from).ok() != Some(mark))
-            {
-                return Err(CoreError::Conflict(a.from));
+            if let Some(mark) = &a.only {
+                vault.still(&a.from, mark)?;
             }
             vault.rename(&a.from, &a.to)?;
             Ok(json!({ "path": a.to }))

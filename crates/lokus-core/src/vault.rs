@@ -363,25 +363,28 @@ impl Vault {
         Ok(fs::create_dir_all(abs)?)
     }
 
-    /// What tells this file or folder from another that later takes its name: the file system's
-    /// own number for it and the time it was made. A save replaces the file, so it changes.
+    /// What tells this file or folder from another that later takes its name: the time it was
+    /// made. Every write Lokus makes carries that time over (`write_atomic`), whichever part of
+    /// the app asked for it, so the note stays itself through saves, cell edits, restored
+    /// versions and sync; one trashed and made again, or put there by another program, does not.
     pub fn mark(&self, rel: &str) -> Result<String> {
         let abs = self.resolve(rel)?;
         let meta = fs::symlink_metadata(&abs).map_err(|_| CoreError::NotFound(rel.to_string()))?;
+        // No such time to read means no way to tell: an error, and the caller refuses.
         let made = meta
-            .created()
-            .ok()
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        #[cfg(unix)]
-        let number = {
-            use std::os::unix::fs::MetadataExt;
-            format!("{}:{}", meta.dev(), meta.ino())
-        };
-        #[cfg(not(unix))]
-        let number = if meta.is_dir() { "folder" } else { "file" };
-        Ok(format!("{number}:{made}"))
+            .created()?
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default();
+        let kind = if meta.is_dir() { "folder" } else { "file" };
+        Ok(format!("{kind}:{}", made.as_nanos()))
+    }
+
+    /// The one place that says whether what is at `rel` is still the thing that had `mark`.
+    pub fn still(&self, rel: &str, mark: &str) -> Result<()> {
+        match self.mark(rel) {
+            Ok(now) if now == mark => Ok(()),
+            _ => Err(CoreError::Conflict(rel.to_string())),
+        }
     }
 
     pub fn rename(&self, from: &str, to: &str) -> Result<()> {
@@ -644,6 +647,10 @@ pub fn write_atomic(target: &Path, bytes: &[u8]) -> Result<()> {
         file.sync_all()?;
         if let Ok(meta) = fs::metadata(target) {
             fs::set_permissions(&tmp, meta.permissions())?;
+            // The new file is the same note: it keeps the time the note was made (see `mark`).
+            if let Ok(made) = meta.created() {
+                keep_made(&file, made);
+            }
         }
         fs::rename(&tmp, target)?;
         Ok(())
@@ -652,6 +659,19 @@ pub fn write_atomic(target: &Path, bytes: &[u8]) -> Result<()> {
         let _ = fs::remove_file(&tmp);
     }
     result
+}
+
+/// Give a file the time another was made. Where the system cannot set that time (Linux), the
+/// file keeps its own, and a note written since a move is then not taken for the one moved.
+fn keep_made(file: &fs::File, made: SystemTime) {
+    #[cfg(target_vendor = "apple")]
+    use std::os::darwin::fs::FileTimesExt;
+    #[cfg(windows)]
+    use std::os::windows::fs::FileTimesExt;
+    #[cfg(any(target_vendor = "apple", windows))]
+    let _ = file.set_times(fs::FileTimes::new().set_created(made));
+    #[cfg(not(any(target_vendor = "apple", windows)))]
+    let _ = (file, made);
 }
 
 #[cfg(test)]

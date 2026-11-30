@@ -363,8 +363,6 @@ export async function save(path: string, force = false): Promise<void> {
     if (sessions.get(path) !== session || app.get().vault?.root !== session.root) return;
     session.hash = written.hash;
     session.saved = text;
-    // A save replaces the file: the note moved last is still that note, under a new mark.
-    if (lastMove?.to === path && lastMove.root === session.root) lastMove.mark = await markOf(path, session.root);
     setDirty(path, textOf(path) !== text);
     setSaveState(path, textOf(path) !== text ? "unsaved" : "saved");
     if (app.get().conflict === path) app.set({ conflict: null });
@@ -1159,8 +1157,7 @@ function watchTrail(): void {
       Object.assign(trail, { back: [], forward: [], closed: [], at: front(s) });
       closedBefore.clear();
       // The move made last was the last folder's too: nothing here to undo, and nothing again on the way back.
-      lastMove = null;
-      if (s.noticeAction) app.set({ notice: null, noticeAction: null });
+      forgetMove();
       return;
     }
     if (s.tabs !== tabs) {
@@ -1366,9 +1363,9 @@ export async function renameEntry(from: string, to: string, root?: string, only?
       return false;
     }
     // A shared vault renames through sync, which keeps each note's shared document with it.
-    if (!(await syncRename(from, to, vault.root))) await runCore("note.rename", { from, to, only }, vault.root);
+    if (!(await syncRename(from, to, vault.root, only))) await runCore("note.rename", { from, to, only }, vault.root);
     if (app.get().vault !== vault) return false;
-    lastMove = null;
+    forgetMove();
     moveOpen(from, to);
     await refreshTree(vault);
     return app.get().vault === vault;
@@ -1406,6 +1403,12 @@ export async function moveEntry(path: string, folder: string, root?: string): Pr
 /** The move made last, until it is undone, another file is moved or renamed, or the vault changes. */
 let lastMove: { from: string; to: string; root: string; mark: string | null } | null = null;
 
+/** The last move can no longer be undone: its offer goes from the notice too. */
+function forgetMove(): void {
+  lastMove = null;
+  if (app.get().noticeAction?.command === "note.undoMove") app.set({ notice: null, noticeAction: null });
+}
+
 /** What the core tells a file or folder by, apart from its path; null when it is not there. */
 async function markOf(path: string, root: string): Promise<string | null> {
   return runCore<{ mark: string }>("note.mark", { path }, root).then((m) => m.mark, () => null);
@@ -1420,8 +1423,6 @@ export async function undoMove(): Promise<boolean> {
   const move = lastMove;
   const vault = app.get().vault;
   if (!move || !vault || move.root !== vault.root) return false;
-  // What was typed into the moved note since is written first, so its mark is the one on disk.
-  await saveAll();
   await refreshTree(vault);
   if (app.get().vault !== vault || lastMove !== move) return false;
   const name = move.from.slice(move.from.lastIndexOf("/") + 1).replace(/\.md$/i, "");
@@ -1439,10 +1440,11 @@ export async function undoMove(): Promise<boolean> {
     notify(`Not undone: there is now another “${name}” ${home}. Nothing was changed.`);
     return false;
   }
-  // The same path is not the same file: one trashed and made again since is another note.
+  // The same path is not the same file. Whether it is the one that was moved is the core's to
+  // say, here for the words and again inside the rename itself.
   if (!move.mark || (await markOf(move.to, move.root)) !== move.mark) {
     if (lastMove === move) lastMove = null;
-    notify(`Not undone: “${name}” is no longer the one that was moved; it was replaced or changed outside Lokus. Nothing was changed.`);
+    notify(`Not undone: “${name}” is no longer the one that was moved; it was replaced, or written by another program. Nothing was changed.`);
     return false;
   }
   const back = await renameEntry(move.to, move.from, move.root, move.mark);
