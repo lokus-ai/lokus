@@ -167,10 +167,11 @@ fn bare(html_text: &str) -> bool {
         );
         let link = name == "a"
             && inner.len() == tag.len()
-            && more
-                .strip_prefix(" href=\"")
-                .and_then(|m| m.strip_suffix('"'))
-                .is_some_and(|href| !href.contains(['"', '<', '>']));
+            && held(more, "href").is_some_and(|(at, value)| {
+                more[..at.start].trim().is_empty()
+                    && more.get(at.end..).is_some_and(|m| m.trim().is_empty())
+                    && !value.contains(['<', '>'])
+            });
         if !SAID.contains(&name) || !(link || matches!(more.trim(), "" | "/")) {
             return false;
         }
@@ -934,6 +935,11 @@ fn flow(w: &mut Writer, text: &str, pre: bool) {
 }
 
 fn attribute(tag: &str, name: &str) -> Option<String> {
+    held(tag, name).map(|(_, value)| decode(value))
+}
+
+/// Where an attribute stands in a tag, and its value as written.
+fn held<'a>(tag: &'a str, name: &str) -> Option<(std::ops::Range<usize>, &'a str)> {
     let lower = tag.to_ascii_lowercase();
     let mut from = 0;
     loop {
@@ -942,14 +948,19 @@ fn attribute(tag: &str, name: &str) -> Option<String> {
         if !lower[..at].ends_with(|c: char| c.is_whitespace()) {
             continue;
         }
-        let value = tag[from..].trim_start().strip_prefix('=')?.trim_start();
-        let value = match value.chars().next()? {
-            q @ ('"' | '\'') => value[1..].split(q).next()?,
-            _ => value
-                .split(|c: char| c.is_whitespace() || c == '>')
-                .next()?,
+        let rest = tag[from..].trim_start().strip_prefix('=')?.trim_start();
+        let start = tag.len() - rest.len();
+        let (value, end) = match rest.chars().next()? {
+            q @ ('"' | '\'') => {
+                let value = rest[1..].split(q).next()?;
+                (value, start + value.len() + 2)
+            }
+            _ => {
+                let value = rest.split(|c: char| c.is_whitespace() || c == '>').next()?;
+                (value, start + value.len())
+            }
         };
-        return Some(decode(value));
+        return Some((at..end, value));
     }
 }
 
@@ -1329,6 +1340,24 @@ mod tests {
             kept("<p>One</p><p>Two</p>", &format!("{fenced}\n\nTwo")),
             "<pre>let a = 1;<br><br>let *b* = _2_;</pre><p>Two</p>"
         );
+        // A link's address is read as everywhere else here: either quote, spaces round `=`.
+        for link in [
+            "<a href='https://x.test/d'>doc</a>",
+            "<a href = \"https://x.test/d\">doc</a>",
+        ] {
+            let was = format!("<p>See the {link} today</p><p>End</p>");
+            assert_eq!(
+                kept(&was, "See the [doc](https://x.test/d) tomorrow\n\nEnd"),
+                "<p>See the <a href=\"https://x.test/d\">doc</a> tomorrow</p><p>End</p>"
+            );
+        }
+        assert!(super::kept(
+            "<p>See the <a href='https://x.test/d' class=\"c\">doc</a></p>",
+            "See the [doc](https://x.test/d) x"
+        )
+        .is_err());
+        assert!(super::kept("<p>See the <a href='https://x.test/d>doc</a></p>", "See x").is_err());
+
         // Every piece written anew still reads the same.
         let all = kept(was, &format!("{shown}\n\nmore"));
         assert_eq!(all, format!("{was}<p>more</p>"));
