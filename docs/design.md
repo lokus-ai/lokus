@@ -158,17 +158,24 @@ Small things that make it a daily driver, all plain commands over plain files:
   you type) are the same command, `note.move` `{path, to}`. It is a rename to the new place, so
   links to the note keep working exactly as they do after a rename; a name already taken there
   is refused. The box for choosing a folder closes when another workspace opens. A move never
-  writes into a note.
+  writes into a note. The notice of a move offers Undo (`note.undoMove`), and Cmd+Z does the same
+  when the keyboard is not in a note or a box; it undoes the move made last, until another file is
+  moved or renamed or another workspace opens. Undo is refused, in words, when something else now
+  has the old place; it never overwrites. The label carried while dragging is drawn on the page,
+  not inside the sidebar. A move to a place Lokus will not write to is refused in plain words.
 - **Tabs:** a tab is never narrower than its name can be read in (136 px); more tabs than fit
   scroll sideways and the open one is kept in view. The full name is the tab's tooltip. A tab is
   dragged to a new place. The strip is one stop for the Tab key (arrow keys move inside it).
   Cmd+T opens Go to note for a new tab; `tab.reopen` brings back the tab closed last (it has no
   key: Cmd+Shift+T is Tasks); Cmd+[ and Cmd+] go back and forward through the notes shown in
-  this window. None of this is kept after the window closes, or when another workspace opens.
+  this window. A reopened tab goes back before the tab that stood after it, when that one is
+  still open. An end of the strip with tabs off it fades out. None of this is kept after the
+  window closes, or when another workspace opens.
 - **Find in a note:** Cmd+F opens a bar over the note (CodeMirror's own search, with our bar):
   the count ("3 of 12", "No matches"), next and previous (Enter, Shift+Enter, Cmd+G and Cmd+Shift+G, which open the graph only
-  while the bar is not open), Escape
-  closes it. It never changes the note. `ui/src/editor/find.ts`.
+  while the bar is not open; while it is open they are next and previous wherever the keyboard
+  is), Escape closes it. The bar floats over the note's top right corner and keeps one width, so
+  the note does not move when it opens. It never changes the note. `ui/src/editor/find.ts`.
 - **Go to note, the command list and search:** a box opened by a shortcut takes every key from
   the shortcut on, and Return only opens what is chosen; nothing typed reaches a note. Go to
   note matches folder names too. A query matching nothing says so and chooses nothing. Search
@@ -180,13 +187,19 @@ Small things that make it a daily driver, all plain commands over plain files:
 - **Pictures in a note:** `![words](path)` is looked for beside the note, then from the top of
   the workspace; `../` is followed, and a path that would leave the workspace is never loaded.
   A note moved to another folder keeps its text, so its `../assets/x.png` may no longer lead
-  to the picture: when the path as written finds nothing, the picture is the file of the
-  workspace whose path ends with it less the leading `../` (the first such file, as for any
-  path not found beside the note). A picture found nowhere stays as text. The note's file
-  still says the old path, so another program reading the folder may not find the picture. A click on a picture leaves it drawn; a double click, or the arrow keys,
-  put the caret in it and show its markdown. A first heading that only repeats the note's name
-  is not drawn a second time under the title (it is still in the file, and shown when the
-  caret is moved into it).
+  to the picture: when the path as written finds nothing, the picture is the one file of the
+  workspace whose path ends with it less the leading `../`. When no file or more than one could
+  be meant, nothing is guessed: a box reads "Picture not found: <path as written>". A path
+  without `../` that names a file from the top of the workspace is that file. The lookup starts
+  from the note being drawn (each note's view carries its own path), never from the note that
+  was in front before it. The note's file still says the old path, so another program reading
+  the folder may not find the picture. A click on a picture leaves it drawn; a double click, or
+  the arrow keys, put the caret in it and show its markdown above the picture, which stays
+  drawn, so the text below moves by a line at most. A first heading is not drawn a second time
+  under the title only while it equals the note's name, judged again the moment the note is
+  renamed (it is still in the file, and shown when the caret is moved into it; arrow up from the
+  line below reaches it, under properties too). A wide table shows a soft edge on a side where
+  more of it lies; a title too long for the column ends in an ellipsis.
 - **Links inside a note:** `[[Note#Heading]]` and `[[Note^block]]` open the note at that place;
   `![[Note#Heading]]` embeds just that part. "Go to a heading" lists the open note's headings.
   A link to a web page, `[words](https://…)`, opens in the browser on a click, as a link to a
