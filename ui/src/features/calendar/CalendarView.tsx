@@ -307,29 +307,6 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   }, [fit]);
   /** Turn the days shown: a week at a time for a week, otherwise as many days as are shown. They are drawn at once, with nothing moving. */
   const turnBy = (by: number) => setAnchor(addDays(from, by * turn, zone));
-  // A sideways swipe of two fingers, or the wheel with Shift held, turns the days: once per swipe, so neither its coasting nor a wheel's quick notches run through the months. A swipe is over when the wheel has been still for a third of a second.
-  const turnRef = useRef(turnBy);
-  turnRef.current = turnBy;
-  useEffect(() => {
-    if (!mainEl) return;
-    let sum = 0;
-    let turned = false;
-    let rest = 0;
-    const wheel = (e: WheelEvent) => {
-      const across = e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX;
-      if (e.ctrlKey || Math.abs(across) <= Math.abs(e.shiftKey ? 0 : e.deltaY) || !(e.target as HTMLElement).closest(".cal-grid")) return;
-      e.preventDefault();
-      window.clearTimeout(rest);
-      rest = window.setTimeout(() => ((sum = 0), (turned = false)), 300);
-      if (turned) return;
-      sum += across;
-      if (Math.abs(sum) < 40) return;
-      turned = true;
-      turnRef.current(Math.sign(sum));
-    };
-    mainEl.addEventListener("wheel", wheel, { passive: false });
-    return () => (mainEl.removeEventListener("wheel", wheel), window.clearTimeout(rest));
-  }, [mainEl]);
   useEffect(() => {
     if (!current || beside) return setPin(null);
     setPin(current.all_day ? instant(Date.parse(current.start), zone) : Date.parse(current.start));
