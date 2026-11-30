@@ -195,13 +195,18 @@ fn dragged(
         .as_str()
         .and_then(|z| z.parse().ok())
         .ok_or_else(|| bad("'shift' needs a time zone like Europe/Berlin"))?;
+    // A drag is within a week or so; a number far past that is refused, never added to a date.
+    let within = |by: i64| match by.abs() <= 60 * 24 * 366 {
+        true => Ok(by),
+        false => Err(bad("'shift' is at most a year, in minutes")),
+    };
     Ok(if let Some(by) = shift["start"].as_i64() {
-        let to = shifted(start, by, zone);
+        let to = shifted(start, within(by)?, zone);
         (to, to + (end - start))
     } else if let Some(by) = shift["end"].as_i64() {
         (
             start,
-            shifted(end, by, zone).max(start + Duration::minutes(15)),
+            shifted(end, within(by)?, zone).max(start + Duration::minutes(15)),
         )
     } else {
         (start, end)
