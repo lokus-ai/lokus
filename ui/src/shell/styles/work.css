@@ -681,6 +681,8 @@ body:has(.task-card.carried) { cursor: grabbing; }
 .task-set-who .cust-menu-at { display: inline-flex; min-width: 0; }
 .task-set-who .face { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task-set-who .cust-menu { width: 240px; z-index: 30; }
+/* A long list of people scrolls inside the menu rather than running off the window. */
+.task-pick .cust-menu { max-height: 360px; overflow-y: auto; }
 .task-card .task-set-who { margin-left: auto; }
 /* A date or a person not yet given shows its control when the card or row is pointed at or reached by keyboard. */
 .task-card .task-set:has(> .icon), .task-row .task-set:has(> .icon) { opacity: 0; }

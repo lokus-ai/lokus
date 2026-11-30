@@ -38,7 +38,14 @@ function Assignee({ value, onChange, compact = false, disabled = false }: { valu
   const [open, setOpen] = useState(false);
   // On a card or a row the choices are placed against the window, so a scrolling column cannot cut them off.
   const box = compact && open ? trigger.current?.getBoundingClientRect() : undefined;
-  const at = box && { position: "fixed" as const, top: Math.min(box.bottom + 4, window.innerHeight - 260), left: Math.max(8, Math.min(box.left, window.innerWidth - 248)) };
+  // They fit the window: opened upwards when there is more room above, and scrolled when the list is longer than the room.
+  const below = box ? window.innerHeight - box.bottom - 12 : 0;
+  const up = box !== undefined && below < 240 && box.top - 12 > below;
+  const at = box && {
+    position: "fixed" as const,
+    left: Math.max(8, Math.min(box.left, window.innerWidth - 248)),
+    ...(up ? { top: "auto", bottom: window.innerHeight - box.top + 4, maxHeight: Math.min(360, box.top - 12) } : { top: box.bottom + 4, maxHeight: Math.min(360, below) }),
+  };
   const [people, setPeople] = useState<string[]>([]);
   const [typed, setTyped] = useState("");
   const me = useStore(app, (s) => s.account?.email ?? null);
