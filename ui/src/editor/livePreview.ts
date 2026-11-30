@@ -117,11 +117,13 @@ class Picture extends WidgetType {
   constructor(
     readonly url: string,
     readonly alt: string,
+    /** The address as the note has it, which is what "Copy picture address" gives. */
+    readonly written: string,
   ) {
     super();
   }
   eq(other: Picture) {
-    return other.url === this.url && other.alt === this.alt;
+    return other.url === this.url && other.alt === this.alt && other.written === this.written;
   }
   toDOM(view: EditorView) {
     const img = document.createElement("img");
@@ -143,11 +145,10 @@ class Picture extends WidgetType {
     img.addEventListener("contextmenu", (e) => {
       if (view.state.readOnly) return;
       const at = view.posAtDOM(img);
-      const written = /^!\[[^\]]*\]\(<?([^)>\s]+)/.exec(view.state.sliceDoc(at, view.state.doc.lineAt(at).to))?.[1] ?? this.url;
       openMenu(e, this.alt || "Picture", [
         { id: "editor.select", label: "Edit picture link" },
         { id: "clipboard.copy", label: "Copy picture address" },
-      ], { element: img, args: { anchor: at, text: written }, valid: () => img.isConnected, focus: () => view.focus() });
+      ], { element: img, args: { anchor: at, text: this.written }, valid: () => img.isConnected, focus: () => view.focus() });
     });
     return img;
   }
@@ -278,7 +279,7 @@ function build(view: EditorView, hooks: PreviewHooks): DecorationSet {
           // A picture written over two lines stays as text: a line break cannot be folded away here.
           if (named && url && !state.sliceDoc(node.from, node.to).includes("\n")) {
             const text = state.sliceDoc(node.from, named.from);
-            const widget = new Picture(url, text.slice(2, text.lastIndexOf("](")));
+            const widget = new Picture(url, text.slice(2, text.lastIndexOf("](")), address(state, named));
             // With the caret in it the Markdown shows and the picture stays under it, so what follows
             // moves by one line of text, not by the height of the picture.
             out.push(touches(state, node.from, node.to) ? Decoration.widget({ widget, side: 1 }).range(node.to) : Decoration.replace({ widget }).range(node.from, node.to));
@@ -321,7 +322,7 @@ function build(view: EditorView, hooks: PreviewHooks): DecorationSet {
       if (m[1] && IMAGE_FILE.test(target)) {
         const url = hooks.resolveImage(target, state.facet(notePath));
         if (url && !touches(state, start, end)) {
-          out.push(Decoration.replace({ widget: new Picture(url, m[3] ?? target) }).range(start, end));
+          out.push(Decoration.replace({ widget: new Picture(url, m[3] ?? target, target) }).range(start, end));
         }
         continue;
       }
