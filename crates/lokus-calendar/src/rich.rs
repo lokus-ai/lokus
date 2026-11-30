@@ -77,21 +77,54 @@ pub fn source(description: &str) -> String {
 }
 
 /// What is kept when the description field is left holding `typed`: the description as it was
-/// when nothing was changed. HTML stays HTML, so Google shows the edit formatted, and only the
-/// top-level pieces (a paragraph, a whole list, a table) whose text was changed are written
-/// anew: every other piece keeps the HTML it had, whatever this module can or cannot say.
+/// when nothing was changed. HTML stays HTML, so Google shows the edit formatted, and only what
+/// was changed is written anew: every other stretch keeps the HTML it had.
 ///
-/// A table whose cells cannot be told apart in what was typed is not written anew as lines of
-/// words: the change is refused, and the table stays as the provider has it.
+/// One rule guards it. What the field cannot show as text (a picture, a table's rows and cells,
+/// anything embedded) is carried through as it was, tag for tag; a change that would lose or
+/// alter any of it is refused in words and the description stays as the provider has it.
+/// Emptying the whole field empties the description: that is asked for, not lost.
 pub fn kept(was: &str, typed: &str) -> Result<String> {
-    if !looks_like_html(was) || typed_with_tags(was) {
+    if !looks_like_html(was) || typed_with_tags(was) || typed.trim().is_empty() {
         return Ok(typed.to_string());
     }
-    let table_in = |(a, b): (usize, usize)| was[a..b].to_ascii_lowercase().contains("<table");
-    let table = |l: &Leaf| table_in(l.at);
-    let refused = || {
-        bad("This table cannot be changed here without losing its layout. Change it where the event was made, or change the words outside the table.")
-    };
+    let out = anew(was, typed);
+    if unsaid(&out) != unsaid(was) {
+        return Err(bad("This change would lose a picture or a table's layout, which cannot be shown here. Change only the words around it, or change it where the event was made."));
+    }
+    Ok(out)
+}
+
+/// The tags of what the field cannot show as text, in order, as they are written.
+fn unsaid(html_text: &str) -> Vec<&str> {
+    const UNSAID: [&str; 17] = [
+        "img", "picture", "source", "table", "thead", "tbody", "tfoot", "tr", "td", "th", "svg",
+        "video", "audio", "iframe", "object", "embed", "canvas",
+    ];
+    let (mut out, mut at) = (Vec::new(), 0);
+    while let Some(open) = html_text[at..].find('<').map(|n| at + n) {
+        at = open + 1;
+        if !html_text[at..].starts_with(|c: char| c.is_ascii_alphabetic()) {
+            continue;
+        }
+        let Some(end) = tag_end(&html_text[open..]).map(|n| open + n) else {
+            break;
+        };
+        let name = html_text[at..end]
+            .split(|c: char| c.is_whitespace() || c == '/')
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if UNSAID.contains(&name.as_str()) {
+            out.push(&html_text[open..=end]);
+        }
+        at = end + 1;
+    }
+    out
+}
+
+/// The description with `typed` in the field, before the guard in `kept` looks at it.
+fn anew(was: &str, typed: &str) -> String {
     let parts = leaves(was);
     let before = |i: usize| if i > 0 { parts[i - 1].sep } else { "\n\n" };
     let (mut rest, mut head, mut tail) = (typed, 0, parts.len());
@@ -118,48 +151,44 @@ pub fn kept(was: &str, typed: &str) -> Result<String> {
     let mid = &parts[head..tail];
     let first_of_piece =
         |i: usize| i == 0 || parts.get(i).is_none_or(|l| l.piece != parts[i - 1].piece);
-    if mid.iter().any(|l| l.cell) {
-        // What was changed inside a table is written cell by cell, so the table stays one:
-        // each changed cell is found by the marks that stand between the cells.
-        let mut anew: Vec<String> = Vec::new();
-        let mut left = rest;
-        for (i, leaf) in mid.iter().enumerate() {
-            let cut = if i + 1 == mid.len() {
-                Some(left.len())
-            } else {
-                left.find(leaf.sep)
-            };
-            let Some(cut) = cut else { break };
-            // A cell between two changed ones that reads as it did keeps the HTML it had.
-            anew.push(if left[..cut] == leaf.said {
-                was[leaf.at.0..leaf.at.1].to_string()
-            } else if leaf.cell {
-                in_cell(&left[..cut], leaf.inline)
-            } else {
-                written(&left[..cut])
-            });
-            left = left.get(cut + leaf.sep.len()..).unwrap_or_default();
+    // What was changed is written stretch by stretch (a paragraph, a cell), each found by the
+    // marks that stand between them, so whatever stands between two changed ones stays.
+    let mut each: Vec<String> = Vec::new();
+    let mut left = rest;
+    for (i, leaf) in mid.iter().enumerate() {
+        let cut = if i + 1 == mid.len() {
+            Some(left.len())
+        } else {
+            left.find(leaf.sep)
+        };
+        let Some(cut) = cut else { break };
+        // One between two changed ones that reads as it did keeps the HTML it had.
+        each.push(if left[..cut] == leaf.said {
+            was[leaf.at.0..leaf.at.1].to_string()
+        } else if leaf.cell {
+            in_cell(&left[..cut], leaf.inline)
+        } else {
+            written(&left[..cut])
+        });
+        left = left.get(cut + leaf.sep.len()..).unwrap_or_default();
+    }
+    if !mid.is_empty() && each.len() == mid.len() {
+        let mut out = was[..mid[0].at.0].to_string();
+        for (i, html) in each.iter().enumerate() {
+            out.push_str(html);
+            let till = mid.get(i + 1).map_or(mid[i].at.1, |next| next.at.0);
+            out.push_str(&was[mid[i].at.1..till]);
         }
-        if anew.len() == mid.len() {
-            let mut out = was[..mid[0].at.0].to_string();
-            for (i, html) in anew.iter().enumerate() {
-                out.push_str(html);
-                let till = mid.get(i + 1).map_or(mid[i].at.1, |next| next.at.0);
-                out.push_str(&was[mid[i].at.1..till]);
-            }
-            out.push_str(&was[mid[mid.len() - 1].at.1..]);
-            return Ok(out);
-        }
-    } else if !mid.is_empty() || first_of_piece(head) {
+        out.push_str(&was[mid[mid.len() - 1].at.1..]);
+        return out;
+    }
+    if mid.iter().all(|l| !l.cell) && (!mid.is_empty() || first_of_piece(head)) {
         let from = mid.first().map_or_else(
             || parts.get(head).map_or(was.len(), |l| l.whole.0),
             |l| l.at.0,
         );
         let to = mid.last().map_or(from, |l| l.at.1);
-        if !rest.trim().is_empty() && mid.iter().any(table) {
-            return Err(refused());
-        }
-        return Ok(format!("{}{}{}", &was[..from], written(rest), &was[to..]));
+        return format!("{}{}{}", &was[..from], written(rest), &was[to..]);
     }
     // Not to be told apart cell by cell (a line put in between two cells, a mark between cells
     // taken out): the whole pieces that were touched are written anew.
@@ -168,12 +197,6 @@ pub fn kept(was: &str, typed: &str) -> Result<String> {
         (Some(a), Some(b)) => (a.piece, b.piece),
         _ => (parts[head].piece, parts[head].piece),
     };
-    if parts
-        .iter()
-        .any(|l| (low..=high).contains(&l.piece) && table_in(l.whole))
-    {
-        return Err(refused());
-    }
     while head > 0 && parts[head - 1].piece == low {
         head -= 1;
         wide = format!("{}{}{wide}", parts[head].said, parts[head].sep);
@@ -182,12 +205,12 @@ pub fn kept(was: &str, typed: &str) -> Result<String> {
         wide = format!("{wide}{}{}", before(tail), parts[tail].said);
         tail += 1;
     }
-    Ok(format!(
+    format!(
         "{}{}{}",
         &was[..parts[head].whole.0],
         written(&wide),
         &was[parts[tail - 1].whole.1..]
-    ))
+    )
 }
 
 /// One stretch of Google's HTML that is edited by itself: a top-level piece, or one cell of a
@@ -1484,6 +1507,16 @@ mod tests {
         );
         // A table whose cells cannot be told apart in what was typed is not sent as lines of words.
         assert!(super::kept(pic, &source(pic).replace(" | C1", "")).is_err());
+        // What cannot be shown as text is carried through or the change is refused, never lost.
+        let between = "<p>One</p><table><tr><td><img src=\"https://e.test/i.png\"></td></tr></table><p>Two</p>";
+        assert_eq!(
+            kept(between, "One x\n\nTwo y"),
+            between.replace("One", "One x").replace("Two", "Two y")
+        );
+        assert!(super::kept(between, "One Two").is_err());
+        let inside = "<p>One <img src=\"https://e.test/i.png\"> more</p>";
+        assert!(super::kept(inside, "One x more").is_err());
+        assert_eq!(kept(inside, ""), "");
         // Every piece written anew still reads the same.
         let all = kept(was, &format!("{shown}\n\nmore"));
         assert_eq!(all, format!("{was}<p>more</p>"));
