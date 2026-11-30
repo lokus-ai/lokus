@@ -348,12 +348,12 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   // Just edited, the notes show as they last read until they are read again: never as their source.
   const rich = richOf && panel && richOf.key === panel.key && panel.description ? richOf.blocks : [];
   // For a date of a series: the series' own guests and notes, which is what "All events" shows and changes.
-  const [wholeOf, setWhole] = useState<{ key: string; guests: CalEvent["guests"]; description: string; rich: CalBlock[]; source?: string } | null>(null);
+  const [wholeOf, setWhole] = useState<{ key: string; guests: CalEvent["guests"]; added: string[]; description: string; rich: CalBlock[]; source?: string } | null>(null);
   useEffect(() => {
     setSeriesReply(null);
     if (!current || selected === DRAFT || (!current.series && !current.description)) return;
     let stale = false;
-    void runCalendar<{ series_reply: string | null; held_scope: Scope | null; rich: CalBlock[]; source?: string; whole: { guests: CalEvent["guests"]; description: string; rich: CalBlock[]; source?: string } | null }>("calendar.event.get", { key: current.key }).then((r) => {
+    void runCalendar<{ series_reply: string | null; held_scope: Scope | null; rich: CalBlock[]; source?: string; whole: { guests: CalEvent["guests"]; added: string[]; description: string; rich: CalBlock[]; source?: string } | null }>("calendar.event.get", { key: current.key }).then((r) => {
       if (stale) return;
       setWhole(r.whole ? { key: current.key, ...r.whole } : null);
       setRich({ key: current.key, of: current.description, blocks: r.rich ?? [], source: r.source });
@@ -433,7 +433,11 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
       return setDraft({ ...draft, ...(rest as Partial<CalEvent>), ...(meeting === undefined ? {} : { want_meeting: !!meeting }), ...(repeat === undefined ? {} : { repeat: (repeat as string) || null }) });
     }
     // "All events" shows the series' guests: the list just given is shown at once, so the next change starts from it and not from the one before.
-    if (current && scope === "all" && fields.guests && wholeOf?.key === current.key) setWhole({ ...wholeOf, guests: fields.guests as CalEvent["guests"] });
+    if (current && scope === "all" && fields.guests && wholeOf?.key === current.key) {
+      // Who she types into the series' list is hers to take back from it, as Rust says again when the event is next read.
+      const list = fields.guests as CalEvent["guests"];
+      setWhole({ ...wholeOf, guests: list, added: [...wholeOf.added, ...list.filter((g) => !wholeOf.guests.some((x) => x.email === g.email)).map((g) => g.email)] });
+    }
     if (current) void act("calendar.event.update", { key: current.key, scope, ...fields });
   };
   /** The event last made here: a crowded slot shows it rather than putting it behind "+N" at once. */
@@ -1014,7 +1018,7 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
           source={whole ? whole.source : rich.length ? richOf?.source : undefined}
           people={guestOffers}
           key={panel.key}
-          event={whole ? { ...panel, guests: whole.guests, description: whole.description } : panel}
+          event={whole ? { ...panel, guests: whole.guests, added: whole.added, description: whole.description } : panel}
           leaving={!current}
           seriesReply={seriesReply}
           draft={panel.key === DRAFT || selected === DRAFT}

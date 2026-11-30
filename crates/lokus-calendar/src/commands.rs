@@ -1097,10 +1097,20 @@ async fn run_one(
             let source = event.as_ref().map(|e| rich::source(&e.description));
             // For a date of a series: what "All events" shows instead of the date's own.
             let whole = match &event {
-                Some(e) => whole(&store, e, true)?.map(|(guests, notes)| {
-                    json!({ "guests": guests, "description": notes,
-                        "rich": rich::rich(&notes), "source": rich::source(&notes) })
-                }),
+                Some(e) => {
+                    // Who is in that list only by what was typed here and not sent: hers to take
+                    // back, whether or not this one date had them already.
+                    let sent = whole(&store, e, false)?.map_or_else(Vec::new, |w| w.0);
+                    whole(&store, e, true)?.map(|(guests, notes)| {
+                        let added: Vec<&str> = guests
+                            .iter()
+                            .filter(|g| !sent.iter().any(|s| s.email.eq_ignore_ascii_case(&g.email)))
+                            .map(|g| g.email.as_str())
+                            .collect();
+                        json!({ "guests": guests, "added": added, "description": notes,
+                            "rich": rich::rich(&notes), "source": rich::source(&notes) })
+                    })
+                }
                 None => None,
             };
             Ok(json!({
