@@ -126,13 +126,13 @@ export function Grid({ days, lead, ring, seen, zone, events, selected, fresh, ov
   const at = (e: { clientX: number; clientY: number }) => {
     const box = hours.current!.getBoundingClientRect();
     const width = (box.width - GUTTER) / days.length;
-    const day = Math.min(days.length - 1, Math.max(0, Math.floor((e.clientX - box.left - GUTTER) / width) - turned));
     const minute = Math.min(24 * 60, Math.max(0, (e.clientY - box.top) / PX));
-    // Only what is seen of the days can be pointed at (a day half in sight, where it shows): the hour labels, the days' names and the all-day row above, the days kept ready on either side and whatever lies beside the grid are no day.
-    const sight = hours.current!.parentElement!.getBoundingClientRect();
-    const [above, pane] = [hours.current!.previousElementSibling!.getBoundingClientRect().bottom, scroll.current!.getBoundingClientRect()];
-    const out = e.clientX < sight.left + GUTTER || e.clientX >= sight.right || e.clientY < above || e.clientY > pane.bottom;
-    return { day, minute: Math.round(minute / SNAP) * SNAP, out };
+    // Only a day that is seen under the pointer can be pointed at. Whatever else is there is no day: the hour labels, the days' names and the all-day row,
+    // an event's panel or a menu lying over the days, what lies beside the grid or outside the window; the days kept ready on either side are never under it.
+    const under = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>(".cal-column");
+    const on = under && !under.inert && hours.current!.contains(under) ? days.indexOf(Number(under.dataset.day)) : -1;
+    const day = on < 0 ? Math.min(days.length - 1, Math.max(0, Math.floor((e.clientX - box.left - GUTTER) / width) - turned)) : on;
+    return { day, minute: Math.round(minute / SNAP) * SNAP, out: on < 0 };
   };
   /** A minute of a shown day as an instant: by the wall clock, so it is right across a clock change. */
   const when = (day: number, minute: number) => addMinutes(days[day], minute, zone);
@@ -285,7 +285,8 @@ export function Grid({ days, lead, ring, seen, zone, events, selected, fresh, ov
     const guest = e.dataTransfer.getData("text/lokus-guest");
     if (!guest) return;
     e.preventDefault();
-    const { day, minute } = at(e);
+    const { day, minute, out } = at(e);
+    if (out) return;
     const start = when(day, minute);
     onNew(stamp(start), stamp(start + 30 * MINUTE), guest);
   };
