@@ -162,13 +162,15 @@ Small things that make it a daily driver, all plain commands over plain files:
   when the keyboard is not in a note or a box; it undoes the move made last, until another file is
   moved or renamed or another workspace opens (the notice goes with it, and Cmd+Z is then the
   system's own again). Undo is refused, in words, when something else now has the old place; it
-  never overwrites. It moves only the file that was moved: the core gives a file or folder a
-  mark (`note.mark`: the file system's number for it and the time it was made), `note.rename`
-  takes `only` and moves nothing when the mark at `from` is another, and a save by Lokus, which
-  replaces the file, takes the new mark. So a note trashed and made again under the same name is
-  refused, and one typed into since the move still goes back. In a synced workspace the mark is
-  compared before the rename rather than inside it, and a note edited there since the move is
-  refused. The label carried while dragging is drawn on the page,
+  never overwrites. It moves only the note that was moved, and the core alone says
+  which that is (`Vault::still`, one place): a file or folder's mark (`note.mark`) is the time
+  it was made, `note.rename` and the synced rename take `only` and move nothing when the mark
+  at `from` is another. Every write Lokus makes replaces the file but carries that time over
+  (`write_atomic`), whichever part asked for it: a save, a database cell, a restored version,
+  an edit from another device. So the note typed into since the move still goes back; a note
+  trashed and made again under the name, or a file put there by another program, is refused in
+  words. On Linux the time a file was made cannot be set, so there a note written since the move
+  is refused too. The label carried while dragging is drawn on the page,
   not inside the sidebar. A move to a place Lokus will not write to is refused in plain words.
 - **Tabs:** a tab is never narrower than its name can be read in (136 px); more tabs than fit
   scroll sideways and the open one is kept in view. The full name is the tab's tooltip. A tab is
