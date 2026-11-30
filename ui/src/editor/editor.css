@@ -70,13 +70,14 @@
 
 /* Find in the note: a small bar that stays at the top of the page while the note scrolls. */
 .cm-editor .cm-panels { background: none; color: inherit; border: 0; z-index: 5; }
-.cm-editor .cm-panels-top { border-bottom: 0; display: flex; justify-content: flex-end; pointer-events: none; }
+/* It floats over the top right corner: opening it does not push the note down. */
+.cm-editor .cm-panels-top { border-bottom: 0; display: flex; justify-content: flex-end; pointer-events: none; height: 0; overflow: visible; align-items: flex-start; }
 .cm-editor .find-bar {
   pointer-events: auto; display: flex; align-items: center; gap: 2px; margin: 8px 0; padding: 4px 4px 4px 10px;
   background: var(--bg); border-radius: var(--radius-md); box-shadow: var(--shadow-pop); font-family: var(--font-ui); font-size: var(--text-small);
 }
 .cm-editor .find-bar input { width: 200px; height: 26px; border: 0; outline: 0; background: none; color: var(--fg); font: inherit; }
-.cm-editor .find-bar .find-count { min-width: 64px; padding: 0 6px; text-align: right; color: var(--fg-3); font-size: var(--text-caption); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cm-editor .find-bar .find-count { min-width: 84px; padding: 0 6px; text-align: right; color: var(--fg-3); font-size: var(--text-caption); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .cm-editor .find-bar.none .find-count { color: var(--danger, #d14343); }
 .cm-editor .find-bar button { width: 26px; height: 26px; display: grid; place-items: center; border-radius: var(--radius-sm); color: var(--fg-2); font-size: 14px; line-height: 1; }
 .cm-editor .find-bar button:hover { background: var(--bg-hover); color: var(--fg); }
