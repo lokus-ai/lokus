@@ -15,7 +15,10 @@ export interface Overlay {
 }
 
 interface Props {
+  /** The days drawn: the ones seen, with `lead` more before them and as many after, so the days can be moved across without a gap. */
   days: number[];
+  lead: number;
+  seen: number;
   zone: string;
   events: CalEvent[];
   selected: string | null;
@@ -71,15 +74,17 @@ const initials = (label: string) =>
     .map((w) => w[0].toUpperCase())
     .join("");
 
-export function Grid({ days, zone, events, selected, fresh, overlays, zoneLabel, colorOf, onSelect, onMenu, onNew, onBlank, onMove }: Props) {
+export function Grid({ days, lead, seen, zone, events, selected, fresh, overlays, zoneLabel, colorOf, onSelect, onMenu, onNew, onBlank, onMove }: Props) {
   const scroll = useRef<HTMLDivElement>(null);
   const hours = useRef<HTMLDivElement>(null);
   /** A day's width in pixels: how many events fit side by side depends on it. */
   const [dayWidth, setDayWidth] = useState(160);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = hours.current;
     if (!el) return;
-    const watch = new ResizeObserver(() => setDayWidth((el.clientWidth - GUTTER) / days.length));
+    const read = () => setDayWidth((el.clientWidth - GUTTER) / days.length);
+    read();
+    const watch = new ResizeObserver(read);
     watch.observe(el);
     return () => watch.disconnect();
   }, [days.length]);
@@ -213,8 +218,10 @@ export function Grid({ days, zone, events, selected, fresh, overlays, zoneLabel,
       to = all[all.indexOf(here) + (e.key === "ArrowDown" ? 1 : -1)];
     } else {
       let column = here.parentElement;
-      while (!to && column) {
+      // Only among the days seen: the ones kept ready either side are not walked into.
+      while (!to && column && !column.inert) {
         column = (e.key === "ArrowRight" ? column.nextElementSibling : column.previousElementSibling) as HTMLElement | null;
+        if (column?.inert) break;
         to = inColumn(column).sort((a, b) => Math.abs(a.offsetTop - here.offsetTop) - Math.abs(b.offsetTop - here.offsetTop))[0];
       }
     }
@@ -247,7 +254,7 @@ export function Grid({ days, zone, events, selected, fresh, overlays, zoneLabel,
   const shown = ghost && drag?.event ? events.map((e) => (e.key === drag.event!.key ? { ...e, start: stamp(ghost[0]), end: stamp(ghost[1]) } : e)) : events;
   const today = dayStart(now, zone);
   /** Where the time now is drawn down the day, while today is among the days shown. */
-  const nowTop = days.includes(today) ? Math.round(minutesInto(now, today, zone) * PX) : null;
+  const nowTop = days.slice(lead, lead + seen).includes(today) ? Math.round(minutesInto(now, today, zone) * PX) : null;
   // Whole-day events: one bar each across the days it covers, in as few rows as they fit in.
   const dates = days.map((day) => dateOf(day + DAY / 2, zone));
   const rows: number[] = [];
@@ -369,12 +376,17 @@ export function Grid({ days, zone, events, selected, fresh, overlays, zoneLabel,
     return made;
   };
 
+  // The days seen stand between the ones before and after them: the rows are drawn that far to the left, and the column of hours that far back, so it stays where it is.
+  const slid = { transform: `translateX(${-Math.round(lead * dayWidth)}px)` };
+  const stays = { transform: `translateX(${Math.round(lead * dayWidth)}px)` };
   return (
-    <div className="cal-grid" role="group" aria-label="Events. Arrow keys move between them, Enter opens one." style={{ "--days": days.length } as CSSProperties}>
+    <div className="cal-grid" role="group" aria-label="Events. Arrow keys move between them, Enter opens one." style={{ "--days": days.length, "--seen": seen } as CSSProperties}>
       <div className="cal-scroll" ref={scroll} onDragOver={(e) => e.dataTransfer.types.includes("text/lokus-guest") && e.preventDefault()} onDrop={drop}>
+        {/* The rows are wider than what is seen: what is not seen of them is cut off here, so nothing can be scrolled across to it. */}
+        <div className="cal-across">
         <div className="cal-top">
-          <div className="cal-head">
-            <div className="cal-gutter" title="The time zone the week is shown in">
+          <div className="cal-head" style={slid}>
+            <div className="cal-gutter" style={stays} title="The time zone the week is shown in">
               {zoneLabel}
             </div>
             {days.map((day) => {
@@ -387,8 +399,8 @@ export function Grid({ days, zone, events, selected, fresh, overlays, zoneLabel,
               );
             })}
           </div>
-          <div className="cal-allday" onPointerMove={(e) => span && dayAt(e) !== span.to && setSpan({ ...span, to: dayAt(e) })} onPointerUp={allDayDone} onPointerLeave={() => setSpan(null)}>
-            <div className="cal-gutter" style={{ gridRow: `1 / span ${Math.max(1, rows.length)}` }}>
+          <div className="cal-allday" style={slid} onPointerMove={(e) => span && dayAt(e) !== span.to && setSpan({ ...span, to: dayAt(e) })} onPointerUp={allDayDone} onPointerLeave={() => setSpan(null)}>
+            <div className="cal-gutter" style={{ ...stays, gridRow: `1 / span ${Math.max(1, rows.length)}` }}>
               All-day
             </div>
             {days.map((day, i) => (
@@ -409,6 +421,7 @@ export function Grid({ days, zone, events, selected, fresh, overlays, zoneLabel,
                 title={e.key === "draft" ? `${e.title}\nNew, not sent yet` : e.title}
                 aria-label={spoken(e)}
                 aria-pressed={e.key === selected}
+                tabIndex={to < lead || from >= lead + seen ? -1 : undefined}
                 onPointerDown={(ev) => ev.stopPropagation()}
                 onClick={() => onSelect(e.key)}
                 onContextMenu={(ev) => (ev.preventDefault(), onMenu(e.key, { x: ev.clientX, y: ev.clientY }))}
@@ -418,8 +431,8 @@ export function Grid({ days, zone, events, selected, fresh, overlays, zoneLabel,
             ))}
           </div>
         </div>
-        <div className="cal-hours" ref={hours} style={{ height: 24 * HOUR }}>
-          <div className="cal-gutter">
+        <div className="cal-hours" ref={hours} style={{ ...slid, height: 24 * HOUR }}>
+          <div className="cal-gutter" style={stays}>
             {Array.from({ length: 23 }, (_, h) => (
               // An hour's label gives way to the time now when the two would touch.
               <span key={h} style={{ top: (h + 1) * HOUR, visibility: nowTop !== null && Math.abs(nowTop - (h + 1) * HOUR) < 14 ? "hidden" : undefined }}>
@@ -436,7 +449,7 @@ export function Grid({ days, zone, events, selected, fresh, overlays, zoneLabel,
           {days.map((day, i) => {
             const next = days[i + 1] ?? addDays(day, 1, zone);
             return (
-              <div key={day} data-day={day} className={`cal-column${weekend(day) ? " weekend" : ""}`} onPointerDown={(e) => begin("new", e)} onPointerMove={move} onPointerUp={finish} onDoubleClick={twice}>
+              <div key={day} data-day={day} inert={i < lead || i >= lead + seen} className={`cal-column${weekend(day) ? " weekend" : ""}`} onPointerDown={(e) => begin("new", e)} onPointerMove={move} onPointerUp={finish} onDoubleClick={twice}>
                 {overlays.map((o) =>
                   o.times
                     .filter(([s, e]) => Date.parse(s) < next && Date.parse(e) > day)
@@ -502,7 +515,7 @@ export function Grid({ days, zone, events, selected, fresh, overlays, zoneLabel,
                   </button>
                 ))}
                 {more?.day === day && laid[i].more.some((m) => m.top === more.top) && (
-                  <div className={`cal-more-list${i >= days.length - 1 && days.length > 1 ? " left" : ""}`} role="menu" style={{ top: more.top * PX + 20 }} onPointerDown={(ev) => ev.stopPropagation()}>
+                  <div className={`cal-more-list${i >= lead + seen - 1 && seen > 1 ? " left" : ""}`} role="menu" style={{ top: more.top * PX + 20 }} onPointerDown={(ev) => ev.stopPropagation()}>
                     {laid[i].more.find((m) => m.top === more.top)!.events.map((e) => (
                       <button key={e.key} role="menuitem" style={{ "--c": colorOf(e) } as CSSProperties} title={e.title} onClick={() => (setMore(null), onSelect(e.key))}>
                         <i />
@@ -522,6 +535,7 @@ export function Grid({ days, zone, events, selected, fresh, overlays, zoneLabel,
               </div>
             );
           })}
+        </div>
         </div>
       </div>
     </div>

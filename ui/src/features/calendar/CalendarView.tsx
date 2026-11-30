@@ -1,5 +1,7 @@
 /** @part-of ui.calendar */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { glide, restAt } from "../../shell/glide";
 import { onCalendarSynced, runCalendar, syncCalendar, type CalBlock, type CalBusy, type CalEvent, type CalMember, type CalSlot, type CalStatus } from "../../bridge/calendar";
 import { formatKeys } from "../../shell/commands";
 import { Icon } from "../../shell/Icon";
@@ -49,6 +51,22 @@ interface Props {
 }
 
 /** The calendar: accounts and people on the left, the week in the middle, the event on the right. */
+/** The month the days seen begin in. It can be told a day by itself, so it follows the days while they are moved across without the week being drawn anew. */
+function Month({ day, zone, tight, tell }: { day: number; zone: string; tight: number; tell: { current: (day: number) => void } }) {
+  const [at, setAt] = useState(day);
+  useEffect(() => setAt(day), [day]);
+  tell.current = setAt;
+  const noon = new Date(at + 12 * 3_600_000);
+  const month = noon.toLocaleDateString([], { timeZone: zone, month: tight ? "short" : "long" });
+  const year = noon.toLocaleDateString([], { timeZone: zone, year: "numeric" });
+  return (
+    <h2 title={`${month} ${year}`}>
+      {month}
+      {tight < 3 && <span> {year}</span>}
+    </h2>
+  );
+}
+
 export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   const [status, setStatus] = useState<CalStatus | null>(null);
   const [events, setEvents] = useState<CalEvent[]>([]);
@@ -62,6 +80,8 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   const [zone, setZone] = useState(() => kept("zone", localZone));
   const [count, setCount] = useState(() => Number(kept("days", "7")));
   const [anchor, setAnchorNow] = useState(() => Date.now());
+  /** The days were moved across by hand: a week then starts on the day they were left at, not on the week's first day. */
+  const [loose, setLoose] = useState(false);
   const [selected, setSelected] = useState<string | null>(() => (unsaved ? DRAFT : null));
   const [draft, setDraft] = useState<CalEvent | null>(unsaved);
   useEffect(() => void (unsaved = draft), [draft]);
@@ -156,7 +176,7 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   const days = useMemo(() => {
     const day = dayStart(anchor, zone);
     // A whole week starts on the first weekday where the person lives; fewer days start on the day in view.
-    let first = week ? addDays(day, -((weekday(day + 3_600_000 * 12, zone) - WEEK_STARTS + 7) % 7), zone) : day;
+    let first = week && !loose ? addDays(day, -((weekday(day + 3_600_000 * 12, zone) - WEEK_STARTS + 7) % 7), zone) : day;
     // A panel lying over the week covers its last days: the open event's day is kept among the ones still seen.
     if (pin !== null) {
       const clear = Math.max(1, Math.floor((weekWidth - PANEL_OVER - 56) / ((weekWidth - 56) / fit)));
@@ -164,21 +184,25 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
       if (at >= clear && at < fit) first = addDays(first, at - clear + 1, zone);
     }
     return Array.from({ length: fit }, (_, i) => addDays(first, i, zone));
-  }, [anchor, fit, week, zone, pin, weekWidth]);
+  }, [anchor, fit, week, loose, zone, pin, weekWidth]);
   const from = days[0];
+  // As many days again are drawn either side of the ones seen, so the days can be moved across by hand with no gap coming into view.
+  const strip = useMemo(() => Array.from({ length: 3 * fit }, (_, i) => addDays(days[0], i - fit, zone)), [days, fit, zone]);
   const to = addDays(days[days.length - 1], 1, zone);
 
   const fail = useCallback((e: unknown) => onNotice(e instanceof Error ? e.message : "The calendar could not do that."), [onNotice]);
-  // The days asked for reach two turns either side of the ones shown, so the next days are drawn from what is already here the moment they are turned to.
-  const range = useRef({ from, to, zone, reach: 2 * turn });
-  range.current = { from, to, zone, reach: 2 * turn };
+  // The days asked for reach four turns either side of the ones shown: the next days are drawn from what is already here the moment they are turned to, and days moved across by hand never come into view empty.
+  const range = useRef({ from, to, zone, reach: 4 * turn, turn });
+  range.current = { from, to, zone, reach: 4 * turn, turn };
   const asked = useRef(0);
   /** The stretch of days whose events are kept, and the latest far turn asked for. */
   const have = useRef([0, 0]);
   const going = useRef(0);
   /** Turns to a moment. Days whose events are kept are drawn at once; days further off are read first, so the week never draws empty and then fills. */
-  const setAnchor = useCallback((at: number) => {
+  const setAnchor = useCallback((at: number, keep = false) => {
     const mine = ++going.current;
+    // Today, a day picked in the small month and the like show a week from its first day again; the arrows keep the days as they were left.
+    if (!keep) setLoose(false);
     const { zone } = range.current;
     if (addDays(at, -7, zone) >= have.current[0] && addDays(at, 8, zone) <= have.current[1]) return setAnchorNow(at);
     const [from, to] = [addDays(at, -21, zone), addDays(at, 22, zone)];
@@ -225,7 +249,19 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
     }
   }, [fail]);
 
-  useEffect(() => void refresh(), [refresh, from, to, zone]);
+  /** While the days are being moved across by hand: the accounts are not asked again for every day passed, only the events further on are read. */
+  const sliding = useRef(false);
+  const ahead = useCallback(() => {
+    const { from, to, zone, reach, turn } = range.current;
+    if (addDays(from, -2 * turn, zone) >= have.current[0] && addDays(to, 2 * turn, zone) <= have.current[1]) return;
+    const [a, b] = [addDays(from, -reach, zone), addDays(to, reach, zone)];
+    have.current = [a, b];
+    void runCalendar<{ events: CalEvent[] }>("calendar.events", { from: stamp(a), to: stamp(b) }).then(
+      (e) => setEvents((old) => [...e.events, ...old.filter((x) => x.key === openKey.current && !e.events.some((y) => y.key === x.key))]),
+      () => undefined,
+    );
+  }, []);
+  useEffect(() => (sliding.current ? ahead() : void refresh()), [refresh, ahead, from, to, zone]);
   useEffect(() => onCalendarSynced((changed, off) => (off !== undefined && setOffline(off), changed && void refresh())), [refresh]);
   useEffect(() => {
     syncCalendar();
@@ -255,11 +291,12 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
   const gone = useRef<{ args: Record<string, unknown>; timer: number } | null>(null);
   const [hidden, setHidden] = useState<{ key?: string; series?: string; title: string } | null>(null);
   const kept_ = hidden ? events.filter((e) => (hidden.series ? e.series !== hidden.series : e.key !== hidden.key)) : events;
-  /** The events of the days shown, out of the wider stretch kept. A whole-day event is held as dates, so a day either side is let through; the week places it. */
+  /** The events of the days drawn (the ones seen and as many either side), out of the wider stretch kept. A whole-day event is held as dates, so a day either side is let through; the week places it. */
   const shown = useMemo(() => {
-    const seen = kept_.filter((e) => Date.parse(e.end) > from - (e.all_day ? 86_400_000 : 0) && Date.parse(e.start) < to + (e.all_day ? 86_400_000 : 0));
+    const [first, last] = [strip[0], addDays(strip[strip.length - 1], 1, zone)];
+    const seen = kept_.filter((e) => Date.parse(e.end) > first - (e.all_day ? 86_400_000 : 0) && Date.parse(e.start) < last + (e.all_day ? 86_400_000 : 0));
     return draft ? [...seen, draft] : seen;
-  }, [kept_, draft, from, to]);
+  }, [kept_, draft, strip, zone]);
   const current = selected === DRAFT ? draft : (events.find((e) => e.key === selected) ?? null);
 
   // When a panel takes room and fewer days fit, the open event's day stays among them.
@@ -306,7 +343,71 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
     mainEl.querySelector(".cal-grid")?.animate([{ opacity: 0.35, transform: `translateX(${shift}px)` }, { opacity: 1, transform: "none" }], { duration: 140, easing: "ease-out" });
   }, [fit]);
   /** Turn the days shown: a week at a time for a week, otherwise as many days as are shown. They are drawn at once, with nothing moving. */
-  const turnBy = (by: number) => setAnchor(addDays(from, by * turn, zone));
+  const turnBy = (by: number) => setAnchor(addDays(from, by * turn, zone), true);
+
+  // Two fingers moved sideways, or the wheel with Shift held, move the days across: they follow the fingers exactly, and what the trackpad sends
+  // after the fingers lift carries them on. Once it is still they come to rest on a day, eased; how far and how fast they were going decides which.
+  // Nothing is drawn anew while they move but one day at a time as it is passed: the rows are moved, and the column of hours moved back.
+  const tellMonth = useRef((_day: number) => {});
+  const pass = useRef((_days: number) => {});
+  pass.current = (by) => (setAnchorNow(addDays(from, by, zone)), setLoose(true));
+  const refreshNow = useRef(refresh);
+  refreshNow.current = refresh;
+  useEffect(() => {
+    if (!mainEl) return;
+    let [off, speed, last, axis, idle, named] = [0, 0, 0, "", 0, 0];
+    /** Stops the days where they are, while they are coming to rest. */
+    let stop: (() => void) | null = null;
+    const rows = () => [...mainEl.querySelectorAll<HTMLElement>(".cal-head, .cal-allday, .cal-hours")];
+    const gutters = () => [...mainEl.querySelectorAll<HTMLElement>(".cal-grid .cal-gutter")];
+    // A day's width, and how far left the rows stand at rest (the days drawn before the ones seen).
+    const measure = () => {
+      const all = mainEl.querySelectorAll(".cal-day-name");
+      const width = all[0]?.getBoundingClientRect().width ?? 0;
+      return { width, home: Math.round((all.length / 3) * width) };
+    };
+    const put = (x: number) => (rows().forEach((r) => (r.style.transform = `translateX(${-x}px)`)), gutters().forEach((g) => (g.style.transform = `translateX(${x}px)`)));
+    const passed = (days: number) => flushSync(() => pass.current(days));
+    const rest = () => {
+      [axis, last] = ["", 0];
+      if (!sliding.current) return;
+      const { width, home } = measure();
+      const by = restAt(off, speed, width);
+      const to = home + by * width;
+      stop = glide([...rows().map((el) => ({ el, to: -to })), ...gutters().map((el) => ({ el, to }))], () => {
+        if (by) passed(by);
+        put(home);
+        [off, speed, named, sliding.current, stop] = [0, 0, 0, false, null];
+        void refreshNow.current();
+      });
+    };
+    const wheel = (e: WheelEvent) => {
+      if (e.ctrlKey || !(e.target as HTMLElement).closest(".cal-grid")) return;
+      const across = e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX;
+      // A movement keeps the direction it began in: one that began up or down never moves the days, and one that began sideways never scrolls the hours.
+      window.clearTimeout(idle);
+      idle = window.setTimeout(rest, 90);
+      axis ||= Math.abs(across) > Math.abs(e.shiftKey ? 0 : e.deltaY) ? "x" : "y";
+      if (axis === "y") return;
+      e.preventDefault();
+      const { width, home } = measure();
+      if (!width) return;
+      // Caught while still coming to rest: it goes on from where it is drawn.
+      if (stop) (stop(), (stop = null), (off = -new DOMMatrixReadOnly(getComputedStyle(rows()[0]).transform).m41 - home));
+      sliding.current = true;
+      off += across;
+      speed = last ? 0.6 * speed + (0.4 * across) / Math.min(50, Math.max(8, e.timeStamp - last)) : across / 16;
+      last = e.timeStamp;
+      // The month named above follows each day as it is passed. The days themselves are drawn anew only when the ones kept ready either side
+      // are nearly used up: they then begin that many days on, and the rows are put back by as much, so nothing is seen to jump.
+      const days = Math.round(off / width);
+      if (days !== named) tellMonth.current(addDays(range.current.from, (named = days), range.current.zone));
+      if (Math.abs(days) >= Math.max(1, Math.round(home / width) - 1)) ((off -= days * width), (named = 0), passed(days));
+      put(home + off);
+    };
+    mainEl.addEventListener("wheel", wheel, { passive: false });
+    return () => (mainEl.removeEventListener("wheel", wheel), window.clearTimeout(idle), stop?.());
+  }, [mainEl]);
   useEffect(() => {
     if (!current || beside) return setPin(null);
     setPin(current.all_day ? instant(Date.parse(current.start), zone) : Date.parse(current.start));
@@ -692,9 +793,6 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
 
   const waiting = status.waiting.length;
   // The month named is the first day's, however many days fit: a week from Sunday Nov 29 is November at every width.
-  const first = days[0] + 12 * 3_600_000;
-  const month = new Date(first).toLocaleDateString([], { timeZone: zone, month: tight ? "short" : "long" });
-  const year = new Date(first).toLocaleDateString([], { timeZone: zone, year: "numeric" });
   const syncNote = `${offline ? "Offline" : status.synced ? `Synced ${clock(status.synced, zone)}` : "Not synced yet"}${waiting > 0 ? ` · ${waiting} waiting to be sent` : ""}`;
   /** The same in few words, for the bar: the whole of it is in the tooltip. */
   const syncShort = waiting > 0 ? `${offline ? "Offline · " : ""}${waiting} waiting` : offline ? "Offline" : status.synced ? `Synced ${clock(status.synced, zone)}` : "Not synced";
@@ -919,10 +1017,7 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
 
       <section className="cal-main" ref={setMainEl}>
         <header className="cal-bar">
-          <h2 title={`${month} ${year}`}>
-            {month}
-            {tight < 3 && <span> {year}</span>}
-          </h2>
+          <Month day={days[0]} zone={zone} tight={tight} tell={tellMonth} />
           <span className="cal-spacer" />
           {tight >= 2 && !waiting && !offline ? (
             <span className={`cal-sync${offline || waiting ? " waiting" : ""}`} role="status" tabIndex={0} title={syncNote} aria-label={syncNote} />
@@ -989,7 +1084,7 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
             <small>5 s</small>
           </div>
         )}
-        <Grid days={days} zone={zone} zoneLabel={offsetName(zone, days[0])} events={shown} selected={selected} fresh={fresh} overlays={overlays} colorOf={colorOf} onSelect={select} onMenu={eventMenu} onNew={(...at) => Date.now() - goneAt.current > 500 && startDraft(...at)} onBlank={() => void ((selected === DRAFT && typed) || select(null))} onMove={(e, shift) => void move(e, shift)} />
+        <Grid days={strip} lead={fit} seen={fit} zone={zone} zoneLabel={offsetName(zone, days[0])} events={shown} selected={selected} fresh={fresh} overlays={overlays} colorOf={colorOf} onSelect={select} onMenu={eventMenu} onNew={(...at) => Date.now() - goneAt.current > 500 && startDraft(...at)} onBlank={() => void ((selected === DRAFT && typed) || select(null))} onMove={(e, shift) => void move(e, shift)} />
       </section>
 
       {(panel ? beside : wide) && <div className="cal-edge panel" role="separator" aria-orientation="vertical" aria-label="Resize the event" title="Drag to resize. Double-click to put back." {...resize("panel")} />}
