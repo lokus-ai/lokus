@@ -1118,7 +1118,9 @@ async fn run_one(
                     whole(&store, e, true)?.map(|(guests, notes)| {
                         let added: Vec<&str> = guests
                             .iter()
-                            .filter(|g| !sent.iter().any(|s| s.email.eq_ignore_ascii_case(&g.email)))
+                            .filter(|g| {
+                                !sent.iter().any(|s| s.email.eq_ignore_ascii_case(&g.email))
+                            })
                             .map(|g| g.email.as_str())
                             .collect();
                         json!({ "guests": guests, "added": added, "description": notes,

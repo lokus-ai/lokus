@@ -87,7 +87,11 @@ pub fn kept(was: &str, typed: &str) -> Result<String> {
     if !looks_like_html(was) || typed_with_tags(was) {
         return Ok(typed.to_string());
     }
-    let table = |l: &Leaf| was[l.whole.0..l.whole.1].to_ascii_lowercase().contains("<table");
+    let table = |l: &Leaf| {
+        was[l.whole.0..l.whole.1]
+            .to_ascii_lowercase()
+            .contains("<table")
+    };
     let refused = || {
         bad("This table cannot be changed here without losing its layout. Change it where the event was made, or change the words outside the table.")
     };
@@ -167,7 +171,10 @@ pub fn kept(was: &str, typed: &str) -> Result<String> {
         (Some(a), Some(b)) => (a.piece, b.piece),
         _ => (parts[head].piece, parts[head].piece),
     };
-    if parts.iter().any(|l| (low..=high).contains(&l.piece) && table(l)) {
+    if parts
+        .iter()
+        .any(|l| (low..=high).contains(&l.piece) && table(l))
+    {
         return Err(refused());
     }
     while head > 0 && parts[head - 1].piece == low {
@@ -1467,7 +1474,10 @@ mod tests {
         // One cell changed in a table with a cell whose words end in a space before a picture:
         // the table stays a table and the picture stays.
         let pic = "<table><tr><td>A1x</td><td><a href=\"https://e.test/spec\">spec link</a></td><td>C1</td></tr><tr><td>A2</td><td><b>B2</b> &amp; café <img src=\"https://e.test/i.png\"></td><td>C2</td></tr></table>";
-        assert_eq!(kept(pic, &source(pic).replace("C2", "C2y")), pic.replace(">C2<", ">C2y<"));
+        assert_eq!(
+            kept(pic, &source(pic).replace("C2", "C2y")),
+            pic.replace(">C2<", ">C2y<")
+        );
         // A table whose cells cannot be told apart in what was typed is not sent as lines of words.
         assert!(super::kept(pic, &source(pic).replace(" | C1", "")).is_err());
         // Every piece written anew still reads the same.
