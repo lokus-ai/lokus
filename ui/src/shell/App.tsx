@@ -580,7 +580,7 @@ function Welcome() {
       <button className="primary" onClick={() => void chooseVault()}>
         Open a folder
       </button>
-      {notice && <div className="toast">{notice}</div>}
+      {notice && <div className="toast" title="Click to dismiss" onClick={() => app.set({ notice: null })}>{notice}</div>}
     </div>
   );
 }
@@ -713,7 +713,7 @@ function Workspace() {
       <UpdateCard />
       <WhatsNew />
       {notice && (
-        <div className="toast" role="status">
+        <div className="toast" role="status" title="Click to dismiss" onClick={() => app.set({ notice: null, noticeAction: null })}>
           {notice}
           {noticeAction && (
             <button type="button" onClick={() => void runCommand(noticeAction.command)}>

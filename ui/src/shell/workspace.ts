@@ -245,7 +245,9 @@ export async function saveFile(file: File): Promise<string | null> {
 /** Say something in passing; `action` is one command offered beside it (a move's Undo). */
 export function notify(message: string, action: { label: string; command: string } | null = null): void {
   app.set({ notice: message, noticeAction: action });
-  window.setTimeout(() => app.get().notice === message && app.set({ notice: null, noticeAction: null }), action ? 8000 : 4000);
+  // Long enough to read: four seconds (eight beside an action), and longer for more words. A click on it takes it away sooner.
+  const shown = Math.max(action ? 8000 : 4000, message.length * 75);
+  window.setTimeout(() => app.get().notice === message && app.set({ notice: null, noticeAction: null }), shown);
 }
 
 function report(e: unknown): void {

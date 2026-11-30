@@ -351,6 +351,7 @@ impl Store {
         if let Some(held) = self.held(&event.key)? {
             let base = event;
             event = held.event;
+            event.added.clear();
             // What the provider said since is kept for everything the person did not change.
             // (A never-sent invitation has nothing at the provider to keep.)
             if !event.unsent && base.key == event.key {
@@ -373,8 +374,9 @@ impl Store {
                 } else {
                     // The person's list, with each guest's answer as the provider has it now.
                     for g in &mut event.guests {
-                        if let Some(b) = base.guests.iter().find(|b| b.email == g.email) {
-                            g.reply.clone_from(&b.reply);
+                        match base.guests.iter().find(|b| b.email == g.email) {
+                            Some(b) => g.reply.clone_from(&b.reply),
+                            None => event.added.push(g.email.clone()),
                         }
                     }
                 }
