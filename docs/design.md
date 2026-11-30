@@ -1056,7 +1056,9 @@ code, and someone who pressed Join on the page is not asked again inside Lokus.
   share the team's name is never the one joined. A code typed under Settings, Team in a
   folder holding the person's own files joins the team and gives it such a folder too, as
   does one typed while another folder was being opened (on a relay of one's own nothing is
-  connected then, and the page says so and keeps the relay typed); on
+  connected then, and the page says so and keeps the relay typed; a relay and token typed
+  while signed out are dropped when the person signs in with the page open, so neither the
+  account's sign-in nor the typed token is sent to a relay they were not typed for); on
   a relay of one's own, where a team has no folder of its own to go to, the button says
   how many files joining here shares and wants a second press. First-run setup makes the
   team's folder the same way; a folder picked there says how many files in it become the

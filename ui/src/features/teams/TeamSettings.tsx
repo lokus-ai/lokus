@@ -78,6 +78,7 @@ function TeamPage() {
 
   // A relay typed while signed out is not handed the account's sign-in by signing in with this page open:
   // the page goes back to the folder's own relay, and the person types the address again if they mean it.
+  // The token typed for that relay goes with it, so signing out again does not send it to the relay now shown.
   const hadAccount = useRef(false);
   useEffect(() => {
     void accessToken()
@@ -86,6 +87,7 @@ function TeamPage() {
         if (found && !hadAccount.current && !linked) {
           setServer(at);
           setOwnServer(!HOME || at !== HOME);
+          setTypedToken("");
         }
         hadAccount.current = Boolean(found);
         setAccountToken(found);
