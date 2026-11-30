@@ -5,6 +5,7 @@
 //! a style or an image in a description is only dropped words, and a link is kept only when
 //! it is http, https or mailto. The description itself is never changed by this.
 
+use crate::model::{bad, Result};
 use serde::Serialize;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -79,10 +80,17 @@ pub fn source(description: &str) -> String {
 /// when nothing was changed. HTML stays HTML, so Google shows the edit formatted, and only the
 /// top-level pieces (a paragraph, a whole list, a table) whose text was changed are written
 /// anew: every other piece keeps the HTML it had, whatever this module can or cannot say.
-pub fn kept(was: &str, typed: &str) -> String {
+///
+/// A table whose cells cannot be told apart in what was typed is not written anew as lines of
+/// words: the change is refused, and the table stays as the provider has it.
+pub fn kept(was: &str, typed: &str) -> Result<String> {
     if !looks_like_html(was) || typed_with_tags(was) {
-        return typed.to_string();
+        return Ok(typed.to_string());
     }
+    let table = |l: &Leaf| was[l.whole.0..l.whole.1].to_ascii_lowercase().contains("<table");
+    let refused = || {
+        bad("This table cannot be changed here without losing its layout. Change it where the event was made, or change the words outside the table.")
+    };
     let parts = leaves(was);
     let before = |i: usize| if i > 0 { parts[i - 1].sep } else { "\n\n" };
     let (mut rest, mut head, mut tail) = (typed, 0, parts.len());
@@ -139,7 +147,7 @@ pub fn kept(was: &str, typed: &str) -> String {
                 out.push_str(&was[mid[i].at.1..till]);
             }
             out.push_str(&was[mid[mid.len() - 1].at.1..]);
-            return out;
+            return Ok(out);
         }
     } else if !mid.is_empty() || first_of_piece(head) {
         let from = mid.first().map_or_else(
@@ -147,7 +155,10 @@ pub fn kept(was: &str, typed: &str) -> String {
             |l| l.at.0,
         );
         let to = mid.last().map_or(from, |l| l.at.1);
-        return format!("{}{}{}", &was[..from], written(rest), &was[to..]);
+        if !rest.trim().is_empty() && mid.iter().any(table) {
+            return Err(refused());
+        }
+        return Ok(format!("{}{}{}", &was[..from], written(rest), &was[to..]));
     }
     // Not to be told apart cell by cell (a line put in between two cells, a mark between cells
     // taken out): the whole pieces that were touched are written anew.
@@ -156,6 +167,9 @@ pub fn kept(was: &str, typed: &str) -> String {
         (Some(a), Some(b)) => (a.piece, b.piece),
         _ => (parts[head].piece, parts[head].piece),
     };
+    if parts.iter().any(|l| (low..=high).contains(&l.piece) && table(l)) {
+        return Err(refused());
+    }
     while head > 0 && parts[head - 1].piece == low {
         head -= 1;
         wide = format!("{}{}{wide}", parts[head].said, parts[head].sep);
@@ -164,12 +178,12 @@ pub fn kept(was: &str, typed: &str) -> String {
         wide = format!("{wide}{}{}", before(tail), parts[tail].said);
         tail += 1;
     }
-    format!(
+    Ok(format!(
         "{}{}{}",
         &was[..parts[head].whole.0],
         written(&wide),
         &was[parts[tail - 1].whole.1..]
-    )
+    ))
 }
 
 /// One stretch of Google's HTML that is edited by itself: a top-level piece, or one cell of a
@@ -862,6 +876,17 @@ impl Writer {
             }
             // The mark is nobody's words: it is no part of the link or the bold the cell opens with.
             let mark = std::mem::take(&mut self.mark);
+            // The cell before ends at its last word, as it does when read by itself: a space
+            // before a picture there is not part of what it says.
+            if let Some(block) = self.blocks.last_mut() {
+                while let Some(last) = block.runs.last_mut() {
+                    last.text.truncate(last.text.trim_end().len());
+                    if !last.text.is_empty() {
+                        break;
+                    }
+                    block.runs.pop();
+                }
+            }
             self.text(" | ");
             self.mark = mark;
             // A cell's words start at its first word, as they do when the cell is read by itself.
@@ -1281,6 +1306,9 @@ fn inline(w: &mut Writer, line: &str) {
 mod tests {
     use super::*;
 
+    fn kept(was: &str, typed: &str) -> String {
+        super::kept(was, typed).expect("the change is taken")
+    }
     fn said(blocks: &[Block]) -> String {
         blocks
             .iter()
@@ -1436,6 +1464,12 @@ mod tests {
             kept(wide, &seen.replace("One", "1").replace("Four", "4")),
             wide.replace(">One<", ">1<").replace(">Four<", ">4<")
         );
+        // One cell changed in a table with a cell whose words end in a space before a picture:
+        // the table stays a table and the picture stays.
+        let pic = "<table><tr><td>A1x</td><td><a href=\"https://e.test/spec\">spec link</a></td><td>C1</td></tr><tr><td>A2</td><td><b>B2</b> &amp; café <img src=\"https://e.test/i.png\"></td><td>C2</td></tr></table>";
+        assert_eq!(kept(pic, &source(pic).replace("C2", "C2y")), pic.replace(">C2<", ">C2y<"));
+        // A table whose cells cannot be told apart in what was typed is not sent as lines of words.
+        assert!(super::kept(pic, &source(pic).replace(" | C1", "")).is_err());
         // Every piece written anew still reads the same.
         let all = kept(was, &format!("{shown}\n\nmore"));
         assert_eq!(all, format!("{was}<p>more</p>"));

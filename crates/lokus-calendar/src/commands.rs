@@ -236,7 +236,7 @@ fn apply(event: &mut Event, args: &Value) -> Result<()> {
     }
     if let Some(v) = args["description"].as_str() {
         // The field shows Google's HTML as markdown; it goes back as HTML, or untouched.
-        event.description = rich::kept(&event.description, v);
+        event.description = rich::kept(&event.description, v)?;
     }
     if !args["guests"].is_null() {
         event.guests = guests(&args["guests"], &event.guests);
@@ -511,7 +511,7 @@ fn update(dir: &Path, args: &Value) -> Result<Value> {
         let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
         if let Some(typed) = args["description"].as_str() {
             let showed = whole(&store, &shown, true)?.map_or_else(|| notes.clone(), |w| w.1);
-            event.description = rich::kept(&showed, typed);
+            event.description = rich::kept(&showed, typed)?;
             series["notes"] = json!(event.description != *notes);
             if event.description == *notes {
                 // Back to the series' own notes: nothing to send, and this date keeps its own.
