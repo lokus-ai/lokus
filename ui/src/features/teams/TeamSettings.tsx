@@ -169,6 +169,7 @@ function TeamPage() {
     if (!token) return;
     // A relay of one's own gives a team no folder by itself, so a code typed there joins in this folder:
     // with files of the person's own in it, only after a second press on a button that says so.
+    const at = app.get().vault?.root;
     const holding = await ownHere();
     const elsewhere = server === HOME && accountToken;
     if (holding.count > 0 && !elsewhere && sharing !== code.trim()) return setSharing(code.trim());
@@ -177,7 +178,10 @@ function TeamPage() {
     if (!joined) return;
     setCode("");
     // Files of the person's own are not given to the team for typing a code: it gets its own folder, as a team joined anywhere does.
-    if (elsewhere && holding.count > 0) return void bringTeams();
+    // Nor is a folder opened while the relay answered: what was counted is the folder that was open then.
+    const moved = app.get().vault?.root !== at;
+    if (elsewhere && (holding.count > 0 || moved)) return void bringTeams();
+    if (moved) return setMessage("You joined the team. Another folder was opened meanwhile, so nothing was connected: open the folder for it and press “Sync this vault here”.");
     connect(joined.workspace);
   };
   /** Open the folder of a team this account is already in; one with no folder on this computer is given one first. */

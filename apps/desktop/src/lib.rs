@@ -177,7 +177,7 @@ fn vault_open(app: AppHandle, path: String, root: Option<String>) -> Result<Valu
 
 /// The folder notes are kept in when someone does not want to choose one: Documents, Lokus.
 /// With `open` it is made if need be and opened; without, only its place is told, and whether
-/// it is `free`: not there yet, or holding nothing of the person's own (`vault_own`). A `name`
+/// it is `free`: not there yet, or holding no file (`vault::own_files`, and no setup page). A `name`
 /// asks for a folder of that name instead, for a team's workspace.
 #[tauri::command(async)]
 fn vault_default(app: AppHandle, open: bool, name: Option<String>) -> Result<Value, Value> {
@@ -195,7 +195,12 @@ fn vault_default(app: AppHandle, open: bool, name: Option<String>) -> Result<Val
         .map_err(|e| json!({ "code": "io", "message": format!("Could not find your Documents folder: {e}") }))?
         .join(if named.is_empty() { "Lokus" } else { named });
     if !open {
-        let free = lokus_core::vault::own_files(&folder, 1) == 0;
+        // A folder nobody has open is given to a team only when nothing at all is in it: a
+        // setup page there may have been written in.
+        let free = lokus_core::vault::own_files(&folder, 1) == 0
+            && !lokus_core::vault::SETUP_PAGES
+                .iter()
+                .any(|page| folder.join(page).exists());
         // As the disk spells it, which is how a folder's sync is remembered: "sales" and "Sales"
         // are one folder on a Mac.
         let root = folder.canonicalize().unwrap_or(folder);

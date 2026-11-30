@@ -544,7 +544,7 @@ impl Vault {
 
 /// The pages first-run setup makes. A folder holding only these has nothing of the person's
 /// own in it.
-const SETUP_PAGES: [&str; 3] = ["Customers.md", "Tasks.md", "Assistant.md"];
+pub const SETUP_PAGES: [&str; 3] = ["Customers.md", "Tasks.md", "Assistant.md"];
 /// Counting stops here: enough to say "more than this many", and a huge folder is not walked.
 pub const OWN_FILES_CAP: usize = 1000;
 

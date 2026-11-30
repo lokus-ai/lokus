@@ -1041,9 +1041,11 @@ code, and someone who pressed Join on the page is not asked again inside Lokus.
   the choice back to the new one, and joining counts again, so a file that arrived since
   the card was drawn sends the team to its own folder. The new folder is the one
   `bringTeams` would give the team: named after the workspace, or "name 2", "name 3" when a
-  folder of that name holds files or is another team's, so a private folder that happens to
+  folder of that name holds files (a setup page too: it may have been written in) or is
+  another team's, so a private folder that happens to
   share the team's name is never the one joined. A code typed under Settings, Team in a
-  folder holding the person's own files joins the team and gives it such a folder too; on
+  folder holding the person's own files joins the team and gives it such a folder too, as
+  does one typed while another folder was being opened; on
   a relay of one's own, where a team has no folder of its own to go to, the button says
   how many files joining here shares and wants a second press. First-run setup makes the
   team's folder the same way; a folder picked there says how many files in it become the
