@@ -723,9 +723,8 @@ export default function CalendarView({ onOpen, onNotice, onRoom }: Props) {
     if (e.key === "Escape" && dayOpen && !selected) return setDayOpen(false);
     if (e.key === "Escape" && (deleting || noteAsk)) return (setDeleting(false), setNoteAsk(null));
     if (e.key === "Escape" && selected) return select(null);
-    // One press takes back one thing: a note moved since is put back first (the shell has taken the key), the calendar's own on the next.
-    if (!typing && (e.metaKey || e.ctrlKey) && e.key === "z" && !e.defaultPrevented && gone.current) return (e.preventDefault(), settle(true));
-    if (!typing && (e.metaKey || e.ctrlKey) && e.key === "z" && !e.defaultPrevented && moved) return (e.preventDefault(), unmove());
+    if (!typing && (e.metaKey || e.ctrlKey) && e.key === "z" && gone.current) return (e.preventDefault(), settle(true));
+    if (!typing && (e.metaKey || e.ctrlKey) && e.key === "z" && moved) return (e.preventDefault(), unmove());
     if (typing || e.metaKey || e.ctrlKey || e.altKey || document.querySelector(".palette, [role=dialog]")) return;
     const step = turnBy;
     if (/^[1-9]$/.test(e.key)) (setCount(Number(e.key)), keep("days", e.key));
