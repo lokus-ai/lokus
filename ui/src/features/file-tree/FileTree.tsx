@@ -1,4 +1,5 @@
 /** @part-of ui.file-tree */
+import { createPortal } from "react-dom";
 import { type MouseEvent as ReactMouseEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import type { Entry } from "../../bridge/core";
@@ -272,11 +273,13 @@ export function FileTree({ root, entries, active, onOpen, onNewNote, onNewFolder
     <nav ref={tree} className={`tree${drag?.over === "" ? " drop" : ""}${drag ? " dragging" : ""}`} aria-label="Files" tabIndex={-1} onContextMenu={(e) => menu(e, null)}>
       {entries.length === 0 && !editing && <p className="tree-empty">This vault is empty. Right-click to add a note.</p>}
       {rows(entries, 0, "")}
-      {drag && (
+      {/* On the page itself, so the sidebar's edge does not cut it. */}
+      {drag && createPortal(
         <div className="tree-ghost" style={{ left: drag.x + 12, top: drag.y + 8 }}>
           {drag.path.slice(drag.path.lastIndexOf("/") + 1).replace(/\.md$/i, "")}
           {drag.over !== null && <span> → {drag.over || "Top of the vault"}</span>}
-        </div>
+        </div>,
+        document.body,
       )}
     </nav>
   );
