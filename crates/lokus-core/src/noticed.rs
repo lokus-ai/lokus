@@ -167,8 +167,10 @@ pub fn edit(vault: &Vault, id: &str, with: &Value) -> Result<()> {
     let path = file(vault, id)?;
     let mut item = read(&path).ok_or_else(|| CoreError::NotFound(format!("noticed {id}")))?;
     // What is shown and what "Do it" runs are changed together, never one without the other.
-    if with["recommend"].is_string() && item["action"].is_string() && !with["action"].is_string() {
-        return Err(bad("this one has an action that is run when the user says go: give the new 'action' with the new 'recommend'"));
+    if (item["action"].is_string() || with["action"].is_string())
+        && with["recommend"].is_string() != with["action"].is_string()
+    {
+        return Err(bad("what is recommended and the action run when the user says go change together: give both 'recommend' and 'action'"));
     }
     for field in [
         "title",
@@ -209,10 +211,12 @@ pub fn want(vault: &Vault, text: &str) -> Result<()> {
     // The heading on a line of its own; "## What to notice in weekly reports" is the person's.
     let at = body.match_indices(WANTED).map(|(at, _)| at).find(|at| {
         (*at == 0 || body[..*at].ends_with('\n'))
-            && matches!(
-                body[at + WANTED.len()..].chars().next(),
-                None | Some('\n' | '\r')
-            )
+            && body[at + WANTED.len()..]
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .is_empty()
     });
     let (before, after) = match at {
         Some(at) => {
