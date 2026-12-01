@@ -202,7 +202,15 @@ pub fn want(vault: &Vault, text: &str) -> Result<()> {
     }
     let memory = vault.root().join(MEMORY);
     let body = fs::read_to_string(&memory).unwrap_or_else(|_| "# Assistant\n\nWhat the assistant should know and how it should work here. Edit this freely.\n".into());
-    let (before, after) = match body.find(WANTED) {
+    // The heading on a line of its own; "## What to notice in weekly reports" is the person's.
+    let at = body
+        .match_indices(WANTED)
+        .map(|(at, _)| at)
+        .find(|at| {
+            (*at == 0 || body[..*at].ends_with('\n'))
+                && matches!(body[at + WANTED.len()..].chars().next(), None | Some('\n' | '\r'))
+        });
+    let (before, after) = match at {
         Some(at) => {
             let rest = &body[at + WANTED.len()..];
             let end = rest
