@@ -193,6 +193,55 @@ fn note_tools() -> Vec<Tool> {
             false,
         ),
         tool(
+            "list_noticed",
+            "List what is on the user's Noticed list: the things you or an earlier look left for them. Use it \
+             before changing, clearing or talking about anything on that list. Gives each one's id, title, \
+             urgency, state and the day it was noticed, newest first, and how many there are in all.",
+            json!({
+                "state": { "type": "string", "enum": ["new", "all"], "description": "new: only what still waits (the default). all: handled ones too." },
+                "query": { "type": "string", "description": "Only ones whose title, summary or customer has these words. Leave out for all." }
+            }),
+            &[],
+            false,
+        ),
+        tool(
+            "edit_noticed",
+            "Change the words of one thing on the user's Noticed list, when they ask for it to say something else. \
+             Give only what changes.",
+            json!({
+                "id": { "type": "string", "description": "Its id, from list_noticed." },
+                "title": { "type": "string" },
+                "summary": { "type": "string" },
+                "recommend": { "type": "string" },
+                "urgency": { "type": "string", "enum": ["now", "soon", "fyi"] }
+            }),
+            &["id"],
+            true,
+        ),
+        tool(
+            "clear_noticed",
+            "Take things off the user's Noticed list when they ask: some, by id, or everything that waits. They are \
+             kept as dismissed, so the same situation is not reported again; with forget they are deleted instead \
+             and may be noticed again.",
+            json!({
+                "ids": { "type": "array", "items": { "type": "string" }, "description": "Ids from list_noticed." },
+                "all": { "type": "boolean", "description": "True to clear everything that still waits. Then leave ids out." },
+                "forget": { "type": "boolean", "description": "True to delete rather than dismiss." }
+            }),
+            &[],
+            true,
+        ),
+        tool(
+            "set_what_to_notice",
+            "Say what the looks you make on your own should notice from now on. Use it when the user tells you what \
+             kinds of things they want to know about, or want to stop hearing about. Give the whole list each time, \
+             in their words, one line per kind starting with '- ' (read the current one under 'What to notice' in \
+             Assistant.md first, and keep what still holds). An empty text goes back to looking for everything.",
+            json!({ "text": { "type": "string", "description": "The whole list as Markdown lines starting with '- '. Empty to go back to everything." } }),
+            &["text"],
+            true,
+        ),
+        tool(
             "suggest_note_change",
             "Propose text for a note without changing the note. The user sees it on that note as a suggestion they can \
              add or dismiss. Use it when a note is missing something you found, or says something that is no longer \
@@ -858,6 +907,74 @@ pub fn run(core: &Core, name: &str, input: &Value) -> Result<String, String> {
                 json!({ "key": format!("finding {key}"), "item": item }),
             )
             .map(|said| said.as_str().unwrap_or("noted").to_string())
+        }
+        "list_noticed" => {
+            let words: Vec<String> = input["query"]
+                .as_str()
+                .unwrap_or_default()
+                .to_lowercase()
+                .split_whitespace()
+                .map(str::to_string)
+                .collect();
+            let all = call("noticed.list", json!({}))?;
+            let found: Vec<Value> = all
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|i| input["state"] == "all" || i["state"] == "new")
+                .filter(|i| {
+                    let hay = format!("{} {} {} {}", i["title"], i["summary"], i["customer"], i["path"]).to_lowercase();
+                    words.iter().all(|w| hay.contains(w))
+                })
+                .map(|i| {
+                    json!({
+                        "id": i["id"],
+                        "title": if i["kind"] == "finding" { i["title"].clone() } else { json!(format!("suggestion for {}", i["path"].as_str().unwrap_or_default())) },
+                        "urgency": i["urgency"],
+                        "state": i["state"],
+                        "noticed": lokus_core::ingest::iso(i["created"].as_i64().unwrap_or(0))[..10],
+                    })
+                })
+                .collect();
+            Ok(shown(
+                json!({ "count": found.len(), "shown": found.len().min(100), "items": found.iter().take(100).collect::<Vec<_>>() }),
+            ))
+        }
+        "edit_noticed" => {
+            call("noticed.edit", input.clone())?;
+            Ok("changed".into())
+        }
+        "clear_noticed" => {
+            let ids: Vec<String> = if input["all"] == true {
+                call("noticed.list", json!({}))?
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|i| i["state"] == "new")
+                    .filter_map(|i| i["id"].as_str().map(str::to_string))
+                    .collect()
+            } else {
+                input["ids"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|i| i.as_str().map(str::to_string))
+                    .collect()
+            };
+            if ids.is_empty() {
+                return Err("nothing to clear: give ids from list_noticed, or all: true".into());
+            }
+            for id in &ids {
+                match input["forget"] == true {
+                    true => call("noticed.remove", json!({ "id": id }))?,
+                    false => call("noticed.resolve", json!({ "id": id, "state": "dismissed" }))?,
+                };
+            }
+            Ok(format!("cleared {}", ids.len()))
+        }
+        "set_what_to_notice" => {
+            call("noticed.want", json!({ "text": text(input, "text")? }))?;
+            Ok("kept in Assistant.md under 'What to notice'".into())
         }
         "suggest_note_change" => {
             let path = text(input, "path")?;
