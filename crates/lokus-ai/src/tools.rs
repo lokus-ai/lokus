@@ -196,7 +196,7 @@ fn note_tools() -> Vec<Tool> {
             "list_noticed",
             "List what is on the user's Noticed list: the things you or an earlier look left for them. Use it \
              before changing, clearing or talking about anything on that list. Gives each one's id, title, \
-             urgency, state, what it recommends, the action run when the user says go, and the day it was noticed, newest first, and how many there are in all.",
+             urgency, state, what it recommends, the action run when the user says go, and the day it was noticed, newest first, and how many there are in all; when fewer are shown than counted, ask again with a query.",
             json!({
                 "state": { "type": "string", "enum": ["new", "all"], "description": "new: only what still waits (the default). all: handled ones too." },
                 "query": { "type": "string", "description": "Only ones whose title, summary or customer has these words. Leave out for all." }
@@ -939,8 +939,20 @@ pub fn run(core: &Core, name: &str, input: &Value) -> Result<String, String> {
                     })
                 })
                 .collect();
+            // Whole entries only, as many as a result can carry: "shown" under "count" says to narrow the query.
+            let mut room = 30_000usize;
+            let items: Vec<&Value> = found
+                .iter()
+                .take(100)
+                .take_while(|i| {
+                    let size = i.to_string().chars().count();
+                    let fits = size <= room;
+                    room = room.saturating_sub(size);
+                    fits
+                })
+                .collect();
             Ok(shown(
-                json!({ "count": found.len(), "shown": found.len().min(100), "items": found.iter().take(100).collect::<Vec<_>>() }),
+                json!({ "count": found.len(), "shown": items.len(), "items": items }),
             ))
         }
         "edit_noticed" => {
