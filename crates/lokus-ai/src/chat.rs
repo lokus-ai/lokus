@@ -1121,7 +1121,8 @@ pub async fn send(request: Request, emit: Emitter, approve: Approver) -> Result<
                 let input = call["input"].clone();
                 let position = offered.iter().position(|t| t.name == name);
                 let emails = local.as_ref().is_some_and(|l| l.emails.contains(&name));
-                let asks = emails || (position.is_some_and(|p| offered[p].writes) && !config.auto_approve);
+                // A look nobody asked for changes nothing, whatever the mode: its changes are always asked, and the look says no.
+                let asks = emails || (position.is_some_and(|p| offered[p].writes) && (!config.auto_approve || (unattended && helper.is_none())));
                 let outcome: std::result::Result<String, String> = if turn.stop != "tool_use" {
                     // The reply was cut off, so the call may be incomplete.
                     Err("the reply was cut short before this call was complete; it was not run".into())

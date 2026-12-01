@@ -1399,6 +1399,14 @@ to be looked at again.
 - `suggest_note_change`: text for a note, shown on that note as a suggestion until added or
   dismissed.
 
+The list stays short: at most 30 things wait, none for longer than 14 days; past either, the
+oldest are removed when the next one is reported (one still true is noticed again). In a
+conversation the assistant reaches the list too: `list_noticed`, `edit_noticed`,
+`clear_noticed` (some or all; dismissed unless told to forget) and `set_what_to_notice`, which
+keeps what the person wants to be told about under "What to notice" in `Assistant.md`. While
+that section is there a look reports only what it lists. The last three change something, so
+they are asked for like any change and refused during a look.
+
 "Do it" hands the action to the assistant in the open, where each change is asked about, and
 writes what was chosen under "How we handle things" in `Assistant.md`, which every request and
 every look is shown. This handoff belongs to the conversation and workspace it opened. If
