@@ -213,6 +213,7 @@ fn note_tools() -> Vec<Tool> {
                 "title": { "type": "string" },
                 "summary": { "type": "string" },
                 "recommend": { "type": "string" },
+                "action": { "type": "string", "description": "What is done when the user says go. Give it whenever recommend changes." },
                 "urgency": { "type": "string", "enum": ["now", "soon", "fyi"] }
             }),
             &["id"],

@@ -166,6 +166,10 @@ pub fn report(vault: &Vault, key: &str, mut item: Value, now: i64) -> Result<Str
 pub fn edit(vault: &Vault, id: &str, with: &Value) -> Result<()> {
     let path = file(vault, id)?;
     let mut item = read(&path).ok_or_else(|| CoreError::NotFound(format!("noticed {id}")))?;
+    // What is shown and what "Do it" runs are changed together, never one without the other.
+    if with["recommend"].is_string() && item["action"].is_string() && !with["action"].is_string() {
+        return Err(bad("this one has an action that is run when the user says go: give the new 'action' with the new 'recommend'"));
+    }
     for field in [
         "title",
         "summary",
@@ -203,13 +207,13 @@ pub fn want(vault: &Vault, text: &str) -> Result<()> {
     let memory = vault.root().join(MEMORY);
     let body = fs::read_to_string(&memory).unwrap_or_else(|_| "# Assistant\n\nWhat the assistant should know and how it should work here. Edit this freely.\n".into());
     // The heading on a line of its own; "## What to notice in weekly reports" is the person's.
-    let at = body
-        .match_indices(WANTED)
-        .map(|(at, _)| at)
-        .find(|at| {
-            (*at == 0 || body[..*at].ends_with('\n'))
-                && matches!(body[at + WANTED.len()..].chars().next(), None | Some('\n' | '\r'))
-        });
+    let at = body.match_indices(WANTED).map(|(at, _)| at).find(|at| {
+        (*at == 0 || body[..*at].ends_with('\n'))
+            && matches!(
+                body[at + WANTED.len()..].chars().next(),
+                None | Some('\n' | '\r')
+            )
+    });
     let (before, after) = match at {
         Some(at) => {
             let rest = &body[at + WANTED.len()..];
