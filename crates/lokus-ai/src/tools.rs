@@ -196,7 +196,7 @@ fn note_tools() -> Vec<Tool> {
             "list_noticed",
             "List what is on the user's Noticed list: the things you or an earlier look left for them. Use it \
              before changing, clearing or talking about anything on that list. Gives each one's id, title, \
-             urgency, state and the day it was noticed, newest first, and how many there are in all.",
+             urgency, state, what it recommends, the action run when the user says go, and the day it was noticed, newest first, and how many there are in all.",
             json!({
                 "state": { "type": "string", "enum": ["new", "all"], "description": "new: only what still waits (the default). all: handled ones too." },
                 "query": { "type": "string", "description": "Only ones whose title, summary or customer has these words. Leave out for all." }
@@ -207,13 +207,13 @@ fn note_tools() -> Vec<Tool> {
         tool(
             "edit_noticed",
             "Change the words of one thing on the user's Noticed list, when they ask for it to say something else. \
-             Give only what changes.",
+             Give only what changes, except that recommend and action are always given together.",
             json!({
                 "id": { "type": "string", "description": "Its id, from list_noticed." },
                 "title": { "type": "string" },
                 "summary": { "type": "string" },
-                "recommend": { "type": "string" },
-                "action": { "type": "string", "description": "What is done when the user says go. Give it whenever recommend changes." },
+                "recommend": { "type": "string", "description": "What the user is advised to do. Give it with action, as list_noticed shows it if it stays the same." },
+                "action": { "type": "string", "description": "What is done when the user says go. Give it with recommend." },
                 "urgency": { "type": "string", "enum": ["now", "soon", "fyi"] }
             }),
             &["id"],
@@ -933,6 +933,8 @@ pub fn run(core: &Core, name: &str, input: &Value) -> Result<String, String> {
                         "title": if i["kind"] == "finding" { i["title"].clone() } else { json!(format!("suggestion for {}", i["path"].as_str().unwrap_or_default())) },
                         "urgency": i["urgency"],
                         "state": i["state"],
+                        "recommend": i["recommend"],
+                        "action": i["action"],
                         "noticed": lokus_core::ingest::iso(i["created"].as_i64().unwrap_or(0))[..10],
                     })
                 })
