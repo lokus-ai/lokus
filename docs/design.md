@@ -1318,6 +1318,17 @@ confirms that everything it must not be able to do is refused.
   cache folder`) make it an ordinary message, so nothing typed is thrown away. They are the same named
   commands the palette and `lokus app` run. A message that starts with "/" and names no
   command is sent as written.
+- **Skills.** Something the person wants done the same way every time is written down once as
+  a skill (`crates/lokus-core/src/skills.rs`): one Markdown file named after it, a `when:` line
+  saying when it is used, then the steps. The workspace's are in its `.lokus/skills/`, the
+  person's own for every workspace in `.lokus/skills/` of their home folder; neither is
+  synced, and the workspace's wins on a shared name. `skills.list`, `skills.read`,
+  `skills.save` and `skills.remove` are the commands. Every conversation is told the names
+  and when each is used, never the steps: the assistant reads one with `use_skill` when a
+  message starts with `/name` or asks for what the skill is for, and writes or deletes one
+  with `save_skill` and `remove_skill`, which are asked first like any change. The "/" list in
+  the message box shows skills after the commands; picking one writes `/name ` to be sent.
+  Nothing runs a skill by itself. Not tried with a real assistant yet.
 - **Conversations belong to the workspace they were had in.** Each is a file in that folder's
   `.lokus/chats/` (never synced), so Earlier conversations lists only the open workspace's,
   the briefing's "recent conversations" are that workspace's, and both hold after a switch

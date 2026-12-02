@@ -258,6 +258,40 @@ fn note_tools() -> Vec<Tool> {
             false,
         ),
         tool(
+            "use_skill",
+            "Read one of the user's skills: the steps they wrote down for something they want done the same way \
+             every time. Call it before doing anything a skill covers, and whenever a message starts with \
+             /name where name is a skill, then follow the steps as written.",
+            json!({ "name": { "type": "string", "description": "The skill's name, as listed under Skills." } }),
+            &["name"],
+            false,
+        ),
+        tool(
+            "save_skill",
+            "Write down a skill, new or changed: something the user wants done the same way every time. Use it \
+             when they ask for a skill, or say to do something this way from now on and it is a procedure \
+             rather than one fact (one fact goes to remember). To change a skill, read it with use_skill first \
+             and give the whole new text. Say the name back to the user, and that /name runs it.",
+            json!({
+                "name": { "type": "string", "description": "Lowercase letters, digits and dashes, like weekly-update. It is what the user types after /." },
+                "when": { "type": "string", "description": "One line: when this skill is to be used." },
+                "text": { "type": "string", "description": "The steps, in Markdown, complete enough to follow months from now with nothing else to go on." },
+                "place": { "type": "string", "enum": ["workspace", "personal"], "description": "workspace: only in this workspace (the default). personal: in every workspace on this computer." }
+            }),
+            &["name", "when", "text"],
+            true,
+        ),
+        tool(
+            "remove_skill",
+            "Delete one of the user's skills, when they ask for it to go.",
+            json!({
+                "name": { "type": "string" },
+                "place": { "type": "string", "enum": ["workspace", "personal"], "description": "Where it is, as listed under Skills. workspace is the default." }
+            }),
+            &["name"],
+            true,
+        ),
+        tool(
             "remember",
             "Keep something for later conversations. It is added to the note Assistant.md, which you are shown at \
              the start of every conversation and which the user can read and edit. Use it when the user tells you \
@@ -1043,6 +1077,24 @@ pub fn run(core: &Core, name: &str, input: &Value) -> Result<String, String> {
                 }
             }
             Ok(format!("remembered in {MEMORY}"))
+        }
+        "use_skill" => {
+            let skill = call("skills.read", json!({ "name": text(input, "name")? }))?;
+            Ok(format!(
+                "Skill {} ({}). When: {}\n\n{}",
+                skill["name"].as_str().unwrap_or_default(),
+                skill["place"].as_str().unwrap_or_default(),
+                skill["when"].as_str().unwrap_or_default(),
+                skill["text"].as_str().unwrap_or_default()
+            ))
+        }
+        "save_skill" => {
+            call("skills.save", input.clone())?;
+            Ok(format!("saved; /{} runs it", text(input, "name")?))
+        }
+        "remove_skill" => {
+            call("skills.remove", input.clone())?;
+            Ok("removed".into())
         }
         "list_customers" => {
             // Read what is on disk now: a customer recorded a moment ago must be in the list.

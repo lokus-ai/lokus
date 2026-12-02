@@ -14,6 +14,7 @@ pub mod index;
 pub mod ingest;
 pub mod noticed;
 pub mod plugins;
+pub mod skills;
 pub mod starter;
 pub mod tasks;
 pub mod things;
