@@ -1327,8 +1327,10 @@ confirms that everything it must not be able to do is refused.
   and when each is used, never the steps: the assistant reads one with `use_skill` when a
   message starts with `/name` or asks for what the skill is for, and writes or deletes one
   with `save_skill` and `remove_skill`, which are asked first like any change. The "/" list in
-  the message box shows skills after the commands; picking one writes `/name ` to be sent.
-  Nothing runs a skill by itself. Not tried with a real assistant yet.
+  the message box shows skills after the commands; picking one writes `/name ` to be sent;
+  a skill named like a command is not listed there, since that word is the command. A
+  workspace skills folder or skill file that is a link is refused, so a workspace cannot
+  point the assistant at files outside it. Nothing runs a skill by itself. Not tried with a real assistant yet.
 - **Conversations belong to the workspace they were had in.** Each is a file in that folder's
   `.lokus/chats/` (never synced), so Earlier conversations lists only the open workspace's,
   the briefing's "recent conversations" are that workspace's, and both hold after a switch

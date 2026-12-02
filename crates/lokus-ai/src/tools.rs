@@ -262,7 +262,10 @@ fn note_tools() -> Vec<Tool> {
             "Read one of the user's skills: the steps they wrote down for something they want done the same way \
              every time. Call it before doing anything a skill covers, and whenever a message starts with \
              /name where name is a skill, then follow the steps as written.",
-            json!({ "name": { "type": "string", "description": "The skill's name, as listed under Skills." } }),
+            json!({
+                "name": { "type": "string", "description": "The skill's name, as listed under Skills." },
+                "place": { "type": "string", "enum": ["workspace", "personal"], "description": "Only to read the personal skill when the workspace has one of the same name, before changing it." }
+            }),
             &["name"],
             false,
         ),
@@ -1079,7 +1082,7 @@ pub fn run(core: &Core, name: &str, input: &Value) -> Result<String, String> {
             Ok(format!("remembered in {MEMORY}"))
         }
         "use_skill" => {
-            let skill = call("skills.read", json!({ "name": text(input, "name")? }))?;
+            let skill = call("skills.read", input.clone())?;
             Ok(format!(
                 "Skill {} ({}). When: {}\n\n{}",
                 skill["name"].as_str().unwrap_or_default(),

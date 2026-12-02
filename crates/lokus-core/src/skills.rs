@@ -52,7 +52,20 @@ fn home() -> Option<PathBuf> {
 
 fn dir(vault: &Vault, place: &str) -> Result<PathBuf> {
     match place {
-        WORKSPACE => Ok(vault.root().join(META_DIR).join(FOLDER)),
+        WORKSPACE => {
+            // A link in the workspace must not take its skills to a folder outside it.
+            let dir = vault.root().join(META_DIR).join(FOLDER);
+            let found = [dir.as_path(), dir.parent().unwrap_or(vault.root())]
+                .into_iter()
+                .find(|at| at.exists());
+            match found.map(|at| at.canonicalize()) {
+                Some(Ok(real)) if !real.starts_with(vault.root()) => Err(bad(
+                    "this workspace's skills folder is a link to somewhere else",
+                )),
+                Some(Err(e)) => Err(e.into()),
+                _ => Ok(dir),
+            }
+        }
         PERSONAL => home()
             .map(|home| home.join(META_DIR).join(FOLDER))
             .ok_or_else(|| bad("this computer has no home folder to keep personal skills in")),
@@ -112,7 +125,9 @@ fn parts(text: &str) -> (String, String) {
 
 fn read_in(vault: &Vault, place: &str, name: &str) -> Option<Value> {
     let path = dir(vault, place).ok()?.join(format!("{name}.md"));
-    if fs::metadata(&path).ok()?.len() as usize > MAX_BYTES {
+    // A plain file only: a link could show the assistant a file from anywhere.
+    let meta = fs::symlink_metadata(&path).ok()?;
+    if !meta.is_file() || meta.len() as usize > MAX_BYTES {
         return None;
     }
     let (when, text) = parts(&fs::read_to_string(path).ok()?);
@@ -149,9 +164,17 @@ pub fn list(vault: &Vault) -> Vec<Value> {
 }
 
 /// One skill with its steps: the workspace's if it has one of that name, else the personal one.
-pub fn read(vault: &Vault, name: &str) -> Result<Value> {
+/// Naming a place reads that one, which is how a personal skill under a workspace one is reached.
+pub fn read(vault: &Vault, name: &str, place: Option<&str>) -> Result<Value> {
     let name = named(name)?;
-    [WORKSPACE, PERSONAL]
+    let places = match place {
+        Some(place) => {
+            dir(vault, place)?;
+            vec![place]
+        }
+        None => vec![WORKSPACE, PERSONAL],
+    };
+    places
         .iter()
         .find_map(|place| read_in(vault, place, name))
         .ok_or_else(|| CoreError::NotFound(format!("skill {name}")))

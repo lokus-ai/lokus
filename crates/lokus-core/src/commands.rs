@@ -250,7 +250,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     spec("noticed.edit", "Change the words of something noticed that still waits", "id, title?, summary?, recommend?, action?, urgency?, metric?", Private),
     spec("noticed.want", "Say what the assistant should notice from now on; empty text goes back to everything", "text", Private),
     spec("skills.list", "The skills the assistant can be asked to follow: name, when to use it, and whether it is the workspace's or personal", "", Private),
-    spec("skills.read", "One skill with its steps", "name", Private),
+    spec("skills.read", "One skill with its steps", "name, place?=workspace|personal", Private),
     spec("skills.save", "Write a skill, new or changed", "name, when, text, place?=workspace|personal", Private),
     spec("skills.remove", "Delete a skill", "name, place?=workspace|personal", Private),
     spec("plugins.data.get", "A plugin's stored data", "id", Private),
@@ -561,7 +561,11 @@ fn dispatch(core: &Core, name: &str, args: Value) -> Result<Value> {
             Ok(Value::Null)
         }
         "skills.list" => Ok(json!(crate::skills::list(vault))),
-        "skills.read" => crate::skills::read(vault, args["name"].as_str().unwrap_or_default()),
+        "skills.read" => crate::skills::read(
+            vault,
+            args["name"].as_str().unwrap_or_default(),
+            args["place"].as_str(),
+        ),
         "skills.save" => {
             let text = |key: &str| args[key].as_str().unwrap_or_default();
             crate::skills::save(
