@@ -635,7 +635,9 @@ export function AiPanel() {
     void runCore<{ name: string; when: string }[]>("skills.list")
       .catch(() => [])
       .then((found) => {
-        if (live) setSkills(found.map((s) => ({ id: `skill:${s.name}`, title: s.when, slash: s.name, takes: "what to apply it to", run: () => undefined })));
+        // A skill named like a command is not offered: typed after "/", that word is the command.
+        const taken = new Set(slashCommands().map((c) => c.slash));
+        if (live) setSkills(found.filter((s) => !taken.has(s.name)).map((s) => ({ id: `skill:${s.name}`, title: s.when, slash: s.name, takes: "what to apply it to", run: () => undefined })));
       });
     return () => {
       live = false;
