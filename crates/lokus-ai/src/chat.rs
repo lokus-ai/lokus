@@ -659,6 +659,26 @@ fn without_blanks(input: &Value, schema: &Value) -> Value {
     Value::Object(kept)
 }
 
+/// The user's skills by name, with when each is used. The steps are read when one is used.
+fn skills(core: &Core) -> Option<String> {
+    let found = lokus_core::commands::run(core, "skills.list", Value::Null).ok()?;
+    let found = found.as_array().filter(|found| !found.is_empty())?;
+    let mut told = String::from(
+        "## Skills\n\nThe user wrote these down to be done the same way every time. When a message starts \
+         with /name, or what is asked is what a skill is for, call use_skill with its name first and follow \
+         its steps; words after /name are what to apply it to.\n",
+    );
+    for skill in found.iter().take(60) {
+        told.push_str(&format!(
+            "\n- /{} ({}): {}",
+            skill["name"].as_str().unwrap_or_default(),
+            skill["place"].as_str().unwrap_or_default(),
+            skill["when"].as_str().unwrap_or_default()
+        ));
+    }
+    Some(told)
+}
+
 fn fit(text: String) -> String {
     let count = text.chars().count();
     if count <= RESULT_CHARS {
@@ -775,6 +795,10 @@ pub async fn send(request: Request, emit: Emitter, approve: Approver) -> Result<
     } else {
         format!("{SYSTEM}\n\n{}", briefing.trim())
     };
+    if let Some(told) = core.as_deref().and_then(skills) {
+        system.push_str("\n\n");
+        system.push_str(&told);
+    }
     let mut key = credential(config.provider).await?;
     let http = reqwest::Client::new();
     // A ChatGPT plan with no model is given the first one the plan recommends.

@@ -6,7 +6,7 @@ import { HelperBlock, ResearchCard } from "./Helpers";
 import lokusMark from "./lokus.svg";
 import { type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import { type Entry, vaultFileUrl } from "../../bridge/core";
+import { type Entry, runCore, vaultFileUrl } from "../../bridge/core";
 
 import { Icon } from "../../shell/Icon";
 import { type Command, listCommands, runCommand } from "../../shell/commands";
@@ -625,12 +625,29 @@ export function AiPanel() {
   const compacting = useStore(chat, (s) => s.compacting);
   /** Which command is highlighted while `/word` is being typed; null once dismissed with Escape. */
   const [slashAt, setSlashAt] = useState<number | null>(0);
-  const slashWord = /^\/([a-z]*)$/i.exec(draft)?.[1]?.toLowerCase();
+  const slashWord = /^\/([a-z0-9-]*)$/i.exec(draft)?.[1]?.toLowerCase();
+  /** The user's skills, listed with the commands. Picking one writes `/name ` to be sent: the assistant follows it. */
+  const [skills, setSkills] = useState<Command[]>([]);
+  const slashing = slashWord !== undefined;
+  useEffect(() => {
+    if (!slashing) return;
+    let live = true;
+    void runCore<{ name: string; when: string }[]>("skills.list")
+      .catch(() => [])
+      .then((found) => {
+        // A skill named like a command is not offered: typed after "/", that word is the command.
+        const taken = new Set(slashCommands().map((c) => c.slash));
+        if (live) setSkills(found.filter((s) => !taken.has(s.name)).map((s) => ({ id: `skill:${s.name}`, title: s.when, slash: s.name, takes: "what to apply it to", run: () => undefined })));
+      });
+    return () => {
+      live = false;
+    };
+  }, [slashing]);
   const slashes =
     // With a file attached the text is a message (see `send`), so Enter sends it as the button does.
     slashWord === undefined || slashAt === null || files.length
       ? []
-      : slashCommands().filter((c) => c.slash!.startsWith(slashWord));
+      : [...slashCommands(), ...skills].filter((c) => c.slash!.startsWith(slashWord));
   const scroll = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   /** Things worth doing right now, read from the customers; offered before the first question. */
