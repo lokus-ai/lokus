@@ -32,6 +32,13 @@ const ATTEMPTS: u32 = 3;
 const CROWDED_ATTEMPTS: u32 = 7;
 /// How long a reply may go without sending anything before it is given up on.
 const QUIET: Duration = Duration::from_secs(120);
+/// A reply the provider began and then failed as overloaded. `turn` asks again for these;
+/// a request refused up front has already had its tries in `send`.
+const OVERLOADED: &str = "overloaded mid-reply";
+
+fn overloaded() -> AiError {
+    AiError::Provider(OVERLOADED.into())
+}
 
 /// One reply from the model.
 pub struct Turn {
@@ -294,7 +301,7 @@ async fn anthropic(
                     .as_str()
                     .unwrap_or("the provider failed");
                 return Err(if event["error"]["type"] == "overloaded_error" {
-                    AiError::Busy
+                    overloaded()
                 } else {
                     AiError::Provider(message.to_string())
                 });
@@ -626,12 +633,17 @@ async fn responses(
             "response.failed" | "error" => {
                 let error = if event["response"]["error"].is_object() {
                     &event["response"]["error"]
-                } else {
+                } else if event["error"].is_object() {
                     &event["error"]
+                } else {
+                    // A bare `error` event carries its code and message itself.
+                    &event
                 };
-                let message = error["code"]
-                    .as_str()
-                    .and_then(plan_error)
+                let code = error["code"].as_str().unwrap_or_default();
+                if matches!(code, "server_is_overloaded" | "slow_down" | "server_error") {
+                    return Err(overloaded());
+                }
+                let message = plan_error(code)
                     .or_else(|| error["message"].as_str())
                     .unwrap_or("the request failed");
                 return Err(AiError::Provider(message.to_string()));
@@ -679,12 +691,32 @@ pub async fn turn(
     messages: &[Value],
     on_text: &mut (dyn FnMut(&str) + Send),
 ) -> Result<Turn> {
-    match config.provider {
-        Provider::Anthropic => anthropic(http, config, key, system, tools, messages, on_text).await,
-        Provider::OpenAi if !at_openai(config) => {
-            openai(http, config, key, system, tools, messages, on_text).await
+    // The provider can accept a request and then say, inside the reply, that its servers are
+    // overloaded. While nothing of the answer has been shown, asking again is safe.
+    let mut said = false;
+    let mut attempt = 0;
+    loop {
+        let mut hear = |piece: &str| {
+            said = true;
+            on_text(piece)
+        };
+        let turn = match config.provider {
+            Provider::Anthropic => {
+                anthropic(http, config, key, system, tools, messages, &mut hear).await
+            }
+            Provider::OpenAi if !at_openai(config) => {
+                openai(http, config, key, system, tools, messages, &mut hear).await
+            }
+            _ => responses(http, config, key, system, tools, messages, &mut hear).await,
+        };
+        attempt += 1;
+        if !matches!(&turn, Err(AiError::Provider(m)) if m == OVERLOADED) {
+            return turn;
         }
-        _ => responses(http, config, key, system, tools, messages, on_text).await,
+        if said || attempt >= ATTEMPTS {
+            return Err(AiError::Busy);
+        }
+        tokio::time::sleep(Duration::from_secs(2 * u64::from(attempt * attempt))).await;
     }
 }
 

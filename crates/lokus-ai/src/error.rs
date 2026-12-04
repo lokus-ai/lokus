@@ -11,7 +11,7 @@ pub enum AiError {
     NoModel,
     #[error("the API key was refused")]
     BadKey,
-    #[error("the provider is busy or rate-limiting; try again in a moment")]
+    #[error("The model provider's servers are overloaded or rate-limiting (theirs, not Lokus). Lokus asked again a few times; try again in a moment.")]
     Busy,
     #[error("{0}")]
     Provider(String),
