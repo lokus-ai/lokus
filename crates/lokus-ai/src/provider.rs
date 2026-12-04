@@ -701,7 +701,9 @@ pub async fn turn(
             on_text(piece)
         };
         let turn = match config.provider {
-            Provider::Anthropic => anthropic(http, config, key, system, tools, messages, &mut hear).await,
+            Provider::Anthropic => {
+                anthropic(http, config, key, system, tools, messages, &mut hear).await
+            }
             Provider::OpenAi if !at_openai(config) => {
                 openai(http, config, key, system, tools, messages, &mut hear).await
             }
