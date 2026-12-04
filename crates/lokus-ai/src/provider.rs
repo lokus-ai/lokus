@@ -32,6 +32,13 @@ const ATTEMPTS: u32 = 3;
 const CROWDED_ATTEMPTS: u32 = 7;
 /// How long a reply may go without sending anything before it is given up on.
 const QUIET: Duration = Duration::from_secs(120);
+/// A reply the provider began and then failed as overloaded. `turn` asks again for these;
+/// a request refused up front has already had its tries in `send`.
+const OVERLOADED: &str = "overloaded mid-reply";
+
+fn overloaded() -> AiError {
+    AiError::Provider(OVERLOADED.into())
+}
 
 /// One reply from the model.
 pub struct Turn {
@@ -294,7 +301,7 @@ async fn anthropic(
                     .as_str()
                     .unwrap_or("the provider failed");
                 return Err(if event["error"]["type"] == "overloaded_error" {
-                    AiError::Busy
+                    overloaded()
                 } else {
                     AiError::Provider(message.to_string())
                 });
@@ -626,12 +633,15 @@ async fn responses(
             "response.failed" | "error" => {
                 let error = if event["response"]["error"].is_object() {
                     &event["response"]["error"]
-                } else {
+                } else if event["error"].is_object() {
                     &event["error"]
+                } else {
+                    // A bare `error` event carries its code and message itself.
+                    &event
                 };
                 let code = error["code"].as_str().unwrap_or_default();
                 if matches!(code, "server_is_overloaded" | "slow_down" | "server_error") {
-                    return Err(AiError::Busy);
+                    return Err(overloaded());
                 }
                 let message = plan_error(code)
                     .or_else(|| error["message"].as_str())
@@ -698,8 +708,11 @@ pub async fn turn(
             _ => responses(http, config, key, system, tools, messages, &mut hear).await,
         };
         attempt += 1;
-        if !matches!(turn, Err(AiError::Busy)) || said || attempt >= ATTEMPTS {
+        if !matches!(&turn, Err(AiError::Provider(m)) if m == OVERLOADED) {
             return turn;
+        }
+        if said || attempt >= ATTEMPTS {
+            return Err(AiError::Busy);
         }
         tokio::time::sleep(Duration::from_secs(2 * u64::from(attempt * attempt))).await;
     }
