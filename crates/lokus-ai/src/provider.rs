@@ -629,9 +629,11 @@ async fn responses(
                 } else {
                     &event["error"]
                 };
-                let message = error["code"]
-                    .as_str()
-                    .and_then(plan_error)
+                let code = error["code"].as_str().unwrap_or_default();
+                if matches!(code, "server_is_overloaded" | "slow_down" | "server_error") {
+                    return Err(AiError::Busy);
+                }
+                let message = plan_error(code)
                     .or_else(|| error["message"].as_str())
                     .unwrap_or("the request failed");
                 return Err(AiError::Provider(message.to_string()));
@@ -679,12 +681,27 @@ pub async fn turn(
     messages: &[Value],
     on_text: &mut (dyn FnMut(&str) + Send),
 ) -> Result<Turn> {
-    match config.provider {
-        Provider::Anthropic => anthropic(http, config, key, system, tools, messages, on_text).await,
-        Provider::OpenAi if !at_openai(config) => {
-            openai(http, config, key, system, tools, messages, on_text).await
+    // The provider can accept a request and then say, inside the reply, that its servers are
+    // overloaded. While nothing of the answer has been shown, asking again is safe.
+    let mut said = false;
+    let mut attempt = 0;
+    loop {
+        let mut hear = |piece: &str| {
+            said = true;
+            on_text(piece)
+        };
+        let turn = match config.provider {
+            Provider::Anthropic => anthropic(http, config, key, system, tools, messages, &mut hear).await,
+            Provider::OpenAi if !at_openai(config) => {
+                openai(http, config, key, system, tools, messages, &mut hear).await
+            }
+            _ => responses(http, config, key, system, tools, messages, &mut hear).await,
+        };
+        attempt += 1;
+        if !matches!(turn, Err(AiError::Busy)) || said || attempt >= ATTEMPTS {
+            return turn;
         }
-        _ => responses(http, config, key, system, tools, messages, on_text).await,
+        tokio::time::sleep(Duration::from_secs(2 * u64::from(attempt * attempt))).await;
     }
 }
 
