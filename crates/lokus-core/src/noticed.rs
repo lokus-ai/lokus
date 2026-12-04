@@ -221,8 +221,11 @@ pub fn want(vault: &Vault, text: &str) -> Result<()> {
     let (before, after) = match at {
         Some(at) => {
             let rest = &body[at + WANTED.len()..];
-            let end = rest
-                .find("\n## ")
+            // The section ends at the next heading of its own level or above.
+            let end = ["\n## ", "\n# "]
+                .iter()
+                .filter_map(|next| rest.find(next))
+                .min()
                 .map_or(body.len(), |i| at + WANTED.len() + i + 1);
             (&body[..at], &body[end..])
         }

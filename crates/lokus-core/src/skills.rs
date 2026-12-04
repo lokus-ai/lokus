@@ -190,7 +190,7 @@ pub fn save(vault: &Vault, name: &str, when: &str, text: &str, place: &str) -> R
         ));
     }
     let text = text.trim();
-    if text.is_empty() || text.len() > MAX_BYTES - 512 {
+    if text.is_empty() || text.len() > MAX_BYTES - 1024 {
         return Err(bad(
             "'text' is the steps of the skill, up to about 30,000 characters",
         ));
