@@ -1318,6 +1318,19 @@ confirms that everything it must not be able to do is refused.
   cache folder`) make it an ordinary message, so nothing typed is thrown away. They are the same named
   commands the palette and `lokus app` run. A message that starts with "/" and names no
   command is sent as written.
+- **Skills.** Something the person wants done the same way every time is written down once as
+  a skill (`crates/lokus-core/src/skills.rs`): one Markdown file named after it, a `when:` line
+  saying when it is used, then the steps. The workspace's are in its `.lokus/skills/`, the
+  person's own for every workspace in `.lokus/skills/` of their home folder; neither is
+  synced, and the workspace's wins on a shared name. `skills.list`, `skills.read`,
+  `skills.save` and `skills.remove` are the commands. Every conversation is told the names
+  and when each is used, never the steps: the assistant reads one with `use_skill` when a
+  message starts with `/name` or asks for what the skill is for, and writes or deletes one
+  with `save_skill` and `remove_skill`, which are asked first like any change. The "/" list in
+  the message box shows skills after the commands; picking one writes `/name ` to be sent;
+  a skill named like a command is not listed there, since that word is the command. A
+  workspace skills folder or skill file that is a link is refused, so a workspace cannot
+  point the assistant at files outside it. Nothing runs a skill by itself. Not tried with a real assistant yet.
 - **Conversations belong to the workspace they were had in.** Each is a file in that folder's
   `.lokus/chats/` (never synced), so Earlier conversations lists only the open workspace's,
   the briefing's "recent conversations" are that workspace's, and both hold after a switch
@@ -1398,6 +1411,14 @@ to be looked at again.
   The tool refuses anything longer than a glance.
 - `suggest_note_change`: text for a note, shown on that note as a suggestion until added or
   dismissed.
+
+The list stays short: at most 30 things wait, none for longer than 14 days; past either, the
+oldest are removed when the next one is reported (one still true is noticed again). In a
+conversation the assistant reaches the list too: `list_noticed`, `edit_noticed`,
+`clear_noticed` (some or all; dismissed unless told to forget) and `set_what_to_notice`, which
+keeps what the person wants to be told about under "What to notice" in `Assistant.md`. While
+that section is there a look reports only what it lists. The last three change something, so
+they are asked for like any change and refused during a look.
 
 "Do it" hands the action to the assistant in the open, where each change is asked about, and
 writes what was chosen under "How we handle things" in `Assistant.md`, which every request and

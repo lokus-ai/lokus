@@ -193,6 +193,56 @@ fn note_tools() -> Vec<Tool> {
             false,
         ),
         tool(
+            "list_noticed",
+            "List what is on the user's Noticed list: the things you or an earlier look left for them. Use it \
+             before changing, clearing or talking about anything on that list. Gives each one's id, title, \
+             urgency, state, what it recommends, the action run when the user says go, and the day it was noticed, newest first, and how many there are in all; when fewer are shown than counted, ask again with a query.",
+            json!({
+                "state": { "type": "string", "enum": ["new", "all"], "description": "new: only what still waits (the default). all: handled ones too." },
+                "query": { "type": "string", "description": "Only ones whose title, summary or customer has these words. Leave out for all." }
+            }),
+            &[],
+            false,
+        ),
+        tool(
+            "edit_noticed",
+            "Change the words of one thing on the user's Noticed list, when they ask for it to say something else. \
+             Give only what changes, except that recommend and action are always given together.",
+            json!({
+                "id": { "type": "string", "description": "Its id, from list_noticed." },
+                "title": { "type": "string" },
+                "summary": { "type": "string" },
+                "recommend": { "type": "string", "description": "What the user is advised to do. Give it with action, as list_noticed shows it if it stays the same." },
+                "action": { "type": "string", "description": "What is done when the user says go. Give it with recommend." },
+                "urgency": { "type": "string", "enum": ["now", "soon", "fyi"] }
+            }),
+            &["id"],
+            true,
+        ),
+        tool(
+            "clear_noticed",
+            "Take things off the user's Noticed list when they ask: some, by id, or everything that waits. They are \
+             kept as dismissed, so the same situation is not reported again; with forget they are deleted instead \
+             and may be noticed again.",
+            json!({
+                "ids": { "type": "array", "items": { "type": "string" }, "description": "Ids from list_noticed." },
+                "all": { "type": "boolean", "description": "True to clear everything that still waits. Then leave ids out." },
+                "forget": { "type": "boolean", "description": "True to delete rather than dismiss." }
+            }),
+            &[],
+            true,
+        ),
+        tool(
+            "set_what_to_notice",
+            "Say what the looks you make on your own should notice from now on. Use it when the user tells you what \
+             kinds of things they want to know about, or want to stop hearing about. Give the whole list each time, \
+             in their words, one line per kind starting with '- ' (read the current one under 'What to notice' in \
+             Assistant.md first, and keep what still holds). An empty text goes back to looking for everything.",
+            json!({ "text": { "type": "string", "description": "The whole list as Markdown lines starting with '- '. Empty to go back to everything." } }),
+            &["text"],
+            true,
+        ),
+        tool(
             "suggest_note_change",
             "Propose text for a note without changing the note. The user sees it on that note as a suggestion they can \
              add or dismiss. Use it when a note is missing something you found, or says something that is no longer \
@@ -206,6 +256,43 @@ fn note_tools() -> Vec<Tool> {
             }),
             &["path", "text", "why"],
             false,
+        ),
+        tool(
+            "use_skill",
+            "Read one of the user's skills: the steps they wrote down for something they want done the same way \
+             every time. Call it before doing anything a skill covers, and whenever a message starts with \
+             /name where name is a skill, then follow the steps as written.",
+            json!({
+                "name": { "type": "string", "description": "The skill's name, as listed under Skills." },
+                "place": { "type": "string", "enum": ["workspace", "personal"], "description": "Only to read the personal skill when the workspace has one of the same name, before changing it." }
+            }),
+            &["name"],
+            false,
+        ),
+        tool(
+            "save_skill",
+            "Write down a skill, new or changed: something the user wants done the same way every time. Use it \
+             when they ask for a skill, or say to do something this way from now on and it is a procedure \
+             rather than one fact (one fact goes to remember). To change a skill, read it with use_skill first \
+             and give the whole new text. Say the name back to the user, and that /name runs it.",
+            json!({
+                "name": { "type": "string", "description": "Lowercase letters, digits and dashes, like weekly-update. It is what the user types after /." },
+                "when": { "type": "string", "description": "One line: when this skill is to be used." },
+                "text": { "type": "string", "description": "The steps, in Markdown, complete enough to follow months from now with nothing else to go on." },
+                "place": { "type": "string", "enum": ["workspace", "personal"], "description": "workspace: only in this workspace (the default). personal: in every workspace on this computer." }
+            }),
+            &["name", "when", "text"],
+            true,
+        ),
+        tool(
+            "remove_skill",
+            "Delete one of the user's skills, when they ask for it to go.",
+            json!({
+                "name": { "type": "string" },
+                "place": { "type": "string", "enum": ["workspace", "personal"], "description": "Where it is, as listed under Skills. workspace is the default." }
+            }),
+            &["name"],
+            true,
         ),
         tool(
             "remember",
@@ -859,6 +946,88 @@ pub fn run(core: &Core, name: &str, input: &Value) -> Result<String, String> {
             )
             .map(|said| said.as_str().unwrap_or("noted").to_string())
         }
+        "list_noticed" => {
+            let words: Vec<String> = input["query"]
+                .as_str()
+                .unwrap_or_default()
+                .to_lowercase()
+                .split_whitespace()
+                .map(str::to_string)
+                .collect();
+            let all = call("noticed.list", json!({}))?;
+            let found: Vec<Value> = all
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|i| input["state"] == "all" || i["state"] == "new")
+                .filter(|i| {
+                    let hay = format!("{} {} {} {}", i["title"], i["summary"], i["customer"], i["path"]).to_lowercase();
+                    words.iter().all(|w| hay.contains(w))
+                })
+                .map(|i| {
+                    json!({
+                        "id": i["id"],
+                        "title": if i["kind"] == "finding" { i["title"].clone() } else { json!(format!("suggestion for {}", i["path"].as_str().unwrap_or_default())) },
+                        "urgency": i["urgency"],
+                        "state": i["state"],
+                        "recommend": i["recommend"],
+                        "action": i["action"],
+                        "noticed": lokus_core::ingest::iso(i["created"].as_i64().unwrap_or(0))[..10],
+                    })
+                })
+                .collect();
+            // Whole entries only, as many as a result can carry: "shown" under "count" says to narrow the query.
+            let mut room = 30_000usize;
+            let items: Vec<&Value> = found
+                .iter()
+                .take(100)
+                .take_while(|i| {
+                    let size = i.to_string().chars().count();
+                    let fits = size <= room;
+                    room = room.saturating_sub(size);
+                    fits
+                })
+                .collect();
+            Ok(shown(
+                json!({ "count": found.len(), "shown": items.len(), "items": items }),
+            ))
+        }
+        "edit_noticed" => {
+            call("noticed.edit", input.clone())?;
+            Ok("changed".into())
+        }
+        "clear_noticed" => {
+            let ids: Vec<String> = if input["all"] == true {
+                call("noticed.list", json!({}))?
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|i| i["state"] == "new")
+                    .filter_map(|i| i["id"].as_str().map(str::to_string))
+                    .collect()
+            } else {
+                input["ids"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|i| i.as_str().map(str::to_string))
+                    .collect()
+            };
+            if ids.is_empty() {
+                return Err("nothing to clear: give ids from list_noticed, or all: true".into());
+            }
+            for id in &ids {
+                match input["forget"] == true {
+                    true => call("noticed.remove", json!({ "id": id }))?,
+                    false => call("noticed.resolve", json!({ "id": id, "state": "dismissed" }))?,
+                };
+            }
+            Ok(format!("cleared {}", ids.len()))
+        }
+        "set_what_to_notice" => {
+            call("noticed.want", json!({ "text": text(input, "text")? }))?;
+            Ok("kept in Assistant.md under 'What to notice'".into())
+        }
         "suggest_note_change" => {
             let path = text(input, "path")?;
             call("note.read", json!({ "path": path }))?;
@@ -911,6 +1080,24 @@ pub fn run(core: &Core, name: &str, input: &Value) -> Result<String, String> {
                 }
             }
             Ok(format!("remembered in {MEMORY}"))
+        }
+        "use_skill" => {
+            let skill = call("skills.read", input.clone())?;
+            Ok(format!(
+                "Skill {} ({}). When: {}\n\n{}",
+                skill["name"].as_str().unwrap_or_default(),
+                skill["place"].as_str().unwrap_or_default(),
+                skill["when"].as_str().unwrap_or_default(),
+                skill["text"].as_str().unwrap_or_default()
+            ))
+        }
+        "save_skill" => {
+            call("skills.save", input.clone())?;
+            Ok(format!("saved; /{} runs it", text(input, "name")?))
+        }
+        "remove_skill" => {
+            call("skills.remove", input.clone())?;
+            Ok("removed".into())
         }
         "list_customers" => {
             // Read what is on disk now: a customer recorded a moment ago must be in the list.

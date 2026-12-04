@@ -24,6 +24,11 @@ use crate::vault::{write_atomic, Vault, META_DIR};
 
 /// How many are kept; the oldest handled ones go first.
 const KEEP: usize = 300;
+/// How many still wait to be looked at, and for how long: past either, the oldest drop off the
+/// list. A pile is not read, and one that is still true is noticed again.
+const WAITING: usize = 30;
+const WAITS: i64 = 14 * 24 * 3600;
+pub const WANTED: &str = "## What to notice";
 const MAX_BYTES: usize = 64 * 1024;
 pub const MEMORY: &str = "Assistant.md";
 pub const HANDLED: &str = "## How we handle things";
@@ -128,6 +133,7 @@ pub fn report(vault: &Vault, key: &str, mut item: Value, now: i64) -> Result<Str
     }
     item["id"] = json!(id);
     item["state"] = json!("new");
+    item["seen"] = json!(now);
     let text = item.to_string();
     if text.len() > MAX_BYTES {
         return Err(bad("that is too long to keep; say it in fewer words"));
@@ -135,12 +141,107 @@ pub fn report(vault: &Vault, key: &str, mut item: Value, now: i64) -> Result<Str
     fs::create_dir_all(dir(vault))?;
     write_atomic(&path, text.as_bytes())?;
     let all = list(vault)?;
-    for old in all.iter().filter(|i| i["state"] != "new").skip(KEEP) {
+    let seen = |i: &Value| i["seen"].as_i64().or(i["created"].as_i64()).unwrap_or(0);
+    let mut waiting: Vec<&Value> = all.iter().filter(|i| i["state"] == "new").collect();
+    waiting.sort_by_key(|i| std::cmp::Reverse(seen(i)));
+    let stale = waiting
+        .iter()
+        .enumerate()
+        .filter(|(at, i)| *at >= WAITING || now - seen(i) > WAITS)
+        .map(|(_, i)| *i);
+    for old in all
+        .iter()
+        .filter(|i| i["state"] != "new")
+        .skip(KEEP)
+        .chain(stale)
+    {
         if let Some(id) = old["id"].as_str() {
             let _ = fs::remove_file(dir(vault).join(format!("{id}.json")));
         }
     }
     Ok("noted".into())
+}
+
+/// Change the words of something still waiting: only the fields given, and only ones it is shown by.
+pub fn edit(vault: &Vault, id: &str, with: &Value) -> Result<()> {
+    let path = file(vault, id)?;
+    let mut item = read(&path).ok_or_else(|| CoreError::NotFound(format!("noticed {id}")))?;
+    // What is shown and what "Do it" runs are changed together, never one without the other.
+    if (item["action"].is_string() || with["action"].is_string())
+        && with["recommend"].is_string() != with["action"].is_string()
+    {
+        return Err(bad("what is recommended and the action run when the user says go change together: give both 'recommend' and 'action'"));
+    }
+    for field in [
+        "title",
+        "summary",
+        "recommend",
+        "action",
+        "urgency",
+        "metric",
+    ] {
+        match &with[field] {
+            Value::Null => {}
+            Value::String(text) if !text.trim().is_empty() && text.len() <= 2000 => {
+                item[field] = json!(text.trim())
+            }
+            _ => return Err(bad("a changed field is a short piece of text")),
+        }
+    }
+    if !matches!(
+        item["urgency"].as_str(),
+        None | Some("now" | "soon" | "fyi")
+    ) {
+        return Err(bad("urgency is now, soon or fyi"));
+    }
+    write_atomic(&path, item.to_string().as_bytes())?;
+    Ok(())
+}
+
+/// What the person wants to be told about, in their words: kept in `Assistant.md` under
+/// "What to notice", where they can read and change it. Empty text takes the section away,
+/// and the assistant looks for what it always did.
+pub fn want(vault: &Vault, text: &str) -> Result<()> {
+    let text = text.trim();
+    if text.len() > 4000 || text.lines().any(|l| l.starts_with('#')) {
+        return Err(bad("what to notice is a short list, without headings"));
+    }
+    let memory = vault.root().join(MEMORY);
+    let body = fs::read_to_string(&memory).unwrap_or_else(|_| "# Assistant\n\nWhat the assistant should know and how it should work here. Edit this freely.\n".into());
+    // The heading on a line of its own; "## What to notice in weekly reports" is the person's.
+    let at = body.match_indices(WANTED).map(|(at, _)| at).find(|at| {
+        (*at == 0 || body[..*at].ends_with('\n'))
+            && body[at + WANTED.len()..]
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .is_empty()
+    });
+    let (before, after) = match at {
+        Some(at) => {
+            let rest = &body[at + WANTED.len()..];
+            // The section ends at the next heading of its own level or above.
+            let end = ["\n## ", "\n# "]
+                .iter()
+                .filter_map(|next| rest.find(next))
+                .min()
+                .map_or(body.len(), |i| at + WANTED.len() + i + 1);
+            (&body[..at], &body[end..])
+        }
+        // Before "Remembered", which stays the last section.
+        None => match body.find("## Remembered") {
+            Some(at) => (&body[..at], &body[at..]),
+            None => (body.as_str(), ""),
+        },
+    };
+    let section = match text.is_empty() {
+        true => String::new(),
+        false => format!("{WANTED}\n\nOnly these are looked for and reported. Change this list here, or by telling the assistant.\n\n{text}\n\n"),
+    };
+    let whole = format!("{}\n\n{section}{after}", before.trim_end());
+    write_atomic(&memory, format!("{}\n", whole.trim_end()).as_bytes())?;
+    Ok(())
 }
 
 /// The person dealt with something: `state` is "done" or "dismissed". With `learn`, what they

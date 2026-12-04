@@ -247,6 +247,12 @@ pub const COMMANDS: &[CommandSpec] = &[
     spec("noticed.report", "Keep something the assistant noticed", "key, item", Private),
     spec("noticed.resolve", "Mark something noticed as done or dismissed; learn=true writes the choice into Assistant.md", "id, state, learn?", Private),
     spec("noticed.remove", "Forget something noticed", "id", Private),
+    spec("noticed.edit", "Change the words of something noticed that still waits", "id, title?, summary?, recommend?, action?, urgency?, metric?", Private),
+    spec("noticed.want", "Say what the assistant should notice from now on; empty text goes back to everything", "text", Private),
+    spec("skills.list", "The skills the assistant can be asked to follow: name, when to use it, and whether it is the workspace's or personal", "", Private),
+    spec("skills.read", "One skill with its steps", "name, place?=workspace|personal", Private),
+    spec("skills.save", "Write a skill, new or changed", "name, when, text, place?=workspace|personal", Private),
+    spec("skills.remove", "Delete a skill", "name, place?=workspace|personal", Private),
     spec("plugins.data.get", "A plugin's stored data", "id", Private),
     spec(
         "plugins.data.set",
@@ -543,6 +549,40 @@ fn dispatch(core: &Core, name: &str, args: Value) -> Result<Value> {
         "noticed.remove" => {
             let a: IdArgs = parse(name, args)?;
             crate::noticed::remove(vault, &a.id)?;
+            Ok(Value::Null)
+        }
+        "noticed.edit" => {
+            let id = args["id"].as_str().unwrap_or_default().to_string();
+            crate::noticed::edit(vault, &id, &args)?;
+            Ok(Value::Null)
+        }
+        "noticed.want" => {
+            crate::noticed::want(vault, args["text"].as_str().unwrap_or_default())?;
+            Ok(Value::Null)
+        }
+        "skills.list" => Ok(json!(crate::skills::list(vault))),
+        "skills.read" => crate::skills::read(
+            vault,
+            args["name"].as_str().unwrap_or_default(),
+            args["place"].as_str(),
+        ),
+        "skills.save" => {
+            let text = |key: &str| args[key].as_str().unwrap_or_default();
+            crate::skills::save(
+                vault,
+                text("name"),
+                text("when"),
+                text("text"),
+                args["place"].as_str().unwrap_or(crate::skills::WORKSPACE),
+            )?;
+            Ok(Value::Null)
+        }
+        "skills.remove" => {
+            crate::skills::remove(
+                vault,
+                args["name"].as_str().unwrap_or_default(),
+                args["place"].as_str().unwrap_or(crate::skills::WORKSPACE),
+            )?;
             Ok(Value::Null)
         }
         "chats.list" => out(crate::chats::list(vault)?),
